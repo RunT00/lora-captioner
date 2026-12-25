@@ -1,0 +1,18 @@
+{
+  "api_url": "http://127.0.0.1:11434/v1",
+  "api_key": "EMPTY",
+  "model": "",
+  "timeout_sec": 120,
+  "max_image_side": 1024,
+  "image_format": "JPEG",
+  "jpeg_quality": 90,
+  "temperature": 0.2,
+  "max_tokens": 512,
+  "concurrency": 1,
+  "retries": 2,
+  "default_preset": "krea2_character",
+  "trigger_mode": "prefix",
+  "trigger_separator": ", ",
+  "extra_body": {},
+  "recent_folders": []
+}

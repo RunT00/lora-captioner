@@ -1,0 +1,230 @@
+"""Stateless batch captioning engine (reusable from CLI, Web UI, or future Open WebUI Tool)."""
+
+from __future__ import annotations
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+from .config import AppConfig
+from .image_utils import caption_path_for, encode_image_for_vlm, scan_images
+from .presets import get_preset
+from .text_utils import apply_trigger_word, clean_caption, read_caption, write_caption_atomic
+from .vlm_client import call_vision_caption
+
+
+@dataclass
+class CaptionOptions:
+    folder: str
+    preset_id: str = "krea2_character"
+    trigger_word: str = ""
+    trigger_mode: str = "prefix"  # prefix | placeholder | none
+    trigger_separator: str = ", "
+    system_prompt: Optional[str] = None
+    user_prompt: Optional[str] = None
+    extra_instructions: str = ""
+    recursive: bool = False
+    skip_existing: bool = True
+    overwrite: bool = False
+    dry_run: bool = False
+    concurrency: int = 1
+    model_override: Optional[str] = None
+    only_rel_paths: Optional[List[str]] = None
+
+
+@dataclass
+class ItemResult:
+    rel_path: str
+    status: str  # done | skipped | error | cancelled
+    caption: str = ""
+    error: str = ""
+    elapsed_sec: float = 0.0
+
+    def to_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+@dataclass
+class BatchSummary:
+    total: int = 0
+    done: int = 0
+    skipped: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    elapsed_sec: float = 0.0
+    results: List[ItemResult] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "total": self.total,
+            "done": self.done,
+            "skipped": self.skipped,
+            "failed": self.failed,
+            "cancelled": self.cancelled,
+            "elapsed_sec": round(self.elapsed_sec, 2),
+            "results": [r.to_dict() for r in self.results],
+        }
+
+
+ProgressCallback = Callable[[ItemResult, int, int], None]
+
+
+def resolve_prompts(options: CaptionOptions) -> tuple[str, str]:
+    preset = get_preset(options.preset_id)
+    system_prompt = (options.system_prompt or preset.system_prompt).strip()
+    user_prompt = (options.user_prompt or preset.user_prompt).strip()
+    extra = (options.extra_instructions or "").strip()
+    if extra:
+        user_prompt = f"{user_prompt}\n\nAdditional dataset instructions:\n{extra}"
+    return system_prompt, user_prompt
+
+
+def caption_single_image(
+    root: Path,
+    image_path: Path,
+    cfg: AppConfig,
+    options: CaptionOptions,
+    system_prompt: str,
+    user_prompt: str,
+    cancel_event: Optional[threading.Event] = None,
+) -> ItemResult:
+    rel = image_path.relative_to(root).as_posix()
+    t0 = time.monotonic()
+
+    if cancel_event and cancel_event.is_set():
+        return ItemResult(rel_path=rel, status="cancelled")
+
+    skip_existing = options.skip_existing and not options.overwrite
+    if skip_existing:
+        existing = read_caption(image_path)
+        if existing:
+            return ItemResult(
+                rel_path=rel,
+                status="skipped",
+                caption=existing,
+                elapsed_sec=round(time.monotonic() - t0, 2),
+            )
+
+    try:
+        data_url = encode_image_for_vlm(
+            image_path,
+            max_image_side=cfg.max_image_side,
+            image_format=cfg.image_format,
+            jpeg_quality=cfg.jpeg_quality,
+        )
+        if cancel_event and cancel_event.is_set():
+            return ItemResult(rel_path=rel, status="cancelled")
+
+        raw_text = call_vision_caption(
+            cfg=cfg,
+            data_url=data_url,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            model_override=options.model_override,
+        )
+        cleaned = clean_caption(raw_text)
+        if not cleaned:
+            raise ValueError("VLM 返回了空文本。")
+
+        final_caption = apply_trigger_word(
+            cleaned,
+            trigger_word=options.trigger_word,
+            mode=options.trigger_mode,
+            separator=options.trigger_separator,
+        )
+        if not options.dry_run:
+            write_caption_atomic(image_path, final_caption)
+
+        return ItemResult(
+            rel_path=rel,
+            status="done",
+            caption=final_caption,
+            elapsed_sec=round(time.monotonic() - t0, 2),
+        )
+    except Exception as exc:
+        return ItemResult(
+            rel_path=rel,
+            status="error",
+            error=str(exc),
+            elapsed_sec=round(time.monotonic() - t0, 2),
+        )
+
+
+def run_batch(
+    cfg: AppConfig,
+    options: CaptionOptions,
+    progress_cb: Optional[ProgressCallback] = None,
+    cancel_event: Optional[threading.Event] = None,
+    images: Optional[Sequence[Path]] = None,
+) -> BatchSummary:
+    """Run stateless per-image captioning over a folder (with optional concurrency and cancel)."""
+    t_start = time.monotonic()
+    root = Path(options.folder).expanduser().resolve()
+    system_prompt, user_prompt = resolve_prompts(options)
+
+    target_images = list(images) if images is not None else scan_images(root, recursive=options.recursive)
+    if options.only_rel_paths is not None:
+        wanted = {p.replace("\\", "/").lower() for p in options.only_rel_paths}
+        target_images = [
+            p for p in target_images if p.relative_to(root).as_posix().lower() in wanted
+        ]
+
+    summary = BatchSummary(total=len(target_images))
+    if not target_images:
+        summary.elapsed_sec = round(time.monotonic() - t_start, 2)
+        return summary
+
+    workers = max(1, min(16, int(options.concurrency or cfg.concurrency or 1)))
+    completed = 0
+    lock = threading.Lock()
+
+    def _record(res: ItemResult) -> None:
+        nonlocal completed
+        with lock:
+            completed += 1
+            summary.results.append(res)
+            if res.status == "done":
+                summary.done += 1
+            elif res.status == "skipped":
+                summary.skipped += 1
+            elif res.status == "error":
+                summary.failed += 1
+            elif res.status == "cancelled":
+                summary.cancelled += 1
+            cur = completed
+        if progress_cb:
+            progress_cb(res, cur, summary.total)
+
+    if workers == 1:
+        for img_path in target_images:
+            if cancel_event and cancel_event.is_set():
+                rel = img_path.relative_to(root).as_posix()
+                _record(ItemResult(rel_path=rel, status="cancelled"))
+                continue
+            res = caption_single_image(
+                root, img_path, cfg, options, system_prompt, user_prompt, cancel_event
+            )
+            _record(res)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            future_map = {
+                pool.submit(
+                    caption_single_image,
+                    root,
+                    img_path,
+                    cfg,
+                    options,
+                    system_prompt,
+                    user_prompt,
+                    cancel_event,
+                ): img_path
+                for img_path in target_images
+            }
+            for fut in as_completed(future_map):
+                _record(fut.result())
+
+    summary.elapsed_sec = round(time.monotonic() - t_start, 2)
+    return summary

@@ -1,0 +1,303 @@
+"""Caption cleanup, trigger word enforcement, atomic I/O, QC, and bulk edit."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+from .image_utils import caption_path_for
+
+_THINK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"^```(?:text|markdown|md|caption|json)?\s*|\s*```$", flags=re.IGNORECASE)
+_LEAD_IN_RE = re.compile(
+    r"^(?:here(?:'s| is)\s+(?:the\s+)?(?:image\s+)?(?:training\s+)?caption(?:\s+for\s+this\s+image)?|"
+    r"(?:final\s+)?caption|description|output)\s*:\s*",
+    flags=re.IGNORECASE,
+)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_SPACE_RE = re.compile(r"[ \t]+")
+
+
+def clean_caption(raw_text: str) -> str:
+    """Strip reasoning blocks, markdown fences, conversational preambles, and outer quotes."""
+    if not raw_text:
+        return ""
+    text = _THINK_RE.sub("", raw_text).strip()
+    # Handle stray unclosed <think> if model truncated mid-thought
+    if "<think>" in text.lower() and "</think>" in text.lower():
+        text = _THINK_RE.sub("", text).strip()
+    text = _FENCE_RE.sub("", text).strip()
+    text = _LEAD_IN_RE.sub("", text).strip()
+    # Strip surrounding matching quotes if the entire output is quoted
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        text = text[1:-1].strip()
+    # Collapse multi-line paragraphs cleanly into a single natural-language paragraph
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    text = " ".join(lines)
+    text = _SPACE_RE.sub(" ", text).strip()
+    return text
+
+
+def has_trigger_word(text: str, trigger_word: str) -> bool:
+    """Case-insensitive boundary-aware check for trigger_word in text."""
+    trigger = (trigger_word or "").strip()
+    if not trigger:
+        return True
+    pattern = re.compile(
+        rf"(?<![A-Za-z0-9_]){re.escape(trigger)}(?![A-Za-z0-9_])",
+        flags=re.IGNORECASE,
+    )
+    return bool(pattern.search(text or ""))
+
+
+def apply_trigger_word(
+    caption: str,
+    trigger_word: str,
+    mode: str = "prefix",
+    separator: str = ", ",
+) -> str:
+    """Programmatically enforce trigger word without trusting VLM memory.
+
+    Modes:
+    - prefix: prepend `trigger_word + separator` unless already present.
+    - placeholder: replace `{trigger}` if present, otherwise fall back to prefix.
+    - none: leave caption untouched.
+    """
+    text = (caption or "").strip()
+    trigger = (trigger_word or "").strip()
+    if not trigger or mode == "none":
+        return text
+    if not text:
+        return trigger
+
+    if mode == "placeholder":
+        if "{trigger}" in text:
+            return text.replace("{trigger}", trigger).strip()
+        if has_trigger_word(text, trigger):
+            return text
+        return f"{trigger}{separator}{text}".strip()
+
+    # Default: prefix mode
+    if has_trigger_word(text, trigger):
+        return text
+    return f"{trigger}{separator}{text}".strip()
+
+
+def read_caption(image_path: Path) -> str:
+    txt_path = caption_path_for(image_path)
+    if not txt_path.exists():
+        return ""
+    return txt_path.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def write_caption_atomic(image_path: Path, caption: str) -> Path:
+    """Write sidecar .txt atomically via temporary file + os.replace."""
+    txt_path = caption_path_for(image_path)
+    txt_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = txt_path.with_name(f".{txt_path.name}.{os.getpid()}.tmp")
+    content = (caption or "").strip()
+    if content:
+        content += "\n"
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, txt_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    return txt_path
+
+
+def check_caption_issues(
+    caption: str,
+    exists: bool,
+    trigger_word: str = "",
+    min_chars: int = 20,
+    max_chars: int = 1200,
+) -> List[str]:
+    """Return human-readable issue codes for a single caption."""
+    issues: List[str] = []
+    if not exists:
+        return ["missing_txt"]
+    text = (caption or "").strip()
+    if not text:
+        return ["empty"]
+    if _CJK_RE.search(text):
+        issues.append("contains_cjk")
+    if trigger_word and not has_trigger_word(text, trigger_word):
+        issues.append("missing_trigger")
+    if "<think>" in text.lower() or "```" in text:
+        issues.append("raw_markup")
+    if len(text) < max(1, min_chars):
+        issues.append("too_short")
+    if max_chars > 0 and len(text) > max_chars:
+        issues.append("too_long")
+    return issues
+
+
+ISSUE_LABELS: Dict[str, str] = {
+    "missing_txt": "缺 .txt",
+    "empty": "空文件",
+    "contains_cjk": "含中日韩字符",
+    "missing_trigger": "缺触发词",
+    "raw_markup": "含残留标记",
+    "too_short": "过短",
+    "too_long": "过长",
+}
+
+
+@dataclass
+class QCReport:
+    total_images: int
+    captioned: int
+    issue_count: int
+    summary: Dict[str, int] = field(default_factory=dict)
+    items: List[Dict[str, object]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+def run_qc(
+    root: Path,
+    images: Sequence[Path],
+    trigger_word: str = "",
+    min_chars: int = 20,
+    max_chars: int = 1200,
+) -> QCReport:
+    """Inspect captions for all given images and summarize issues."""
+    summary: Dict[str, int] = {}
+    items: List[Dict[str, object]] = []
+    captioned = 0
+    for img_path in images:
+        txt_path = caption_path_for(img_path)
+        exists = txt_path.exists()
+        text = read_caption(img_path) if exists else ""
+        if text:
+            captioned += 1
+        issues = check_caption_issues(
+            text,
+            exists=exists,
+            trigger_word=trigger_word,
+            min_chars=min_chars,
+            max_chars=max_chars,
+        )
+        if issues:
+            for code in issues:
+                summary[code] = summary.get(code, 0) + 1
+            items.append(
+                {
+                    "rel_path": img_path.relative_to(root).as_posix(),
+                    "issues": issues,
+                    "issue_labels": [ISSUE_LABELS.get(c, c) for c in issues],
+                    "char_count": len(text),
+                    "preview": text[:160],
+                }
+            )
+    return QCReport(
+        total_images=len(images),
+        captioned=captioned,
+        issue_count=len(items),
+        summary=summary,
+        items=items,
+    )
+
+
+def apply_bulk_edit_to_text(
+    text: str,
+    find: str = "",
+    replace: str = "",
+    use_regex: bool = False,
+    prepend_trigger: str = "",
+    separator: str = ", ",
+    remove_phrases: Optional[List[str]] = None,
+) -> str:
+    """Apply deterministic text edits to a single caption string."""
+    out = (text or "").strip()
+
+    if find:
+        if use_regex:
+            out = re.sub(find, replace, out)
+        else:
+            out = out.replace(find, replace)
+
+    if remove_phrases:
+        for phrase in remove_phrases:
+            p = (phrase or "").strip()
+            if not p:
+                continue
+            out = re.sub(
+                rf"(?<![A-Za-z0-9_]){re.escape(p)}(?![A-Za-z0-9_])",
+                "",
+                out,
+                flags=re.IGNORECASE,
+            )
+
+    # Clean punctuation gaps left by removals
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    out = re.sub(r",\s*,+", ", ", out)
+    out = _SPACE_RE.sub(" ", out).strip(" ,")
+
+    if prepend_trigger:
+        out = apply_trigger_word(out, prepend_trigger, mode="prefix", separator=separator)
+
+    return out.strip()
+
+
+def bulk_edit_captions(
+    root: Path,
+    images: Sequence[Path],
+    find: str = "",
+    replace: str = "",
+    use_regex: bool = False,
+    prepend_trigger: str = "",
+    separator: str = ", ",
+    remove_phrases: Optional[List[str]] = None,
+    dry_run: bool = True,
+) -> Dict[str, object]:
+    """Batch-edit existing captions across images with optional dry-run preview."""
+    changed: List[Dict[str, str]] = []
+    skipped = 0
+    for img_path in images:
+        txt_path = caption_path_for(img_path)
+        if not txt_path.exists():
+            skipped += 1
+            continue
+        before = read_caption(img_path)
+        if not before:
+            skipped += 1
+            continue
+        after = apply_bulk_edit_to_text(
+            before,
+            find=find,
+            replace=replace,
+            use_regex=use_regex,
+            prepend_trigger=prepend_trigger,
+            separator=separator,
+            remove_phrases=remove_phrases,
+        )
+        if after != before:
+            if not dry_run:
+                write_caption_atomic(img_path, after)
+            changed.append(
+                {
+                    "rel_path": img_path.relative_to(root).as_posix(),
+                    "before": before,
+                    "after": after,
+                }
+            )
+    return {
+        "dry_run": dry_run,
+        "scanned": len(images),
+        "skipped": skipped,
+        "changed_count": len(changed),
+        "changes": changed,
+    }

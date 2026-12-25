@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lora-captioner"
+version = "0.1.0"
+description = "Local VLM batch LoRA captioning CLI and lightweight Web Gallery for Krea 2 and MOSS-Image."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "Pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+    "pydantic>=2.0.0",
+]
+filter = [
+    "opencv-python>=4.8.0",
+    "numpy>=1.24.0",
+    "requests>=2.31.0",
+]
+all = [
+    "lora-captioner[web,filter]",
+]
+
+[project.scripts]
+lora-captioner = "lora_captioner.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["lora_captioner*"]
+
+[tool.setuptools.package-data]
+"lora_captioner.web" = ["static/*"]

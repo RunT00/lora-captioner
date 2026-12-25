@@ -1,0 +1,38 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Temp & local config/secret files
+*.tmp
+.env
+.env.*
+config.local.json
+presets.local.json
+.lora_captioner_cache/
+.vscode/
+.idea/
+
+# Datasets, generated curation outputs, and reports
+datasets/
+final_dataset*/
+raw_images/
+review_output/
+selection.json
+curation_report*.csv
+review_gallery.html
+curation/*/
+curation/*.csv
+curation/*.html
+curation/*.json
+
+# OS files
+Thumbs.db
+.DS_Store

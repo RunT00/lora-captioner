@@ -1,0 +1,132 @@
+# lora-captioner
+
+[English](./README.md) | [简体中文](./README_zh.md)
+
+面向 **Krea 2** 与 **MOSS-Image**（自然语言系 DiT / Flow-Matching 底模）的本地 VLM 批量 LoRA 打标工具，提供 **CLI** 与**极简本地 Web 画廊**。
+
+## 核心特点
+
+- **纯本地、无 Docker 挂载**：直接读取本地图片文件夹，原图严格只读，仅原子写入同名 `.txt`。
+- **一图一请求无状态调用**：支持 Ollama / LM Studio / vLLM / llama.cpp 等所有 OpenAI 兼容 Vision API，避免上下文污染、串标与长对话超时。
+- **Trigger Word 硬拼接**：由 Python 统一校验去重并在开头强制插入（支持 `prefix` / `placeholder` / `none` 模式），不靠模型“记住”触发词。
+- **针对 Krea 2 与 MOSS-Image 调优的自然语言预设**：
+  - `krea2_action` / `krea2_character` / `krea2_style` / `krea2_object`
+  - `moss_action` / `moss_character` / `moss_style` / `moss_detailed`（保留画面可见文字原文引号，适配 Qwen 文本编码器）
+  - `general_natural`
+  - 支持在项目根目录放 `presets.local.json`（已被 `.gitignore` 忽略）扩展或覆盖自定义预设，示例见 [presets.example.json](./presets.example.json)。
+- **送检图按需缩放**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。
+- **断点续跑与原子写入**：默认跳过已有非空 `.txt`，中断后重跑无缝继续；写文件采用临时文件 + `os.replace`。
+- **质检与批量词条编辑**：一键检查缺 `.txt`、空文件、含中日韩字符、缺触发词、残留标记与长度异常；支持批量查找替换（含正则）、去禁用词、补触发词前缀（默认先预览再写入）。
+- **可选数据集筛选工具 (`curation/`)**：支持先做分辨率/锐度指标计算与结构化 VLM 质检（`quality_filter.py`），生成离线 HTML 点选页（`build_review_gallery.py`），再导出标准 `train/` 与 `val/` 目录到 `datasets/`。
+
+## 安装依赖
+
+```powershell
+pip install -r requirements.txt
+```
+
+或通过 `pyproject.toml` 按需安装：
+
+```powershell
+pip install -e ".[web]"      # CLI + 本地 Web 画廊
+pip install -e ".[filter]"   # 可选 curation/ 依赖
+```
+
+> 仅使用 CLI 时只需 `Pillow`；使用本地 Web 画廊需要 `fastapi`、`uvicorn`、`pydantic`。
+
+## 快速上手
+
+### 1. 启动本地 Web 画廊（推荐）
+
+Windows 下可直接双击运行 `run_gallery.bat`，或执行：
+
+```powershell
+python -m lora_captioner serve --open
+```
+
+也可以直接传入数据集目录：
+
+```powershell
+python -m lora_captioner serve "D:\datasets\my_lora" --open
+```
+
+默认仅监听 `127.0.0.1:7868`。进入界面后：
+1. 点击右上角 **设置**，填好本地 VLM 的 API URL（如 `http://127.0.0.1:11434/v1`），点 **探测** 选择视觉模型并保存。
+2. 粘贴图片文件夹路径（或点 **浏览**），点击 **打开**。
+3. 点击 **批量打标**，选预设（如 `Krea 2 · 人物 / 角色` 或 `MOSS-Image · 人物 / 角色`）、填 Trigger Word，开始运行。
+4. 在三栏画廊里逐张复核修改（快捷键：`Ctrl+S` 保存，`Ctrl+Enter` 保存并下一张，`Alt+←/→` 切图，点击图片缩放）。
+
+> **API Key 保护**：`config.local.json` 已加入 `.gitignore`。Web UI 会对已保存的 API Key 脱敏显示（`****`）；留空保存会保留原 Key，填入 `EMPTY` 可清除。
+
+### 2. CLI 常用命令
+
+```powershell
+# 初始化配置
+python -m lora_captioner init-config --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
+
+# 查看可用预设 / 探测接口模型
+python -m lora_captioner presets
+python -m lora_captioner models
+
+# 批量打标（默认断点续跑跳过已有非空 .txt）
+python -m lora_captioner caption "D:\datasets\char01" --preset krea2_character --trigger ohwx_char
+
+# 覆盖重打 / 仅预览不写盘
+python -m lora_captioner caption "D:\datasets\char01" --preset moss_character --trigger linchar --overwrite
+python -m lora_captioner caption "D:\datasets\char01" --dry-run
+
+# 质检
+python -m lora_captioner qc "D:\datasets\char01" --trigger ohwx_char
+
+# 批量查找替换 / 去禁用词 / 补触发词（默认预览，加 --apply 才写入）
+python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char
+python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
+```
+
+### 3. 可选：数据集初筛与人工点选 (`curation/`)
+
+```powershell
+pip install -r requirements-filter.txt
+
+# 1. 计算锐度指标 + 调用 VLM 结构化质检 -> datasets/reports/curation_report.csv
+python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
+
+# 2. 按 CSV 分类并生成离线 HTML 点选页 -> datasets/review/review_gallery.html
+python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+
+# 3. 导出 train/val 目录与 .txt 标注 -> datasets/final/
+python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
+```
+
+完整筛选流程说明见 [curation/curation_guide_zh.md](./curation/curation_guide_zh.md)（[English](./curation/curation_guide.md)）。
+
+## 自定义预设
+
+将 `presets.example.json` 复制为 `presets.local.json`（已被 `.gitignore` 忽略），按 JSON 数组格式添加你的专属预设即可。若 `id` 与内置预设相同，将优先使用本地定义。
+
+## 目录结构
+
+```text
+lora_captioner/
+├── config.py        # 配置读写、URL 规范化、API Key 脱敏
+├── presets.py       # Krea 2 / MOSS-Image 自然语言预设 + presets.local.json 加载
+├── image_utils.py   # 目录扫描、安全路径校验、EXIF/RGB 处理、VLM 编码与缩略图
+├── vlm_client.py    # 零第三方依赖 OpenAI 兼容 VLM 客户端（urllib.request）
+├── text_utils.py    # 输出清洗、Trigger 硬拼接、原子写 .txt、质检与批量编辑
+├── engine.py        # 无状态批量打标引擎
+├── cli.py           # CLI 入口
+└── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 三栏画廊前端
+curation/            # 可选：锐度 + VLM 结构化初筛与离线 HTML 点选导出脚本
+datasets/            # 本地数据工作目录，已加入 .gitignore（raw/, reports/, review/, final/）
+tests/               # 单元测试与端到端 API 测试（无需联网或监听端口）
+```
+
+## 运行测试
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## 开源协议
+
+[MIT](./LICENSE)

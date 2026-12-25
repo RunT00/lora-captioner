@@ -1,0 +1,12 @@
+[
+  {
+    "id": "custom_product_studio",
+    "name": "Custom · Product Studio Shot",
+    "model_family": "general",
+    "category": "object",
+    "style": "natural",
+    "description": "Example custom preset loaded from presets.local.json (copy this file to presets.local.json and edit as needed).",
+    "system_prompt": "You are a precise dataset captioner preparing English natural-language captions for a product LoRA.\nWrite 2 to 3 concise declarative sentences describing the camera angle, placement, background surface, shadows, and studio lighting.\nOutput ONLY the final caption text without trigger words, preambles, or quality buzzwords.",
+    "user_prompt": "Describe the product's framing, placement, background, and lighting in natural English sentences."
+  }
+]
