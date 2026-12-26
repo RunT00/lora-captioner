@@ -32,6 +32,7 @@ const state = {
     search: "",
     sharpThreshold: 25,
     csvPath: "",
+    nextCsvPath: "",
     selectionPath: "",
     meta: {},
     defaultExportDir: "",
@@ -986,6 +987,7 @@ function applyCurationSnapshot(snap) {
   c.checkedCount = snap.checked_count || 0;
   c.sharpThreshold = snap.sharp_threshold ?? 25;
   c.csvPath = snap.csv_path || "";
+  c.nextCsvPath = snap.next_csv_path || "";
   c.selectionPath = snap.selection_path || "";
   c.meta = snap.meta || {};
   c.defaultExportDir = snap.default_export_dir || "";
@@ -1882,6 +1884,12 @@ function wireCurationEvents() {
     renderSavedPromptsSelect();
     updateCurMetaHint();
     openModal("curationRunModal");
+  });
+  $("curNewCsvBtn").addEventListener("click", () => {
+    if (state.curation.nextCsvPath) {
+      $("curCsvPathInput").value = state.curation.nextCsvPath;
+      updateCurMetaHint();
+    }
   });
   $("curLoadCsvBtn").addEventListener("click", async () => {
     try {

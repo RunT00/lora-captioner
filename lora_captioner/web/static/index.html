@@ -660,7 +660,8 @@
         <div class="cur-csv-box">
           <span class="field-label" data-i18n="curRun.csvLabel">本次任务报告 CSV 路径（不同主题用不同 CSV，自动配对独立的 .selection.json）</span>
           <div class="input-with-btn">
-            <input id="curCsvPathInput" type="text" placeholder="datasets/reports/curation_xxx.csv" />
+            <input id="curCsvPathInput" type="text" placeholder="datasets/reports/curation_report_my_dataset_1.csv" />
+            <button id="curNewCsvBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.newCsv" data-i18n-title="curRun.newCsvTitle" title="自动递增编号新建报告 CSV">新建编号</button>
             <button id="curLoadCsvBtn" class="btn btn-ghost btn-sm" data-i18n="curRun.loadCsv">仅载入 CSV</button>
           </div>
           <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel">可选：底表 CSV（跳过底表里已判低清/模糊/裁切的硬伤图，加速新主题重筛）</span>

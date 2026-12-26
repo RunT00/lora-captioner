@@ -752,6 +752,35 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(matched["dataset"], str((ds_match / "train").resolve()))
             self.assertEqual(matched["val_dataset"], str((ds_match / "val").resolve()))
 
+    def test_curation_report_naming_cjk_and_increment(self) -> None:
+        from lora_captioner.curation import default_curation_paths, folder_slug, next_curation_csv_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            reports.mkdir()
+            folder = Path(tmp) / "raw" / "demo_dataset"
+            folder.mkdir(parents=True)
+
+            csv1, _ = default_curation_paths(folder, reports_dir=reports)
+            self.assertEqual(csv1.name, "curation_report_demo_dataset_1.csv")
+            csv1.write_text("", encoding="utf-8")
+
+            csv2 = next_curation_csv_path(folder, reports_dir=reports)
+            self.assertEqual(csv2.name, "curation_report_demo_dataset_2.csv")
+            csv2.write_text("", encoding="utf-8")
+
+            latest, _ = default_curation_paths(folder, reports_dir=reports)
+            self.assertEqual(latest.name, "curation_report_demo_dataset_2.csv")
+            self.assertEqual(next_curation_csv_path(folder, reports_dir=reports).name, "curation_report_demo_dataset_3.csv")
+
+            # Legacy hash-named report is still reused when no numbered report exists
+            folder2 = Path(tmp) / "raw" / "sample_set"
+            folder2.mkdir(parents=True)
+            legacy = reports / f"curation_{folder_slug(folder2)}.csv"
+            legacy.write_text("", encoding="utf-8")
+            got, _ = default_curation_paths(folder2, reports_dir=reports)
+            self.assertEqual(got, legacy)
+
 
 if __name__ == "__main__":
     unittest.main()

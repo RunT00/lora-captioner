@@ -36,6 +36,7 @@ from ..curation import (
     load_curation_csv,
     load_curation_meta,
     load_decisions,
+    next_curation_csv_path,
     run_curation_batch,
     save_curation_csv_atomic,
     save_curation_meta_atomic,
@@ -885,6 +886,7 @@ def create_app(
         snap["folder"] = str(root)
         snap["recursive"] = state.recursive
         snap["csv_path"] = str(csv_p)
+        snap["next_csv_path"] = str(next_curation_csv_path(root))
         snap["selection_path"] = str(sel_p)
         snap["meta"] = load_curation_meta(csv_p)
         snap["default_export_dir"] = str(FINAL_DIR / root.name)
@@ -921,6 +923,7 @@ def create_app(
         snap["folder"] = str(root)
         snap["recursive"] = state.recursive
         snap["csv_path"] = str(csv_p)
+        snap["next_csv_path"] = str(next_curation_csv_path(root))
         snap["selection_path"] = str(sel_p)
         snap["meta"] = load_curation_meta(csv_p)
         snap["default_export_dir"] = str(FINAL_DIR / root.name)

@@ -217,10 +217,51 @@ def folder_slug(folder: Path) -> str:
     return f"{tail}_{digest}"
 
 
-def default_curation_paths(folder: Path) -> Tuple[Path, Path]:
-    slug = folder_slug(folder)
-    csv_p = REPORTS_DIR / f"curation_{slug}.csv"
-    return (csv_p, selection_path_for_csv(csv_p))
+def safe_folder_label(folder: Path) -> str:
+    """Return a readable filename-safe folder label that preserves Unicode/CJK names."""
+    label = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", folder.name).strip("._ ")
+    return label or "dataset"
+
+
+def _numbered_curation_reports(label: str, reports_dir: Path) -> List[Tuple[int, Path]]:
+    if not reports_dir.exists() or not reports_dir.is_dir():
+        return []
+    pat = re.compile(rf"^curation_report_{re.escape(label)}_(\d+)\.csv$", re.IGNORECASE)
+    found: List[Tuple[int, Path]] = []
+    for p in reports_dir.iterdir():
+        if not p.is_file():
+            continue
+        m = pat.match(p.name)
+        if m:
+            found.append((int(m.group(1)), p))
+    found.sort(key=lambda pair: pair[0])
+    return found
+
+
+def next_curation_csv_path(folder: Path, reports_dir: Optional[Path] = None) -> Path:
+    """Return the next auto-incremented curation report path: curation_report_<name>_<N>.csv."""
+    base_dir = reports_dir if reports_dir is not None else REPORTS_DIR
+    label = safe_folder_label(folder)
+    existing = _numbered_curation_reports(label, base_dir)
+    next_idx = (existing[-1][0] + 1) if existing else 1
+    return base_dir / f"curation_report_{label}_{next_idx}.csv"
+
+
+def default_curation_paths(folder: Path, reports_dir: Optional[Path] = None) -> Tuple[Path, Path]:
+    base_dir = reports_dir if reports_dir is not None else REPORTS_DIR
+    label = safe_folder_label(folder)
+    existing = _numbered_curation_reports(label, base_dir)
+    if existing:
+        csv_p = existing[-1][1]
+        return (csv_p, selection_path_for_csv(csv_p, legacy_folder=folder))
+
+    # Backward compat: reuse an existing legacy hash-named report if present.
+    legacy_csv = base_dir / f"curation_{folder_slug(folder)}.csv"
+    if legacy_csv.exists():
+        return (legacy_csv, selection_path_for_csv(legacy_csv, legacy_folder=folder))
+
+    csv_p = base_dir / f"curation_report_{label}_1.csv"
+    return (csv_p, selection_path_for_csv(csv_p, legacy_folder=folder))
 
 
 def selection_path_for_csv(csv_path: Path, legacy_folder: Optional[Path] = None) -> Path:
