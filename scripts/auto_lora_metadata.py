@@ -689,7 +689,7 @@ def main() -> int:
 
     if args.use_vlm:
         file_vlm = load_vlm_config(args.vlm_config)
-        api_url = args.api_url or file_vlm.get("api_url") or "http://127.0.0.1:8080/v1"
+        api_url = args.api_url or file_vlm.get("api_url") or "http://127.0.0.1:11434/v1"
         api_key = args.api_key or file_vlm.get("api_key") or "EMPTY"
         model = args.model or file_vlm.get("model") or ""
         print(f"[INFO] Calling VLM ({model or 'missing'}) with {len(sample_images)} sample image(s) and {len(train_stats['sample_captions'])} caption(s)...")
