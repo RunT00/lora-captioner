@@ -19,7 +19,7 @@
       "topbar.refresh": "刷新",
       "topbar.refreshTitle": "重新扫描当前目录（同步磁盘新增/删除/外部修改）",
       "topbar.batchCaption": "批量打标",
-      "topbar.qcBulk": "质检 / 批改",
+      "topbar.qcBulk": "批量改词",
       "topbar.curationRun": "开始质检 / CSV",
       "topbar.curationExport": "导出数据集 / 分桶",
       "topbar.settings": "设置",
@@ -166,6 +166,9 @@
       "batch.triggerMode.placeholder": "占位符模式（无则回退前缀）",
       "batch.triggerMode.none": "不自动插入",
       "batch.concurrency": "并发数（本地单卡建议 1）",
+      "batch.maxSide": "送检图最长边 px（0=原图，原文件永不修改）",
+      "batch.temperature": "Temperature",
+      "batch.maxTokens": "Max Tokens",
       "batch.extra": "额外补充指令（可选）",
       "batch.extraPlaceholder": "例如：Do not describe hair color or eye color. Focus on clothing and lighting.",
       "batch.systemPrompt": "System Prompt（默认使用所选预设，可临时微调）",
@@ -175,9 +178,10 @@
       "batch.start": "开始批量打标",
       "batch.saveAsPreset": "存为新预设",
       "batch.saveAsPresetTitle": "将当前 System Prompt 保存为 presets.local.json 中的自定义预设",
+      "batch.managePresets": "管理预设",
 
       // Tools Modal
-      "tools.title": "质检与批量词条编辑",
+      "tools.title": "批量改词",
       "tools.tabQc": "质检报告",
       "tools.tabBulk": "批量查找替换 / 补前缀",
       "tools.runQc": "重新质检",
@@ -197,7 +201,8 @@
       "tools.bulkSummaryApplied": "已写入：扫描 {scanned}，已修改 {changed} 条",
 
       // Settings Modal
-      "settings.title": "VLM 接口与默认设置",
+      "settings.title": "全局 VLM 设置",
+      "presets.modalTitle": "管理打标预设",
       "settings.apiUrl": "API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）",
       "settings.apiKey": "API Key（本地一般填 EMPTY）",
       "settings.apiKeySaved": "已保存（留空保留原 Key，填 EMPTY 清除）",
@@ -403,7 +408,7 @@
       "topbar.refresh": "Refresh",
       "topbar.refreshTitle": "Rescan current folder to sync added, deleted, or externally edited files",
       "topbar.batchCaption": "Batch Caption",
-      "topbar.qcBulk": "QC / Bulk Edit",
+      "topbar.qcBulk": "Bulk Edit",
       "topbar.curationRun": "Run QC / CSV",
       "topbar.curationExport": "Export / Buckets",
       "topbar.settings": "Settings",
@@ -550,6 +555,9 @@
       "batch.triggerMode.placeholder": "Placeholder (fallback to prefix)",
       "batch.triggerMode.none": "Do not insert",
       "batch.concurrency": "Concurrency (1 recommended for local GPU)",
+      "batch.maxSide": "Max Image Side px (0=original, files untouched)",
+      "batch.temperature": "Temperature",
+      "batch.maxTokens": "Max Tokens",
       "batch.extra": "Extra Instructions (optional)",
       "batch.extraPlaceholder": "e.g. Do not describe hair color or eye color. Focus on clothing and lighting.",
       "batch.systemPrompt": "System Prompt (loaded from preset, editable per run)",
@@ -559,9 +567,10 @@
       "batch.start": "Start Batch Caption",
       "batch.saveAsPreset": "Save as Preset",
       "batch.saveAsPresetTitle": "Save current System Prompt as a custom preset in presets.local.json",
+      "batch.managePresets": "Manage Presets",
 
       // Tools Modal
-      "tools.title": "QC & Bulk Caption Edit",
+      "tools.title": "Bulk Caption Edit",
       "tools.tabQc": "QC Report",
       "tools.tabBulk": "Find & Replace / Prepend",
       "tools.runQc": "Re-run QC",
@@ -581,7 +590,8 @@
       "tools.bulkSummaryApplied": "Applied: scanned {scanned}, modified {changed}",
 
       // Settings Modal
-      "settings.title": "VLM API & Default Settings",
+      "settings.title": "Global VLM Settings",
+      "presets.modalTitle": "Manage Caption Presets",
       "settings.apiUrl": "API URL (OpenAI-compatible: Ollama / LM Studio / vLLM)",
       "settings.apiKey": "API Key (usually EMPTY for local)",
       "settings.apiKeySaved": "Saved (leave blank to keep, type EMPTY to clear)",

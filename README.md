@@ -53,7 +53,7 @@ python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 ```
 
 The server listens only on `127.0.0.1:7868` by default:
-1. Open **Settings** (top-right), set your OpenAI-compatible Vision API URL (e.g., `http://127.0.0.1:11434/v1`), click **Detect** to pick a vision model, and save. Use **EN / 中** next to the logo to switch the UI language.
+1. Open **Settings** (top-right) to configure the shared OpenAI-compatible Vision API URL (e.g., `http://127.0.0.1:11434/v1`), API Key, Model ID (**Detect**), and timeout. Use **EN / 中** next to the logo to switch the UI language.
 2. Paste your dataset directory path (or click **Browse**) and click **Open**.
 3. Switch between **Caption Gallery**, **Curation**, and **LoRA Metadata** modes from the top bar:
    - **Curation**: Click **Run QC / CSV** to run resumable sharpness + structured VLM checks (with saved criteria templates and optional base CSV skipping), triage images (`T` Train · `V` Val · `S` Skip · `←/→` navigate), filter via the framing × angle matrix, pick stratified `Val` samples, then click **Export / Buckets** to export `train/` & `val/` or per-bucket review folders (prompts before overwriting existing non-empty folders, with an optional full-directory clear for bucket exports) and jump straight into captioning `train/`.
@@ -122,7 +122,7 @@ See [scripts/curation_guide.md](./scripts/curation_guide.md) ([中文](./scripts
 
 ## Custom Presets
 
-You can create, duplicate, edit, or delete custom presets directly from the Web Workbench — either click **Save as Preset** inside the **Batch Caption** modal or open **Settings → Custom Presets**. Changes are saved atomically to `presets.local.json` (gitignored) and shared with the CLI.
+You can create, duplicate, edit, or delete custom presets directly from the Web Workbench — click **Save as Preset** or **Manage Presets** inside the **Batch Caption** modal. Changes are saved atomically to `presets.local.json` (gitignored) and shared with the CLI.
 
 Alternatively, copy `presets.example.json` to `presets.local.json` and edit it manually. Custom IDs are loaded alongside built-in presets and can override built-ins with the same `id` (deleting an override restores the built-in default).
 

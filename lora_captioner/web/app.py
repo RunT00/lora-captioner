@@ -293,6 +293,9 @@ class StartJobBody(BaseModel):
     recursive: Optional[bool] = None
     overwrite: bool = False
     concurrency: Optional[int] = None
+    max_image_side: Optional[int] = None
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
     only_rel_paths: Optional[List[str]] = None
 
 
@@ -773,7 +776,14 @@ def create_app(
             overwrite=body.overwrite,
             concurrency=body.concurrency or state.cfg.concurrency,
         )
-        cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
+        cfg_dict = state.cfg.to_dict()
+        if body.max_image_side is not None:
+            cfg_dict["max_image_side"] = max(0, int(body.max_image_side))
+        if body.temperature is not None:
+            cfg_dict["temperature"] = max(0.0, min(2.0, float(body.temperature)))
+        if body.max_tokens is not None:
+            cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
+        cfg_snapshot = AppConfig.from_dict(cfg_dict)
 
         def _worker() -> None:
             def _progress(res: ItemResult, done_n: int, total_n: int) -> None:
@@ -1022,7 +1032,14 @@ def create_app(
             base_csv_path=body.base_csv_path or "",
             only_rel_paths=body.only_rel_paths,
         )
-        cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
+        cfg_dict = state.cfg.to_dict()
+        if body.max_image_side is not None:
+            cfg_dict["max_image_side"] = max(0, int(body.max_image_side))
+        if body.temperature is not None:
+            cfg_dict["temperature"] = max(0.0, min(2.0, float(body.temperature)))
+        if body.max_tokens is not None:
+            cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
+        cfg_snapshot = AppConfig.from_dict(cfg_dict)
 
         def _worker() -> None:
             def _progress(res: CurationItemResult, done_n: int, total_n: int) -> None:

@@ -166,6 +166,7 @@ class CoreTests(unittest.TestCase):
             OpenFolderBody,
             RecaptionOneBody,
             SaveCaptionBody,
+            StartJobBody,
         )
 
         fake = _FakeVLM()
@@ -249,6 +250,34 @@ class CoreTests(unittest.TestCase):
                     max_chars=1200,
                 )
                 self.assertEqual(qc["issue_count"], 0)
+
+                # Verify per-job overrides (including 0 values) apply without mutating global config.
+                import time as _time
+                before_calls = fake.call_count
+                routes[(("POST",), "/api/jobs/start")](
+                    StartJobBody(
+                        preset_id="moss_character",
+                        trigger_word="linchar",
+                        overwrite=True,
+                        max_image_side=0,
+                        temperature=0.0,
+                        max_tokens=768,
+                        only_rel_paths=["01.png"],
+                    )
+                )
+                for _ in range(50):
+                    cur = routes[(("GET",), "/api/jobs/current")]()["job"]
+                    if cur and cur["status"] != "running":
+                        break
+                    _time.sleep(0.05)
+                self.assertEqual(cur["status"], "done")
+                self.assertEqual(fake.call_count, before_calls + 1)
+                last_payload = json.loads(fake.last_request.data.decode("utf-8"))
+                self.assertEqual(last_payload["temperature"], 0.0)
+                self.assertEqual(last_payload["max_tokens"], 768)
+                cfg_after = routes[(("GET",), "/api/config")]()
+                self.assertEqual(cfg_after["max_tokens"], 512)
+                self.assertEqual(cfg_after["temperature"], 0.2)
 
     def test_curation_metrics_resume_matrix_and_export(self) -> None:
         from PIL import ImageDraw

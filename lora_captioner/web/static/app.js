@@ -111,7 +111,7 @@ function getPresetById(id) {
 }
 
 function populatePresetSelects() {
-  const selects = [$("quickPresetSelect"), $("batchPresetSelect"), $("cfgDefaultPreset")];
+  const selects = [$("quickPresetSelect"), $("batchPresetSelect")];
   selects.forEach((sel) => {
     const prev = sel.value;
     sel.innerHTML = "";
@@ -180,11 +180,17 @@ function saveCurrentBatchFormPrefs() {
   const sysRaw = $("batchSystemPrompt").value;
   const isCustomSys = Boolean(preset && sysRaw.trim() !== (preset.system_prompt || "").trim());
   const conc = parseInt($("batchConcurrency").value, 10);
+  const maxSide = parseInt($("batchMaxSide").value, 10);
+  const temp = parseFloat($("batchTemperature").value);
+  const maxTokens = parseInt($("batchMaxTokens").value, 10);
   saveBatchPrefs({
     preset_id: presetId,
     trigger_word: $("batchTriggerInput").value,
     trigger_mode: $("batchTriggerMode").value,
     concurrency: Number.isFinite(conc) && conc >= 1 ? conc : 1,
+    max_image_side: Number.isFinite(maxSide) && maxSide >= 0 ? maxSide : 1024,
+    temperature: Number.isFinite(temp) ? temp : 0.2,
+    max_tokens: Number.isFinite(maxTokens) && maxTokens >= 64 ? maxTokens : 2048,
     extra_instructions: $("batchExtraInput").value,
     system_prompt: isCustomSys ? sysRaw : "",
     system_prompt_custom: isCustomSys,
@@ -195,6 +201,7 @@ function saveCurrentBatchFormPrefs() {
 
 function restoreBatchFormPrefs() {
   const prefs = loadBatchPrefs();
+  const cfg = state.config || {};
   if (prefs.preset_id && state.presets.some((p) => p.id === prefs.preset_id)) {
     $("batchPresetSelect").value = prefs.preset_id;
   }
@@ -210,7 +217,22 @@ function restoreBatchFormPrefs() {
   if (Number.isFinite(prefs.concurrency) && prefs.concurrency >= 1) {
     $("batchConcurrency").value = prefs.concurrency;
   } else {
-    $("batchConcurrency").value = (state.config && state.config.concurrency) || 1;
+    $("batchConcurrency").value = cfg.concurrency ?? 1;
+  }
+  if (Number.isFinite(prefs.max_image_side) && prefs.max_image_side >= 0) {
+    $("batchMaxSide").value = prefs.max_image_side;
+  } else {
+    $("batchMaxSide").value = cfg.max_image_side ?? 1024;
+  }
+  if (Number.isFinite(prefs.temperature)) {
+    $("batchTemperature").value = prefs.temperature;
+  } else {
+    $("batchTemperature").value = cfg.temperature ?? 0.2;
+  }
+  if (Number.isFinite(prefs.max_tokens) && prefs.max_tokens >= 64) {
+    $("batchMaxTokens").value = prefs.max_tokens;
+  } else {
+    $("batchMaxTokens").value = cfg.max_tokens ?? 2048;
   }
   if (typeof prefs.extra_instructions === "string") {
     $("batchExtraInput").value = prefs.extra_instructions;
@@ -681,6 +703,9 @@ async function startBatchJob() {
   }
   const preset = getPresetById($("batchPresetSelect").value);
   const sysText = $("batchSystemPrompt").value.trim();
+  const maxSideRaw = parseInt($("batchMaxSide").value, 10);
+  const tempRaw = parseFloat($("batchTemperature").value);
+  const maxTokensRaw = parseInt($("batchMaxTokens").value, 10);
   const payload = {
     preset_id: $("batchPresetSelect").value,
     trigger_word: $("batchTriggerInput").value.trim(),
@@ -690,6 +715,9 @@ async function startBatchJob() {
     extra_instructions: $("batchExtraInput").value.trim(),
     overwrite: $("batchOverwriteCheck").checked,
     concurrency: parseInt($("batchConcurrency").value, 10) || 1,
+    max_image_side: Number.isFinite(maxSideRaw) && maxSideRaw >= 0 ? maxSideRaw : null,
+    temperature: Number.isFinite(tempRaw) ? tempRaw : null,
+    max_tokens: Number.isFinite(maxTokensRaw) && maxTokensRaw >= 64 ? maxTokensRaw : null,
     only_rel_paths: onlyPaths,
   };
   $("activeTriggerInput").value = payload.trigger_word;
@@ -715,12 +743,7 @@ function loadSettingsIntoForm() {
   $("cfgApiKey").value = "";
   $("cfgApiKey").placeholder = c.has_api_key ? t("settings.apiKeySaved") : "EMPTY";
   $("cfgModel").value = c.model || "";
-  $("cfgMaxSide").value = c.max_image_side ?? 1024;
-  $("cfgConcurrency").value = c.concurrency ?? 1;
-  $("cfgTemperature").value = c.temperature ?? 0.2;
-  $("cfgMaxTokens").value = c.max_tokens ?? 2048;
   $("cfgTimeout").value = c.timeout_sec ?? 120;
-  if (c.default_preset) $("cfgDefaultPreset").value = c.default_preset;
 }
 
 async function saveSettings() {
@@ -728,11 +751,6 @@ async function saveSettings() {
     const payload = {
       api_url: $("cfgApiUrl").value.trim(),
       model: $("cfgModel").value.trim(),
-      default_preset: $("cfgDefaultPreset").value,
-      max_image_side: parseInt($("cfgMaxSide").value, 10) || 0,
-      concurrency: parseInt($("cfgConcurrency").value, 10) || 1,
-      temperature: parseFloat($("cfgTemperature").value),
-      max_tokens: parseInt($("cfgMaxTokens").value, 10) || 2048,
       timeout_sec: parseInt($("cfgTimeout").value, 10) || 120,
     };
     const typedKey = $("cfgApiKey").value.trim();
@@ -744,11 +762,6 @@ async function saveSettings() {
       body: JSON.stringify(payload),
     });
     state.config = updated;
-    $("quickPresetSelect").value = updated.default_preset;
-    $("batchPresetSelect").value = updated.default_preset;
-    $("batchConcurrency").value = updated.concurrency;
-    syncBatchPresetFields();
-    saveBatchPrefs({ preset_id: updated.default_preset, concurrency: updated.concurrency, system_prompt: "", system_prompt_custom: false });
     closeModal("settingsModal");
     toast(t("toast.settingsSaved"));
   } catch (err) {
@@ -781,46 +794,6 @@ async function fetchModels() {
   } finally {
     btn.disabled = false;
     btn.textContent = t("settings.detect");
-  }
-}
-
-async function runQcCheck() {
-  if (!state.folder) {
-    toast(t("toast.openFolderFirst"), "err");
-    return;
-  }
-  try {
-    const tw = encodeURIComponent($("activeTriggerInput").value.trim());
-    const report = await api(`/api/qc?trigger_word=${tw}`);
-    $("qcSummaryText").textContent = t("tools.qcSummary", {
-      total: report.total_images,
-      captioned: report.captioned,
-      issues: report.issue_count,
-    });
-    const list = $("qcList");
-    list.innerHTML = "";
-    if (!report.items.length) {
-      list.innerHTML = `<div class="empty-hint">${t("tools.qcClean")}</div>`;
-      return;
-    }
-    report.items.forEach((it) => {
-      const div = document.createElement("div");
-      div.className = "qc-item";
-      const pathSpan = document.createElement("span");
-      pathSpan.className = "mono";
-      pathSpan.textContent = it.rel_path;
-      const issueSpan = document.createElement("span");
-      issueSpan.className = "issue-pill";
-      issueSpan.textContent = getIssueLabels(it).join(t("listSep"));
-      div.append(pathSpan, issueSpan);
-      div.addEventListener("click", () => {
-        closeModal("toolsModal");
-        selectImage(it.rel_path);
-      });
-      list.appendChild(div);
-    });
-  } catch (err) {
-    toast(err.message, "err");
   }
 }
 
@@ -960,13 +933,14 @@ function wireEvents() {
     syncBatchPresetFields();
     saveCurrentBatchFormPrefs();
   });
-  ["batchTriggerInput", "batchExtraInput", "batchSystemPrompt", "batchConcurrency"].forEach((id) => {
+  ["batchTriggerInput", "batchExtraInput", "batchSystemPrompt", "batchConcurrency", "batchMaxSide", "batchTemperature", "batchMaxTokens"].forEach((id) => {
     $(id).addEventListener("input", saveCurrentBatchFormPrefs);
   });
   ["batchTriggerMode", "batchOverwriteCheck", "batchOnlyMissingCheck"].forEach((id) => {
     $(id).addEventListener("change", saveCurrentBatchFormPrefs);
   });
   $("batchSavePresetBtn").addEventListener("click", openPresetEditorFromBatch);
+  $("batchManagePresetsBtn").addEventListener("click", openPresetManagerFromBatch);
   $("startBatchBtn").addEventListener("click", startBatchJob);
   $("cancelJobBtn").addEventListener("click", async () => {
     const endpoint = state.activeJobKind === "curation" ? "/api/curation/cancel" : "/api/jobs/cancel";
@@ -974,41 +948,22 @@ function wireEvents() {
     toast(t("toast.cancelSent"));
   });
 
-  // Tools modal
+  // Bulk Edit modal
   $("openToolsModalBtn").addEventListener("click", () => {
     $("bulkPrependInput").value = $("activeTriggerInput").value.trim();
     openModal("toolsModal");
-    runQcCheck();
-  });
-  document.querySelectorAll("#toolsModal [data-subtab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#toolsModal [data-subtab]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.querySelectorAll("#toolsModal .subpane").forEach((p) => p.classList.add("hidden"));
-      $(btn.dataset.subtab).classList.remove("hidden");
-    });
   });
   $("langToggleBtn").addEventListener("click", () => {
     i18n.toggleLang();
     rerenderForLanguage();
   });
-  $("runQcBtn").addEventListener("click", runQcCheck);
   $("bulkPreviewBtn").addEventListener("click", () => runBulkEdit(true));
   $("bulkApplyBtn").addEventListener("click", () => runBulkEdit(false));
 
-  // Settings modal
+  // Settings modal (shared VLM connection fields)
   $("openSettingsModalBtn").addEventListener("click", () => {
     loadSettingsIntoForm();
-    setSettingsTab("cfgVlmPane");
-    renderPresetList();
-    if (state.presets.length) {
-      const defId = state.selectedPresetEditorId || (state.config && state.config.default_preset) || state.presets[0].id;
-      selectPresetInEditor(defId);
-    }
     openModal("settingsModal");
-  });
-  document.querySelectorAll("#settingsModal [data-settings-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
   });
   $("presetNewBtn").addEventListener("click", startNewPresetDraft);
   $("pmDuplicateBtn").addEventListener("click", duplicateCurrentPresetDraft);
@@ -2246,15 +2201,6 @@ function renderExportBucketsChecklist() {
   });
 }
 
-function setSettingsTab(tabId) {
-  document.querySelectorAll("#settingsModal [data-settings-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.settingsTab === tabId);
-  });
-  $("cfgVlmPane").classList.toggle("hidden", tabId !== "cfgVlmPane");
-  $("cfgPresetsPane").classList.toggle("hidden", tabId !== "cfgPresetsPane");
-  $("saveSettingsBtn").classList.toggle("hidden", tabId !== "cfgVlmPane");
-}
-
 function makeUniquePresetId(baseId) {
   const cleanBase = String(baseId || "custom_preset").replace(/[^A-Za-z0-9_-]/g, "_").replace(/^[^A-Za-z0-9]+/, "") || "custom_preset";
   const taken = new Set(state.presets.map((p) => p.id.toLowerCase()));
@@ -2349,12 +2295,20 @@ function duplicateCurrentPresetDraft() {
   $("pmName").focus();
 }
 
+function openPresetManagerFromBatch() {
+  renderPresetList();
+  if (state.presets.length) {
+    const defId = $("batchPresetSelect").value || state.selectedPresetEditorId || state.presets[0].id;
+    selectPresetInEditor(defId);
+  }
+  closeModal("batchModal");
+  openModal("presetManagerModal");
+}
+
 function openPresetEditorFromBatch() {
   const base = getPresetById($("batchPresetSelect").value);
   const editedSys = $("batchSystemPrompt").value.trim();
   closeModal("batchModal");
-  loadSettingsIntoForm();
-  setSettingsTab("cfgPresetsPane");
   state.selectedPresetEditorId = "";
   $("pmId").value = makeUniquePresetId(base ? base.id : "custom");
   $("pmName").value = base ? `${i18n.presetName(base)} (Custom)` : "";
@@ -2366,7 +2320,7 @@ function openPresetEditorFromBatch() {
   $("pmReadonlyHint").classList.add("hidden");
   $("pmDeleteBtn").classList.add("hidden");
   renderPresetList();
-  openModal("settingsModal");
+  openModal("presetManagerModal");
   $("pmName").focus();
 }
 
