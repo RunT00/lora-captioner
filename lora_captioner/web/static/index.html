@@ -677,8 +677,8 @@
             <input id="curMinSide" type="number" min="0" step="32" value="512" />
           </label>
           <label class="field">
-            <span data-i18n="curRun.maxSide">送检 & 锐度归一化最长边 px（默认继承设置）</span>
-            <input id="curMaxSide" type="number" min="256" step="64" value="1024" />
+            <span data-i18n="curRun.maxSide">送检最长边 px（0=原图不缩放；默认继承设置）</span>
+            <input id="curMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
           <label class="field">
             <span data-i18n="curRun.sharpThreshold">锐度阈值（train_candidates 下限）</span>

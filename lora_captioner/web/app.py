@@ -998,12 +998,13 @@ def create_app(
                 save_curation_csv_atomic(csv_p, [])
             state.curation_job = job
 
+        raw_max_side = int(body.max_side)
         opts = CurationOptions(
             folder=str(root),
             csv_path=str(csv_p),
             recursive=recursive,
             min_side=max(0, int(body.min_side)),
-            max_side=max(64, int(body.max_side)),
+            max_side=0 if raw_max_side <= 0 else max(64, raw_max_side),
             sharp_threshold=state.curation_sharp_threshold,
             disable_reasoning=body.disable_reasoning,
             overwrite=body.overwrite,

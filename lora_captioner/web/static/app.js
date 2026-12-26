@@ -1672,7 +1672,7 @@ async function startCurationJob(onlyRelPaths = null) {
     base_csv_path: $("curBaseCsvPathInput").value.trim(),
     preset_id: $("curPresetSelect").value || "action_pose",
     min_side: parseInt($("curMinSide").value, 10) || 0,
-    max_side: parseInt($("curMaxSide").value, 10) || 1024,
+    max_side: Number.isNaN(parseInt($("curMaxSide").value, 10)) ? 1024 : Math.max(0, parseInt($("curMaxSide").value, 10)),
     sharp_threshold: parseSharpThreshold($("curRunSharpThreshold").value, 25),
     concurrency: parseInt($("curConcurrency").value, 10) || 1,
     max_tokens: parseInt($("curMaxTokens").value, 10) || 1024,
@@ -1878,7 +1878,7 @@ function wireCurationEvents() {
     $("curRunRecursiveCheck").checked = $("recursiveCheck").checked;
     $("curDisableReasoningCheck").checked = Boolean(cfg.curation_disable_reasoning);
     $("curExtraPrompt").value = cfg.curation_extra_prompt || "";
-    $("curMaxSide").value = cfg.max_image_side > 0 ? cfg.max_image_side : 1024;
+    $("curMaxSide").value = (typeof cfg.max_image_side === "number" && cfg.max_image_side >= 0) ? cfg.max_image_side : 1024;
     $("curConcurrency").value = cfg.concurrency || 1;
     $("curMaxTokens").value = Math.max(256, cfg.max_tokens || 1024);
     renderSavedPromptsSelect();
