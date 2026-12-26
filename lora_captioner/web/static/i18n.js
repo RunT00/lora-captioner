@@ -370,6 +370,14 @@
       "meta.toastSaved": "已写入 metadata：{name}",
       "meta.toastSelectFirst": "请先选择左侧一个 .safetensors 文件",
       "meta.confirmStripConfig": "确定写入 metadata 并同时永久移除以下字段吗？（权重和 hash 不会改变）\n\n{keys}",
+      "meta.removeFromListTitle": "仅从列表移除（不删除磁盘文件）",
+      "meta.rootsSummary": "常用根目录（选 LoRA 时自动匹配路径）",
+      "meta.wsRootLabel": "训练工作根目录",
+      "meta.dsRootLabel": "数据集根目录",
+      "meta.autoMatch": "按根目录自动匹配当前模型",
+      "meta.toastMatched": "已自动匹配：{fields}",
+      "meta.toastNoMatch": "未在根目录中找到匹配目录",
+      "meta.toastRootsFirst": "请先在「常用根目录」里填至少一个根目录",
     },
 
     en: {
@@ -739,6 +747,14 @@
       "meta.toastSaved": "Saved metadata to {name}",
       "meta.toastSelectFirst": "Select a .safetensors file on the left first",
       "meta.confirmStripConfig": "Write metadata and permanently remove these fields? (weights & hash remain unchanged)\n\n{keys}",
+      "meta.removeFromListTitle": "Remove from list only (does not delete file on disk)",
+      "meta.rootsSummary": "Default root folders (auto-match paths per LoRA)",
+      "meta.wsRootLabel": "Training workspace root",
+      "meta.dsRootLabel": "Datasets root",
+      "meta.autoMatch": "Auto-match current LoRA",
+      "meta.toastMatched": "Auto-matched: {fields}",
+      "meta.toastNoMatch": "No matching subdirectory found under root folders",
+      "meta.toastRootsFirst": "Set at least one root folder first",
     },
   };
 

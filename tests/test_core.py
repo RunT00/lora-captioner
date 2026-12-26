@@ -727,6 +727,31 @@ class CoreTests(unittest.TestCase):
             hl = struct.unpack("<Q", raw[:8])[0]
             self.assertEqual(raw[8 + hl :], payload)
 
+            # Auto-match workspace & dataset train/val by LoRA stem + trigger word
+            from lora_captioner.web.app import LoraAutoMatchBody
+            ws_root = root / "workspace"
+            ds_root = root / "datasets_final"
+            ws_match = ws_root / "my_trig_run"
+            (ws_match / "config").mkdir(parents=True)
+            (ws_match / "samples").mkdir(parents=True)
+            (ws_root / "other_unrelated").mkdir(parents=True)
+            ds_match = ds_root / "my_trig"
+            (ds_match / "train").mkdir(parents=True)
+            (ds_match / "val").mkdir(parents=True)
+            (ds_root / "other_ds").mkdir(parents=True)
+
+            matched = routes[(("POST",), "/api/lora/auto-match")](
+                LoraAutoMatchBody(
+                    lora_path=str(st),
+                    workspace_root=str(ws_root),
+                    datasets_root=str(ds_root),
+                )
+            )
+            self.assertEqual(matched["workspace"], str(ws_match.resolve()))
+            self.assertEqual(matched["samples_dir"], str((ws_match / "samples").resolve()))
+            self.assertEqual(matched["dataset"], str((ds_match / "train").resolve()))
+            self.assertEqual(matched["val_dataset"], str((ds_match / "val").resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

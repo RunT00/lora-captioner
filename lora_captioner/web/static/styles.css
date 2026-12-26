@@ -793,7 +793,27 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 }
 .meta-file-card:hover { border-color: var(--primary); }
 .meta-file-card.selected { border-color: var(--accent); background: #132524; }
-.meta-file-name { font-size: 12px; font-weight: 600; word-break: break-all; }
+.meta-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.meta-file-name { font-size: 12px; font-weight: 600; word-break: break-all; flex: 1; }
+.meta-card-remove {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.meta-card-remove:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.15); }
+.meta-roots-panel {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--panel);
+}
+.meta-roots-panel summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.meta-roots-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .meta-file-pills { display: flex; flex-wrap: wrap; gap: 4px; font-size: 10px; }
 .meta-pill {
   padding: 1px 5px;

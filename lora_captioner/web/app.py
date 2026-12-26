@@ -99,6 +99,81 @@ _ABS_PATH_VALUE_RE = re.compile(
 )
 
 
+_NOISE_MATCH_TOKENS = frozenset(
+    {
+        "lora",
+        "krea",
+        "krea2",
+        "flux",
+        "flux1",
+        "flux2",
+        "sdxl",
+        "sd15",
+        "sd3",
+        "moss",
+        "qwen",
+        "step",
+        "steps",
+        "ep",
+        "epoch",
+        "epochs",
+        "rank",
+        "ckpt",
+        "raw",
+        "turbo",
+        "comfy",
+        "final",
+        "model",
+        "v1",
+        "v2",
+        "v3",
+    }
+)
+
+
+def _match_tokens(text: str) -> set[str]:
+    parts = re.split(r"[^A-Za-z0-9\u4e00-\u9fff]+", (text or "").lower())
+    out: set[str] = set()
+    for p in parts:
+        if not p or len(p) < 2:
+            continue
+        if p in _NOISE_MATCH_TOKENS:
+            continue
+        if re.fullmatch(r"r\d{1,3}|\d+", p):
+            continue
+        out.add(p)
+    return out
+
+
+def _best_subdir_match(root_dir: Path, query_tokens: set[str], prefer_workspace: bool = False) -> Optional[Path]:
+    if not root_dir.is_dir() or not query_tokens:
+        return None
+    best_path: Optional[Path] = None
+    best_score = 0.0
+    for d in root_dir.iterdir():
+        if not d.is_dir():
+            continue
+        name_lower = d.name.lower()
+        cand_tokens = _match_tokens(d.name)
+        exact_overlap = len(query_tokens & cand_tokens)
+        sub_hits = sum(
+            1
+            for qt in query_tokens
+            if qt not in cand_tokens and len(qt) >= 3 and qt in name_lower
+        )
+        score = exact_overlap * 2.0 + sub_hits * 1.0
+        if score <= 0:
+            continue
+        if prefer_workspace and ((d / "config").is_dir() or (d / "samples").is_dir()):
+            score += 0.5
+        # Slight penalty for overly long unrelated names
+        score -= len(cand_tokens) * 0.02
+        if score > best_score:
+            best_score = score
+            best_path = d
+    return best_path
+
+
 def _find_embedded_config_keys(meta: Dict[str, str]) -> List[str]:
     hits: List[str] = []
     for k, v in meta.items():
@@ -343,6 +418,12 @@ class LoraSaveMetaBody(BaseModel):
     lora_path: str
     updates: Dict[str, str] = Field(default_factory=dict)
     delete_keys: List[str] = Field(default_factory=list)
+
+
+class LoraAutoMatchBody(BaseModel):
+    lora_path: str
+    workspace_root: str = ""
+    datasets_root: str = ""
 
 
 def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> Dict[str, Any]:
@@ -1319,6 +1400,55 @@ def create_app(
             "path": str(st_path),
             "metadata": updated_meta,
             "summary": _summarize_lora_file(st_path),
+        }
+
+    @app.post("/api/lora/auto-match")
+    def api_lora_auto_match(body: LoraAutoMatchBody) -> Dict[str, Any]:
+        raw_lora = (body.lora_path or "").strip().strip('"')
+        if not raw_lora:
+            raise HTTPException(status_code=400, detail="请先选择一个 LoRA 文件。")
+        st_path = Path(raw_lora).expanduser().resolve()
+        query_tokens = _match_tokens(st_path.stem)
+        if st_path.is_file() and st_path.suffix.lower() == ".safetensors":
+            try:
+                info = lora_meta.inspect_safetensors(st_path)
+                tw = (info["existing_meta"].get("trigger_word") or "").strip()
+                query_tokens |= _match_tokens(tw)
+            except Exception:
+                pass
+
+        matched_ws = ""
+        matched_samples = ""
+        matched_ds = ""
+        matched_val = ""
+
+        ws_root_raw = (body.workspace_root or "").strip().strip('"')
+        if ws_root_raw:
+            ws_root = Path(ws_root_raw).expanduser().resolve()
+            hit = _best_subdir_match(ws_root, query_tokens, prefer_workspace=True)
+            if hit is not None:
+                matched_ws = str(hit)
+                if (hit / "samples").is_dir():
+                    matched_samples = str(hit / "samples")
+
+        ds_root_raw = (body.datasets_root or "").strip().strip('"')
+        if ds_root_raw:
+            ds_root = Path(ds_root_raw).expanduser().resolve()
+            hit = _best_subdir_match(ds_root, query_tokens, prefer_workspace=False)
+            if hit is not None:
+                if (hit / "train").is_dir():
+                    matched_ds = str(hit / "train")
+                    if (hit / "val").is_dir():
+                        matched_val = str(hit / "val")
+                else:
+                    matched_ds = str(hit)
+
+        return {
+            "workspace": matched_ws,
+            "dataset": matched_ds,
+            "val_dataset": matched_val,
+            "samples_dir": matched_samples,
+            "tokens": sorted(query_tokens),
         }
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

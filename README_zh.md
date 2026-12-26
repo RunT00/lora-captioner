@@ -58,7 +58,7 @@ python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 3. 在顶部切换 **打标画廊** / **筛选工作台** / **LoRA 元数据**：
    - **筛选工作台**：点击 **开始质检 / CSV** 跑锐度 + VLM 结构化质检（支持保存标准模板、底表 CSV 跳过硬伤图），用快捷键逐张标记（`T` Train · `V` Val · `S` Skip · `←/→` 切图），支持景别 × 角度矩阵筛选与分层抽 `Val`，最后点 **导出数据集 / 分桶** 生成 `train/` 与 `val/`（或按分桶导出文件夹）并一键切回打标。
    - **打标画廊**：点击 **批量打标**，选预设（如 `Krea 2 · 人物 / 角色` 或 `MOSS-Image · 人物 / 角色`）、填 Trigger Word，开始运行。在三栏编辑器中逐张复核修改（`Ctrl+S` 保存，`Ctrl+Enter` 保存并下一张，`Alt+←/→` 切图，点击图片缩放）。
-   - **LoRA 元数据**：扫描单个 `.safetensors` 或整个 LoRA 目录（直观标出缺 `trigger_word` / `description` 与含内嵌训练配置/本机路径的文件），可仅提取事实或调用 VLM 生成预览（直接复用网页端设置，审阅修改后点 **写入 .safetensors** 才落盘），并支持勾选移除检出的内嵌配置字段。
+   - **LoRA 元数据**：扫描单个 `.safetensors` 或整个 LoRA 目录（列表自动去重合并并持久化，点 `×` 仅从列表移除不删磁盘文件），直观标出缺 `trigger_word` / `description` 与含内嵌配置/本机路径的文件。每个模型独立记忆路径，所有目录框均带 **浏览** 按钮与历史下拉，并支持配置常用根目录自动匹配 `workspace` / `train` / `val` / `samples`；审阅修改后点 **写入 .safetensors** 才落盘。
 
 > **API Key 保护**：`config.local.json` 已加入 `.gitignore`。Web UI 会对已保存的 API Key 脱敏显示（`****`）；留空保存会保留原 Key，填入 `EMPTY` 可清除。
 

@@ -242,7 +242,9 @@
     <aside class="sidebar">
       <div class="sidebar-controls meta-controls">
         <div class="meta-scan-row">
-          <input id="metaScanPathInput" type="text" placeholder="粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras" data-i18n-placeholder="meta.scanPlaceholder" />
+          <input id="metaScanPathInput" type="text" placeholder="粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras" data-i18n-placeholder="meta.scanPlaceholder" list="metaScanHistory" />
+          <datalist id="metaScanHistory"></datalist>
+          <button id="metaScanBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
           <button id="metaScanBtn" class="btn btn-primary btn-sm" data-i18n="meta.scan">扫描</button>
         </div>
         <div class="row-between">
@@ -327,21 +329,58 @@
       <p class="muted" style="margin:0;font-size:12px;" data-i18n="meta.genHint">生成结果仅填入中间表单供你审阅修改，不会直接写入磁盘。</p>
 
       <div class="meta-gen-fields">
+        <details class="meta-roots-panel">
+          <summary data-i18n="meta.rootsSummary">常用根目录（选 LoRA 时自动匹配路径）</summary>
+          <div class="meta-roots-body">
+            <label class="field">
+              <span data-i18n="meta.wsRootLabel">训练工作根目录</span>
+              <div class="input-with-btn">
+                <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
+                <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+              </div>
+            </label>
+            <label class="field">
+              <span data-i18n="meta.dsRootLabel">数据集根目录</span>
+              <div class="input-with-btn">
+                <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
+                <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+              </div>
+            </label>
+            <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch">按根目录自动匹配当前模型</button>
+          </div>
+        </details>
+
         <label class="field">
           <span data-i18n="meta.wsLabel">训练工作目录（可选，如 OneTrainer workspace）</span>
-          <input id="metaWorkspaceInput" type="text" placeholder="/path/to/trainer/workspace/my_run" />
+          <div class="input-with-btn">
+            <input id="metaWorkspaceInput" type="text" placeholder="/path/to/trainer/workspace/my_run" list="metaWorkspaceHistory" />
+            <datalist id="metaWorkspaceHistory"></datalist>
+            <button id="metaWsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+          </div>
         </label>
         <label class="field">
           <span data-i18n="meta.dsLabel">训练集目录（可选，含 .txt 标注）</span>
-          <input id="metaDatasetInput" type="text" placeholder="/path/to/datasets/train" />
+          <div class="input-with-btn">
+            <input id="metaDatasetInput" type="text" placeholder="/path/to/datasets/train" list="metaDatasetHistory" />
+            <datalist id="metaDatasetHistory"></datalist>
+            <button id="metaDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+          </div>
         </label>
         <label class="field">
           <span data-i18n="meta.valDsLabel">验证集目录（可选）</span>
-          <input id="metaValDatasetInput" type="text" placeholder="/path/to/datasets/val" />
+          <div class="input-with-btn">
+            <input id="metaValDatasetInput" type="text" placeholder="/path/to/datasets/val" list="metaValDatasetHistory" />
+            <datalist id="metaValDatasetHistory"></datalist>
+            <button id="metaValDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+          </div>
         </label>
         <label class="field">
           <span data-i18n="meta.samplesLabel">样图目录（可选，默认 &lt;workspace&gt;/samples）</span>
-          <input id="metaSamplesInput" type="text" placeholder="/path/to/samples" />
+          <div class="input-with-btn">
+            <input id="metaSamplesInput" type="text" placeholder="/path/to/samples" list="metaSamplesHistory" />
+            <datalist id="metaSamplesHistory"></datalist>
+            <button id="metaSamplesBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+          </div>
         </label>
         <label class="field">
           <span data-i18n="meta.trainerLabel">训练器标签（可选，如 kohya_ss / ai-toolkit）</span>
