@@ -32,14 +32,11 @@ REVIEW_DIR = PROJECT_ROOT / "datasets" / "review"
 FINAL_DIR = PROJECT_ROOT / "datasets" / "final"
 
 BUCKETS: List[Tuple[str, str]] = [
-    ("train_candidates", "候选训练图（干净、锐度达标且匹配主题）"),
-    ("check_low_sharp", "待确认：锐度偏低（干净且匹配主题）"),
+    ("train_candidates", "候选训练图（无水印、无裁切、清晰且匹配主题）"),
+    ("watermark_review", "水印待审（其余均合格，可评估去水印/裁边）"),
+    ("needs_review", "待复核（无水印且匹配主题，低锐度/疑似裁切或模糊）"),
     ("target_mismatch", "主题不符（画质干净，可供其他主题复用）"),
-    ("check_cropped_rescue", "待救回：无水印但疑似裁切"),
-    ("back_watermark_candidates", "背面补充：带水印但无裁切"),
-    ("edge_watermark_backup", "边缘水印备选（可裁边/擦除）"),
-    ("clean_watermark_rescue", "待审水印（其余均合格，可评估去水印）"),
-    ("rejected", "其余淘汰图"),
+    ("rejected", "淘汰图（硬伤或主题不符且有缺陷）"),
 ]
 BUCKET_LABELS: Dict[str, str] = {k: v for k, v in BUCKETS}
 BUCKET_LABELS["unchecked"] = "未质检"
@@ -177,16 +174,6 @@ def build_curation_prompt(preset_id: str = "action_pose", extra_prompt: str = ""
         return f"{base}\n\nAdditional target criteria:\n{extra}"
     return base
 
-_EDGE_WM_RE = re.compile(
-    r"\b(?:corner|bottom|top|faint|small|tiny)\b|"
-    r"角落|边缘|底部|顶部|左上|右上|左下|右下|左侧|右侧|轻微|极小|很小|小水印|微弱|较淡|偏淡|很淡",
-    re.IGNORECASE,
-)
-_BAD_NOTE_RE = re.compile(
-    r"\b(?:cropped|multiple|overlay|across|center|middle|skin)\b|"
-    r"裁切|截断|多处|多个水印|满屏|平铺|覆盖|横跨|穿过|居中|中央|中间|正中|遮挡|皮肤上|压在皮肤|压在身体",
-    re.IGNORECASE,
-)
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE)
 
 
@@ -385,6 +372,7 @@ def _laplacian_variance(gray_roi: Image.Image) -> float:
 
 
 def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
+    """Orthogonal bucket decision tree using structured fields only (no regex on free-text note)."""
     skip = str(row.get("skip") or "").strip()
     if skip:
         return "skipped"
@@ -392,8 +380,6 @@ def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
     occ = parse_bool(row.get("occluded_or_cropped"))
     blur = parse_bool(row.get("blur_or_artifact"))
     sharp = parse_float(row.get("sharpness"), 0.0)
-    angle = str(row.get("angle") or "").strip().lower()
-    note = str(row.get("note") or "").strip()
 
     raw_tm = row.get("target_match")
     raw_ac = row.get("action_clear")
@@ -406,19 +392,13 @@ def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
     else:
         matched = True
 
-    if not wm and not occ:
-        if not matched:
-            return "target_mismatch" if not blur else "rejected"
-        return "train_candidates" if sharp >= sharp_threshold else "check_low_sharp"
-    if not wm and occ:
-        return "check_cropped_rescue"
-    if wm and not occ and angle == "back":
-        return "back_watermark_candidates"
-    if wm and not occ and _EDGE_WM_RE.search(note) and not _BAD_NOTE_RE.search(note):
-        return "edge_watermark_backup"
-    if wm and not occ and not blur and matched:
-        return "clean_watermark_rescue"
-    return "rejected"
+    if not matched:
+        return "target_mismatch" if (not wm and not occ and not blur) else "rejected"
+    if wm:
+        return "rejected" if (blur or occ) else "watermark_review"
+    if blur or occ or sharp < sharp_threshold:
+        return "needs_review"
+    return "train_candidates"
 
 
 def _normalize_row_key(key: str) -> str:

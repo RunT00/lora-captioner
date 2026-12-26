@@ -57,14 +57,13 @@ These are trainer-agnostic sanity checks for modern DiT / Flow-Matching and SDXL
 
 ## 5. `train` vs `val` Split Guidelines
 
-| Bucket Folder | Rule | Good for `train`? | Good for `val`? |
+| Bucket Folder | Rule (strict top-down priority) | Good for `train`? | Good for `val`? |
 | :--- | :--- | :--- | :--- |
-| `train_candidates` | No watermark, not cropped, `sharpness >= threshold` | **Primary source** | **Only recommended source** |
-| `check_low_sharp` | Clean & uncropped, `sharpness < threshold` | Add sparingly after visual check | Not recommended |
-| `check_cropped_rescue` | Clean, flagged `occluded_or_cropped` (sometimes false positive) | Rescue if core subject is intact | Generally avoid |
-| `back_watermark_candidates` | Rear view, uncropped, watermarked | Only after cleaning/cropping | **No** |
-| `edge_watermark_backup` | Non-rear, uncropped, small/corner watermark | Optional after cleanup | **No** |
-| `rejected` | Everything else | No | **No** |
+| `train_candidates` | No watermark, not cropped, not blurry, matches target, `sharpness >= threshold` | **Primary source** | **Only recommended source** |
+| `watermark_review` | Watermarked, not cropped, not blurry, matches target (use angle filter e.g. `back` to narrow down) | Optional after cleanup/cropping | **No** |
+| `needs_review` | Clean (no watermark), matches target, but `sharpness < threshold` or flagged cropped/blurry | Rescue sparingly after visual check | Not recommended |
+| `target_mismatch` | Clean (no watermark/crop/blur), does not match current target | No (reuse for other LoRAs) | **No** |
+| `rejected` | Everything else (watermarked + blurry/cropped, or mismatch + defect) | No | **No** |
 
 ### Three Rules for `val`
 1. **Strictly clean**: No watermarks, overlays, or obvious blur, or validation loss becomes meaningless.

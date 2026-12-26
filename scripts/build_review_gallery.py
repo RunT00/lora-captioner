@@ -34,66 +34,17 @@ DEFAULT_OUT_DIR = "./datasets/review"
 DEFAULT_SHARP_THRESHOLD = 25.0
 DEFAULT_DATASET_OUT = "./datasets/final"
 
-# 文件夹顺序与中文说明
-BUCKETS = [
-    ("train_candidates", "候选训练图（干净且锐度达标）"),
-    ("check_low_sharp", "待确认：锐度偏低（干净图）"),
-    ("check_cropped_rescue", "待救回：无水印但疑似裁切"),
-    ("back_watermark_candidates", "背面补充：带水印但无裁切"),
-    ("edge_watermark_backup", "边缘水印备选（可尝试裁边/擦除）"),
-    ("rejected", "其余淘汰图"),
-]
-
-# 判断“仅边缘/角落/轻微水印”的正则（排除明显多处/居中/皮肤/裁切）
-EDGE_WM_RE = re.compile(
-    r"\b(?:corner|bottom|top|faint|small|tiny)\b|"
-    r"角落|边缘|底部|顶部|左上|右上|左下|右下|左侧|右侧|轻微|极小|很小|小水印|微弱|较淡|偏淡|很淡",
-    re.IGNORECASE,
+# 共享 lora_captioner/curation.py 的统一分桶规则（单一事实来源）
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+from lora_captioner.curation import (  # noqa: E402
+    BUCKETS,
+    classify_row,
+    parse_bool,
+    parse_float,
+    parse_int,
 )
-BAD_NOTE_RE = re.compile(
-    r"\b(?:cropped|multiple|overlay|across|center|middle|skin)\b|"
-    r"裁切|截断|多处|多个水印|满屏|平铺|覆盖|横跨|穿过|居中|中央|中间|正中|遮挡|皮肤上|压在皮肤|压在身体",
-    re.IGNORECASE,
-)
-
-
-def parse_bool(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    s = str(value or "").strip().lower()
-    return s in {"true", "1", "yes", "y"}
-
-
-def parse_float(value: object, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def parse_int(value: object, default: int = 0) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
-
-
-def classify_row(row: dict, sharp_threshold: float) -> str:
-    wm = parse_bool(row.get("has_watermark_or_text"))
-    occ = parse_bool(row.get("occluded_or_cropped"))
-    sharp = parse_float(row.get("sharpness"), 0.0)
-    angle = str(row.get("angle") or "").strip().lower()
-    note = str(row.get("note") or "").strip()
-
-    if not wm and not occ:
-        return "train_candidates" if sharp >= sharp_threshold else "check_low_sharp"
-    if not wm and occ:
-        return "check_cropped_rescue"
-    if wm and not occ and angle == "back":
-        return "back_watermark_candidates"
-    if wm and not occ and EDGE_WM_RE.search(note) and not BAD_NOTE_RE.search(note):
-        return "edge_watermark_backup"
-    return "rejected"
 
 
 def load_csv_rows(csv_path: Path) -> list[dict]:

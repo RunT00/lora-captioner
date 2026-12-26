@@ -294,56 +294,67 @@ class CoreTests(unittest.TestCase):
             _w2, _h2, s_sharp = compute_image_metrics(sharp, norm_max_side=1024)
             self.assertGreater(s_sharp, s_flat)
 
-            # Bucket classification checks
+            # Bucket classification checks (orthogonal decision tree, structured fields only)
             self.assertEqual(
                 classify_row({"has_watermark_or_text": False, "occluded_or_cropped": False, "sharpness": 40}, 25.0),
                 "train_candidates",
             )
             self.assertEqual(
                 classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "small corner text", "sharpness": 40}, 25.0),
-                "edge_watermark_backup",
-            )
-            self.assertEqual(
-                classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "右下角轻微水印", "sharpness": 40}, 25.0),
-                "edge_watermark_backup",
+                "watermark_review",
             )
             self.assertEqual(
                 classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "居中横跨水印，顶部文字", "sharpness": 40}, 25.0),
-                "clean_watermark_rescue",
+                "watermark_review",
             )
             self.assertEqual(
                 classify_row(
-                    {"has_watermark_or_text": True, "occluded_or_cropped": False, "blur_or_artifact": False, "target_match": False, "note": "居中横跨水印", "sharpness": 40},
+                    {"has_watermark_or_text": True, "occluded_or_cropped": False, "blur_or_artifact": True, "target_match": True, "sharpness": 40},
                     25.0,
                 ),
                 "rejected",
             )
             self.assertEqual(
                 classify_row(
-                    {
-                        "has_watermark_or_text": True,
-                        "occluded_or_cropped": False,
-                        "blur_or_artifact": False,
-                        "action_clear": True,
-                        "note": "有水印文字，待补救",
-                        "sharpness": 166.55,
-                    },
+                    {"has_watermark_or_text": True, "occluded_or_cropped": True, "blur_or_artifact": False, "target_match": True, "sharpness": 40},
                     25.0,
                 ),
-                "clean_watermark_rescue",
+                "rejected",
             )
             self.assertEqual(
                 classify_row(
-                    {
-                        "has_watermark_or_text": False,
-                        "occluded_or_cropped": False,
-                        "blur_or_artifact": False,
-                        "target_match": False,
-                        "sharpness": 80.0,
-                    },
+                    {"has_watermark_or_text": True, "occluded_or_cropped": False, "blur_or_artifact": False, "target_match": False, "sharpness": 40},
+                    25.0,
+                ),
+                "rejected",
+            )
+            self.assertEqual(
+                classify_row(
+                    {"has_watermark_or_text": False, "occluded_or_cropped": False, "blur_or_artifact": True, "target_match": True, "sharpness": 80.0},
+                    25.0,
+                ),
+                "needs_review",
+            )
+            self.assertEqual(
+                classify_row(
+                    {"has_watermark_or_text": False, "occluded_or_cropped": True, "blur_or_artifact": False, "target_match": True, "sharpness": 80.0},
+                    25.0,
+                ),
+                "needs_review",
+            )
+            self.assertEqual(
+                classify_row(
+                    {"has_watermark_or_text": False, "occluded_or_cropped": False, "blur_or_artifact": False, "target_match": False, "sharpness": 80.0},
                     25.0,
                 ),
                 "target_mismatch",
+            )
+            self.assertEqual(
+                classify_row(
+                    {"has_watermark_or_text": False, "occluded_or_cropped": True, "blur_or_artifact": False, "target_match": False, "sharpness": 80.0},
+                    25.0,
+                ),
+                "rejected",
             )
             self.assertEqual(
                 selection_path_for_csv(Path(tmp) / "styleA.csv").name,
@@ -355,7 +366,7 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(
                 classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "angle": "back", "sharpness": 40}, 25.0),
-                "back_watermark_candidates",
+                "watermark_review",
             )
 
             csv_path = Path(tmp) / "report.csv"
@@ -402,7 +413,7 @@ class CoreTests(unittest.TestCase):
             snap = build_curation_snapshot(root, [flat, sharp, tiny], rows, decisions, sharp_threshold=25.0)
             self.assertEqual(snap["matrix"]["medium"]["top_down"], 2)
             self.assertEqual(snap["bucket_counts"]["train_candidates"], 1)
-            self.assertEqual(snap["bucket_counts"]["check_low_sharp"], 1)
+            self.assertEqual(snap["bucket_counts"]["needs_review"], 1)
 
             exp = export_selection(root, [flat, sharp, tiny], rows, decisions, export_dir, copy_mode="copy", write_captions=True)
             self.assertEqual(exp["train_count"], 1)
@@ -415,7 +426,7 @@ class CoreTests(unittest.TestCase):
             b_res = export_buckets(root, [flat, sharp, tiny], rows, buckets_dir, sharp_threshold=25.0, copy_mode="copy")
             self.assertEqual(b_res["total_exported"], 3)
             self.assertTrue((buckets_dir / "train_candidates" / "sharp.png").exists())
-            self.assertTrue((buckets_dir / "check_low_sharp" / "flat.png").exists())
+            self.assertTrue((buckets_dir / "needs_review" / "flat.png").exists())
             self.assertTrue((buckets_dir / "skipped" / "tiny.png").exists())
 
     def test_curation_web_api_flow(self) -> None:
