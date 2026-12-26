@@ -2,12 +2,14 @@
 
 [English](./README.md) | [简体中文](./README_zh.md)
 
-面向 **Krea 2** 与 **MOSS-Image**（自然语言系 DiT / Flow-Matching 底模）的本地 VLM 批量 LoRA 打标工具，提供 **CLI** 与**极简本地 Web 画廊**。
+面向 **Krea 2** 与 **MOSS-Image**（自然语言系 DiT / Flow-Matching 底模）的本地 VLM 数据集筛选与批量 LoRA 打标工具，提供 **CLI** 与**中/英双语本地 Web 工作台**。
 
 ## 核心特点
 
-- **纯本地、无 Docker 挂载**：直接读取本地图片文件夹，原图严格只读，仅原子写入同名 `.txt`。
+- **纯本地、无 Docker 挂载**：直接读取本地图片文件夹，筛选/打标期间原图严格只读，仅原子写入同名 `.txt`（临时文件 + `os.replace`）。
 - **一图一请求无状态调用**：支持 Ollama / LM Studio / vLLM / llama.cpp 等所有 OpenAI 兼容 Vision API，避免上下文污染、串标与长对话超时。
+- **内置网页筛选工作台（免 OpenCV）**：在浏览器中直接完成 EXIF 感知锐度计算与可断点续跑的 VLM 结构化质检，支持按主题独立绑定 CSV + `.selection.json` + `.meta.json` 报告元信息、保存可复用筛选标准模板、景别 × 角度矩阵筛选、批量标记、分层抽取 `Val`、一键导出 `train/` / `val/` 或按分组桶导出（`copy` / `hardlink`），以及同步清理 `.txt` / CSV / 标记的安全删图。
+- **中 / 英双语界面 (`zh-CN` / `en`)**：右上角 `EN / 中` 按钮一键切换，默认跟随浏览器语言并保存在 `localStorage`。
 - **Trigger Word 硬拼接**：由 Python 统一校验去重并在开头强制插入（支持 `prefix` / `placeholder` / `none` 模式），不靠模型“记住”触发词。
 - **针对 Krea 2 与 MOSS-Image 调优的自然语言预设**：
   - `krea2_action` / `krea2_character` / `krea2_style` / `krea2_object`
@@ -15,9 +17,9 @@
   - `general_natural`
   - 支持在项目根目录放 `presets.local.json`（已被 `.gitignore` 忽略）扩展或覆盖自定义预设，示例见 [presets.example.json](./presets.example.json)。
 - **送检图按需缩放**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。
-- **断点续跑与原子写入**：默认跳过已有非空 `.txt`，中断后重跑无缝继续；写文件采用临时文件 + `os.replace`。
+- **断点续跑与原子写入**：打标默认跳过已有非空 `.txt`，筛选默认跳过已完成/低清记录，中断后重跑无缝继续。
 - **质检与批量词条编辑**：一键检查缺 `.txt`、空文件、含中日韩字符、缺触发词、残留标记与长度异常；支持批量查找替换（含正则）、去禁用词、补触发词前缀（默认先预览再写入）。
-- **可选数据集筛选工具 (`curation/`)**：支持先做分辨率/锐度指标计算与结构化 VLM 质检（`quality_filter.py`），生成离线 HTML 点选页（`build_review_gallery.py`），再导出标准 `train/` 与 `val/` 目录到 `datasets/`。
+- **独立 `curation/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`，仅需 Pillow + 标准库，默认 dry-run），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。
 
 ## 安装依赖
 
@@ -36,7 +38,7 @@ pip install -e ".[filter]"   # 可选 curation/ 依赖
 
 ## 快速上手
 
-### 1. 启动本地 Web 画廊（推荐）
+### 1. 启动本地 Web 工作台（推荐）
 
 Windows 下可直接双击运行 `run_gallery.bat`，或执行：
 
@@ -51,10 +53,11 @@ python -m lora_captioner serve "D:\datasets\my_lora" --open
 ```
 
 默认仅监听 `127.0.0.1:7868`。进入界面后：
-1. 点击右上角 **设置**，填好本地 VLM 的 API URL（如 `http://127.0.0.1:11434/v1`），点 **探测** 选择视觉模型并保存。
+1. 点击右上角 **设置**，填好本地 VLM 的 API URL（如 `http://127.0.0.1:11434/v1`），点 **探测** 选择视觉模型并保存；可用右上角 **EN / 中** 切换界面语言。
 2. 粘贴图片文件夹路径（或点 **浏览**），点击 **打开**。
-3. 点击 **批量打标**，选预设（如 `Krea 2 · 人物 / 角色` 或 `MOSS-Image · 人物 / 角色`）、填 Trigger Word，开始运行。
-4. 在三栏画廊里逐张复核修改（快捷键：`Ctrl+S` 保存，`Ctrl+Enter` 保存并下一张，`Alt+←/→` 切图，点击图片缩放）。
+3. 在顶部切换 **打标画廊** / **筛选工作台**：
+   - **筛选工作台**：点击 **开始质检 / CSV** 跑锐度 + VLM 结构化质检（支持保存标准模板、底表 CSV 跳过硬伤图），用快捷键逐张标记（`T` Train · `V` Val · `S` Skip · `←/→` 切图），支持景别 × 角度矩阵筛选与分层抽 `Val`，最后点 **导出数据集 / 分桶** 生成 `train/` 与 `val/`（或按分桶导出文件夹）并一键切回打标。
+   - **打标画廊**：点击 **批量打标**，选预设（如 `Krea 2 · 人物 / 角色` 或 `MOSS-Image · 人物 / 角色`）、填 Trigger Word，开始运行。在三栏编辑器中逐张复核修改（`Ctrl+S` 保存，`Ctrl+Enter` 保存并下一张，`Alt+←/→` 切图，点击图片缩放）。
 
 > **API Key 保护**：`config.local.json` 已加入 `.gitignore`。Web UI 会对已保存的 API Key 脱敏显示（`****`）；留空保存会保留原 Key，填入 `EMPTY` 可清除。
 
@@ -83,11 +86,16 @@ python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, bes
 python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
 ```
 
-### 3. 可选：数据集初筛与人工点选 (`curation/`)
+### 3. 独立数据集脚本 (`curation/`)
 
 > 说明：网页工作台内置的「筛选工作台」（`lora_captioner/curation.py`）和去重脚本 `curation/dedupe_images.py` 仅需 `Pillow` + 标准库；只有单独运行旧版脚本 `curation/quality_filter.py` 时才需要安装下面的可选依赖。
 
 ```powershell
+# 精确 (SHA-256) + 近似 (64-bit dHash) 去重（默认 dry-run 预览，不改动文件）
+python curation/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
+python curation/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
+
+# 旧版独立 CLI 初筛（可选依赖：opencv-python, numpy, requests）
 pip install -e ".[filter]"
 
 # 1. 计算锐度指标 + 调用 VLM 结构化质检 -> datasets/reports/curation_report.csv
@@ -110,15 +118,16 @@ python curation/build_review_gallery.py --csv ./datasets/reports/curation_report
 
 ```text
 lora_captioner/
-├── config.py        # 配置读写、URL 规范化、API Key 脱敏
+├── config.py        # 配置读写、URL 规范化、API Key 脱敏、筛选偏好持久化
 ├── presets.py       # Krea 2 / MOSS-Image 自然语言预设 + presets.local.json 加载
 ├── image_utils.py   # 目录扫描、安全路径校验、EXIF/RGB 处理、VLM 编码与缩略图
 ├── vlm_client.py    # 零第三方依赖 OpenAI 兼容 VLM 客户端（urllib.request）
 ├── text_utils.py    # 输出清洗、Trigger 硬拼接、原子写 .txt、质检与批量编辑
 ├── engine.py        # 无状态批量打标引擎
+├── curation.py      # 内置锐度/VLM 质检引擎、分桶、标记、CSV/meta 读写与导出
 ├── cli.py           # CLI 入口
-└── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 三栏画廊前端
-curation/            # 可选：锐度 + VLM 结构化初筛与离线 HTML 点选导出脚本
+└── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 工作台（含 i18n.js 中英双语）
+curation/            # 独立去重脚本（dedupe_images.py）与旧版初筛/离线 HTML 点选脚本
 datasets/            # 本地数据工作目录，已加入 .gitignore（raw/, reports/, review/, final/）
 tests/               # 单元测试与端到端 API 测试（无需联网或监听端口）
 ```

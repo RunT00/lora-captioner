@@ -2,12 +2,14 @@
 
 [English](./README.md) | [简体中文](./README_zh.md)
 
-A local, stateless VLM batch captioning tool for **Krea 2** and **MOSS-Image** (natural-language DiT / Flow-Matching base models), with both a **CLI** and a **minimal local Web Gallery**.
+A local, stateless VLM dataset curation and batch captioning tool for **Krea 2** and **MOSS-Image** (natural-language DiT / Flow-Matching base models), with both a **CLI** and a **bilingual (`zh-CN` / `en`) local Web Workbench**.
 
 ## Features
 
-- **Pure local, no Docker volume mounts**: Reads local image folders directly, keeps source images strictly read-only, and writes sidecar `.txt` files atomically (`tmp` + `os.replace`).
+- **Pure local, no Docker volume mounts**: Reads local image folders directly, keeps source images strictly read-only during screening/captioning, and writes sidecar `.txt` files atomically (`tmp` + `os.replace`).
 - **One-image, one-request stateless calls**: Works with any OpenAI-compatible Vision API (Ollama, LM Studio, vLLM, llama.cpp, etc.) to avoid context drift and long-session timeouts.
+- **Built-in Web Curation Workbench**: Screen and triage datasets directly in the browser without OpenCV — computes EXIF-aware center-ROI sharpness, runs resumable structured VLM QC into CSV reports (each paired with its own `.selection.json` and `.meta.json` criteria), supports saved prompt templates, framing × angle matrix filtering, bulk triage, stratified `Val` sampling, Train/Val or per-bucket export (`copy` / `hardlink`), and safe image deletion (with sidecar `.txt` and CSV/selection cleanup).
+- **Bilingual Web UI (`zh-CN` / `en`)**: Toggle languages from the top-right `EN / 中` button; defaults to the browser language and persists in `localStorage`.
 - **Programmatic trigger word injection**: Validates, deduplicates, and enforces trigger words in Python (`prefix` / `placeholder` / `none` modes) instead of relying on the VLM's memory.
 - **Natural-language presets tuned for Krea 2 & MOSS-Image**:
   - `krea2_action` / `krea2_character` / `krea2_style` / `krea2_object`
@@ -15,9 +17,9 @@ A local, stateless VLM batch captioning tool for **Krea 2** and **MOSS-Image** (
   - `general_natural`
   - Extend or override presets via a gitignored `presets.local.json` file (see [presets.example.json](./presets.example.json)).
 - **On-the-fly resize for inference**: Handles EXIF rotation and alpha compositing onto white, downscaling to `max_image_side` (default `1024`) in memory while leaving originals untouched.
-- **Resume-safe batching**: Skips existing non-empty `.txt` files by default so interrupted runs resume seamlessly.
+- **Resume-safe batching**: Skips existing non-empty `.txt` files (and already-checked/low-res CSV rows during curation) by default so interrupted runs resume seamlessly.
 - **QC & bulk editing**: Detects missing `.txt`, empty files, stray CJK characters, missing trigger words, leftover markup, and abnormal lengths; supports bulk find/replace (plain or regex), banned-phrase removal, and trigger prepending with dry-run previews.
-- **Optional `curation/` toolkit**: Standalone scripts to pre-screen candidates by resolution/sharpness + structured VLM JSON checks (`quality_filter.py`), review them in an offline HTML gallery (`build_review_gallery.py`), and export OneTrainer/ai-toolkit/kohya_ss-ready `train/` and `val/` splits into `datasets/`.
+- **Standalone `curation/` CLI helpers**: Includes an exact (SHA-256) and near-duplicate (64-bit dHash) image deduper (`dedupe_images.py`, Pillow + stdlib, dry-run by default), plus legacy standalone scripts for sharpness/VLM screening (`quality_filter.py`) and offline HTML review galleries (`build_review_gallery.py`).
 
 ## Installation
 
@@ -36,7 +38,7 @@ pip install -e ".[filter]"   # Optional curation/ dependencies
 
 ## Quick Start
 
-### 1. Local Web Gallery (recommended)
+### 1. Local Web Workbench (recommended)
 
 On Windows, double-click `run_gallery.bat`, or run:
 
@@ -51,10 +53,11 @@ python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 ```
 
 The server listens only on `127.0.0.1:7868` by default:
-1. Open **Settings** (top-right), set your OpenAI-compatible Vision API URL (e.g., `http://127.0.0.1:11434/v1`), click **Detect** to pick a vision model, and save.
+1. Open **Settings** (top-right), set your OpenAI-compatible Vision API URL (e.g., `http://127.0.0.1:11434/v1`), click **Detect** to pick a vision model, and save. Use **EN / 中** to switch the UI language.
 2. Paste your dataset directory path (or click **Browse**) and click **Open**.
-3. Open **Batch Caption**, pick a preset (e.g. `krea2_character` or `moss_character`), set your trigger word, and start.
-4. Review and tweak captions in the 3-pane gallery (`Ctrl+S` save, `Ctrl+Enter` save & next, `Alt+←/→` navigate, click image to zoom).
+3. Switch between **Caption Gallery** and **Curation** modes from the top bar:
+   - **Curation**: Click **Run QC / CSV** to run resumable sharpness + structured VLM checks (with saved criteria templates and optional base CSV skipping), triage images (`T` Train · `V` Val · `S` Skip · `←/→` navigate), filter via the framing × angle matrix, pick stratified `Val` samples, then click **Export / Buckets** to export `train/` & `val/` or per-bucket review folders (and jump straight into captioning `train/`).
+   - **Caption Gallery**: Click **Batch Caption**, pick a preset (e.g. `krea2_character` or `moss_character`), set your trigger word, and start. Review and tweak captions in the 3-pane editor (`Ctrl+S` save, `Ctrl+Enter` save & next, `Alt+←/→` navigate, click image to zoom).
 
 > **API Key handling**: `config.local.json` is gitignored. The Web UI masks saved API keys (`****`) and keeps the existing key when the input field is left blank; enter `EMPTY` to clear it.
 
@@ -83,11 +86,16 @@ python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best 
 python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
 ```
 
-### 3. Optional Dataset Pre-Screening (`curation/`)
+### 3. Standalone Dataset Utilities (`curation/`)
 
-> Note: The built-in **Curation** mode in the Web Gallery (`lora_captioner/curation.py`) and `curation/dedupe_images.py` only require `Pillow` + stdlib. Only the standalone `curation/quality_filter.py` script needs the optional `filter` extra below.
+> Note: The built-in **Curation** mode in the Web Workbench (`lora_captioner/curation.py`) and `curation/dedupe_images.py` only require `Pillow` + stdlib. Only the legacy standalone `curation/quality_filter.py` script needs the optional `filter` extra below.
 
 ```bash
+# Exact (SHA-256) and near-duplicate (64-bit dHash) detection (dry-run by default)
+python curation/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
+python curation/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
+
+# Legacy standalone CLI screening (optional dependency: opencv-python, numpy, requests)
 pip install -e ".[filter]"
 
 # 1. Compute sharpness metrics + run VLM structured QC -> datasets/reports/curation_report.csv
@@ -110,15 +118,16 @@ Copy `presets.example.json` to `presets.local.json` (gitignored) and add your ow
 
 ```text
 lora_captioner/
-├── config.py        # Config I/O, URL normalization, masked public view
+├── config.py        # Config I/O, URL normalization, masked public view, saved curation prefs
 ├── presets.py       # Built-in Krea 2 / MOSS-Image presets + presets.local.json loader
 ├── image_utils.py   # Directory scanning, safe path checks, EXIF/RGB handling, VLM encoding, thumbnails
 ├── vlm_client.py    # Zero-dependency OpenAI-compatible VLM client (urllib.request)
 ├── text_utils.py    # Output cleanup, trigger enforcement, atomic writes, QC, bulk edits
 ├── engine.py        # Stateless batch captioning engine
+├── curation.py      # Built-in sharpness/VLM QC engine, bucketing, triage, CSV/meta I/O, export
 ├── cli.py           # CLI entry point
-└── web/             # FastAPI backend + vanilla HTML/CSS/JS 3-pane gallery
-curation/            # Optional sharpness + VLM JSON pre-screening and HTML review exporter
+└── web/             # FastAPI backend + vanilla HTML/CSS/JS workbench (i18n.js for zh-CN/en)
+curation/            # Standalone deduper (dedupe_images.py) + legacy screening/HTML review scripts
 datasets/            # Gitignored local workspace (raw/, reports/, review/, final/)
 tests/               # Unit and end-to-end API tests (no network/socket required)
 ```
