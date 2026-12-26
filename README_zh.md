@@ -49,7 +49,7 @@ python -m lora_captioner serve --open
 也可以直接传入数据集目录：
 
 ```powershell
-python -m lora_captioner serve "D:\datasets\my_lora" --open
+python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 ```
 
 默认仅监听 `127.0.0.1:7868`。进入界面后：
@@ -72,18 +72,18 @@ python -m lora_captioner presets
 python -m lora_captioner models
 
 # 批量打标（默认断点续跑跳过已有非空 .txt）
-python -m lora_captioner caption "D:\datasets\char01" --preset krea2_character --trigger ohwx_char
+python -m lora_captioner caption "/path/to/dataset" --preset krea2_character --trigger ohwx_char
 
 # 覆盖重打 / 仅预览不写盘
-python -m lora_captioner caption "D:\datasets\char01" --preset moss_character --trigger linchar --overwrite
-python -m lora_captioner caption "D:\datasets\char01" --dry-run
+python -m lora_captioner caption "/path/to/dataset" --preset moss_character --trigger linchar --overwrite
+python -m lora_captioner caption "/path/to/dataset" --dry-run
 
 # 质检
-python -m lora_captioner qc "D:\datasets\char01" --trigger ohwx_char
+python -m lora_captioner qc "/path/to/dataset" --trigger ohwx_char
 
 # 批量查找替换 / 去禁用词 / 补触发词（默认预览，加 --apply 才写入）
-python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char
-python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
+python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best quality" --prepend-trigger ohwx_char
+python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
 ```
 
 ### 3. 独立工具脚本 (`scripts/`)
