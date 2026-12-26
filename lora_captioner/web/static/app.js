@@ -1066,6 +1066,8 @@ function setMode(mode, options = {}) {
   $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
   const folderBar = document.querySelector(".folder-bar");
   if (folderBar) folderBar.classList.toggle("hidden", state.mode === "metadata");
+  const topbarDivider = document.querySelector(".topbar-divider");
+  if (topbarDivider) topbarDivider.classList.toggle("hidden", state.mode === "metadata");
   if (load && state.mode === "curation" && state.folder) {
     loadCurationForCurrentFolder();
   }
