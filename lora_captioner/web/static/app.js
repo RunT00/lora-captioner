@@ -94,7 +94,14 @@ async function api(url, options = {}) {
     data = null;
   }
   if (!resp.ok) {
-    throw new Error((data && data.detail) || t("err.requestFailed", { status: resp.status }));
+    const detail = data && data.detail;
+    const msg = typeof detail === "string"
+      ? detail
+      : (detail && typeof detail === "object" && detail.message) || t("err.requestFailed", { status: resp.status });
+    const err = new Error(msg);
+    err.status = resp.status;
+    err.detail = detail;
+    throw err;
   }
   return data;
 }
@@ -1937,6 +1944,7 @@ function wireCurationEvents() {
     });
     $("curExportDirInput").value = state.curation.defaultExportDir || "";
     $("curBucketsOutDirInput").value = state.curation.defaultReviewDir || "";
+    $("curBucketsCleanAllCheck").checked = false;
     $("curExportResultBox").classList.add("hidden");
     $("curBucketsResultBox").classList.add("hidden");
     $("curOpenExportedTrainBtn").classList.add("hidden");
@@ -1952,18 +1960,40 @@ function wireCurationEvents() {
       $(btn.dataset.exportTab).classList.remove("hidden");
     });
   });
+  const formatConflicts = (conflicts) =>
+    (conflicts || [])
+      .map((c) => t("confirm.conflictItem", { path: c.path, n: c.file_count ?? 0 }))
+      .join("\n");
+
+  const runExportWithConfirm = async (url, payload, confirmKey) => {
+    try {
+      return await api(url, { method: "POST", body: JSON.stringify({ ...payload, overwrite: false }) });
+    } catch (err) {
+      if (err && err.status === 409 && err.detail && err.detail.code === "export_exists") {
+        const list = formatConflicts(err.detail.conflicts);
+        if (!confirm(t(confirmKey, { list }))) return null;
+        return await api(url, { method: "POST", body: JSON.stringify({ ...payload, overwrite: true }) });
+      }
+      throw err;
+    }
+  };
+
   $("confirmExportBucketsBtn").addEventListener("click", async () => {
     const selected = Array.from($("curBucketsChecklist").querySelectorAll("input[type='checkbox']:checked")).map((el) => el.value);
     if (!selected.length) { toast(t("toast.selectBucketFirst"), "err"); return; }
+    const cleanAll = $("curBucketsCleanAllCheck").checked;
     try {
-      const res = await api("/api/curation/export-buckets", {
-        method: "POST",
-        body: JSON.stringify({
+      const res = await runExportWithConfirm(
+        "/api/curation/export-buckets",
+        {
           out_dir: $("curBucketsOutDirInput").value.trim(),
           copy_mode: $("curBucketsCopyMode").value,
           only_buckets: selected,
-        }),
-      });
+          clean_all: cleanAll,
+        },
+        cleanAll ? "confirm.overwriteBucketsAll" : "confirm.overwriteBuckets"
+      );
+      if (!res) return;
       const parts = Object.entries(res.bucket_counts || {}).map(([k, v]) => `${i18n.bucketLabel(k)}: ${v}`);
       const box = $("curBucketsResultBox");
       box.textContent = t("curExp.bucketsDone", {
@@ -1980,14 +2010,16 @@ function wireCurationEvents() {
   });
   $("confirmCurationExportBtn").addEventListener("click", async () => {
     try {
-      const res = await api("/api/curation/export", {
-        method: "POST",
-        body: JSON.stringify({
+      const res = await runExportWithConfirm(
+        "/api/curation/export",
+        {
           dataset_out: $("curExportDirInput").value.trim(),
           copy_mode: $("curExportCopyMode").value,
           write_captions: $("curExportCaptionsCheck").checked,
-        }),
-      });
+        },
+        "confirm.overwriteSplit"
+      );
+      if (!res) return;
       state.curation.lastExportedTrainDir = res.train_dir;
       const box = $("curExportResultBox");
       box.textContent = t("curExp.splitDone", {

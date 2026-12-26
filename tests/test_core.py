@@ -799,6 +799,141 @@ class CoreTests(unittest.TestCase):
             got, _ = default_curation_paths(folder2, reports_dir=reports)
             self.assertEqual(got, legacy)
 
+    def test_export_overwrite_confirm_and_safety_guards(self) -> None:
+        from fastapi import HTTPException
+        from lora_captioner.curation import validate_overwrite_target
+        from lora_captioner.web.app import (
+            CurationDecisionBody,
+            CurationExportBody,
+            CurationExportBucketsBody,
+            CurationLoadCsvBody,
+            OpenFolderBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            root.mkdir()
+            img1 = root / "img1.png"
+            _make_sample_image(img1, size=(800, 600), mode="RGB")
+
+            csv_path = Path(tmp) / "report.csv"
+            csv_path.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "img1.png,800,600,55.2,,true,false,false,false,full_body,front,,A front shot.\n",
+                encoding="utf-8-sig",
+            )
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=True))
+            routes[(("POST",), "/api/curation/load-csv")](
+                CurationLoadCsvBody(csv_path=str(csv_path), sharp_threshold=25.0)
+            )
+            routes[(("POST",), "/api/curation/decision")](
+                CurationDecisionBody(rel_paths=["img1.png"], decision="train")
+            )
+
+            # Train/Val export conflict returns 409, then overwrite=True clears stale files in train/ and val/
+            split_out = Path(tmp) / "final_set"
+            (split_out / "train").mkdir(parents=True)
+            (split_out / "val").mkdir(parents=True)
+            stale_train = split_out / "train" / "stale.png"
+            stale_val = split_out / "val" / "stale_val.png"
+            stale_train.write_bytes(b"old")
+            stale_val.write_bytes(b"old")
+
+            with self.assertRaises(HTTPException) as ctx:
+                routes[(("POST",), "/api/curation/export")](
+                    CurationExportBody(dataset_out=str(split_out), overwrite=False)
+                )
+            self.assertEqual(ctx.exception.status_code, 409)
+            self.assertEqual(ctx.exception.detail["code"], "export_exists")
+            self.assertEqual(len(ctx.exception.detail["conflicts"]), 2)
+            self.assertTrue(stale_train.exists())
+
+            exp = routes[(("POST",), "/api/curation/export")](
+                CurationExportBody(dataset_out=str(split_out), overwrite=True)
+            )
+            self.assertEqual(exp["train_count"], 1)
+            self.assertEqual(exp["val_count"], 0)
+            self.assertFalse(stale_train.exists())
+            self.assertFalse((split_out / "val").exists())
+            self.assertTrue((split_out / "train" / "img1.png").exists())
+
+            # Bucket export: scoped overwrite keeps unselected/legacy dirs intact
+            buckets_out = Path(tmp) / "review_set"
+            (buckets_out / "train_candidates").mkdir(parents=True)
+            (buckets_out / "legacy_bucket").mkdir(parents=True)
+            (buckets_out / "watermark_review").mkdir(parents=True)
+            stale_cand = buckets_out / "train_candidates" / "old.png"
+            keep_legacy = buckets_out / "legacy_bucket" / "keep.png"
+            keep_wm = buckets_out / "watermark_review" / "keep_wm.png"
+            stale_cand.write_bytes(b"old")
+            keep_legacy.write_bytes(b"keep")
+            keep_wm.write_bytes(b"keep")
+
+            with self.assertRaises(HTTPException) as ctx_b:
+                routes[(("POST",), "/api/curation/export-buckets")](
+                    CurationExportBucketsBody(
+                        out_dir=str(buckets_out),
+                        only_buckets=["train_candidates"],
+                        overwrite=False,
+                        clean_all=False,
+                    )
+                )
+            self.assertEqual(ctx_b.exception.status_code, 409)
+            self.assertEqual(len(ctx_b.exception.detail["conflicts"]), 1)
+
+            b_res = routes[(("POST",), "/api/curation/export-buckets")](
+                CurationExportBucketsBody(
+                    out_dir=str(buckets_out),
+                    only_buckets=["train_candidates"],
+                    overwrite=True,
+                    clean_all=False,
+                )
+            )
+            self.assertEqual(b_res["total_exported"], 1)
+            self.assertFalse(stale_cand.exists())
+            self.assertTrue(keep_legacy.exists())
+            self.assertTrue(keep_wm.exists())
+            self.assertTrue((buckets_out / "train_candidates" / "img1.png").exists())
+
+            # clean_all=True clears entire output folder including legacy/unselected dirs
+            routes[(("POST",), "/api/curation/export-buckets")](
+                CurationExportBucketsBody(
+                    out_dir=str(buckets_out),
+                    only_buckets=["train_candidates"],
+                    overwrite=True,
+                    clean_all=True,
+                )
+            )
+            self.assertFalse(keep_legacy.exists())
+            self.assertFalse(keep_wm.exists())
+            self.assertTrue((buckets_out / "train_candidates" / "img1.png").exists())
+
+            # Safety guards reject source root, parent of source root, and protected dirs
+            prot = Path(tmp) / "protected_root"
+            prot.mkdir()
+            with self.assertRaises(ValueError):
+                validate_overwrite_target(root, source_root=root)
+            with self.assertRaises(ValueError):
+                validate_overwrite_target(Path(tmp), source_root=root)
+            with self.assertRaises(ValueError):
+                validate_overwrite_target(prot, source_root=root, protected_dirs=(prot,))
+
+            # Unsafe target returns 400 directly instead of prompting overwrite
+            (root / "train").mkdir()
+            (root / "train" / "nested.png").write_bytes(b"src")
+            with self.assertRaises(HTTPException) as ctx_safe:
+                routes[(("POST",), "/api/curation/export")](
+                    CurationExportBody(dataset_out=str(root), overwrite=False)
+                )
+            self.assertEqual(ctx_safe.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

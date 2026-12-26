@@ -764,18 +764,24 @@
         </div>
 
         <div id="expBucketsPane" class="subpane hidden">
-          <p class="muted" style="margin:0;" data-i18n="curExp.bucketsHint">按当前分组桶复制或硬链接到独立子文件夹（例如只导出「边缘水印 / 仅水印待审」去批量消水印）。原图保持不动。</p>
+          <p class="muted" style="margin:0;" data-i18n="curExp.bucketsHint">按当前分组桶复制或硬链接到独立子文件夹（例如只导出「水印待审」去批量消水印）。原图保持不动。</p>
           <label class="field">
             <span data-i18n="curExp.bucketsOutDir">输出目录（默认 datasets/review/目录名）</span>
             <input id="curBucketsOutDirInput" type="text" placeholder="datasets/review/my_dataset" />
           </label>
-          <label class="field" style="max-width:260px;">
-            <span data-i18n="curExp.copyMode">文件模式</span>
-            <select id="curBucketsCopyMode">
-              <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
-              <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">hardlink（硬链接，不占双倍空间）</option>
-            </select>
-          </label>
+          <div class="row-gap">
+            <label class="field" style="max-width:260px;">
+              <span data-i18n="curExp.copyMode">文件模式</span>
+              <select id="curBucketsCopyMode">
+                <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
+                <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">hardlink（硬链接，不占双倍空间）</option>
+              </select>
+            </label>
+            <label class="inline-check" style="margin-top: 18px;">
+              <input id="curBucketsCleanAllCheck" type="checkbox" />
+              <span data-i18n="curExp.cleanAll">清空整个输出目录（含未勾选/旧版分组目录）</span>
+            </label>
+          </div>
           <div>
             <span class="field-label" data-i18n="curExp.bucketsSelect">选择要导出的分组桶：</span>
             <div id="curBucketsChecklist" class="cur-bucket-checklist"></div>

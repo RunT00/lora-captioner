@@ -894,7 +894,7 @@ def run_curation_batch(
 
 def _place_file(src: Path, dst: Path, copy_mode: str) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
+    if dst.exists() or dst.is_symlink():
         dst.unlink()
     if copy_mode == "hardlink":
         try:
@@ -905,6 +905,98 @@ def _place_file(src: Path, dst: Path, copy_mode: str) -> None:
     shutil.copy2(src, dst)
 
 
+def _is_safe_subdir_name(name: str) -> bool:
+    s = (name or "").strip()
+    return bool(s) and s not in (".", "..") and "/" not in s and "\\" not in s
+
+
+def count_files_in_dir(path: Path) -> int:
+    if not path.exists() or not path.is_dir():
+        return 0
+    return sum(1 for p in path.rglob("*") if p.is_file() or p.is_symlink())
+
+
+def validate_overwrite_target(
+    target: Path,
+    source_root: Optional[Path] = None,
+    protected_dirs: Sequence[Path] = (),
+) -> None:
+    """Block destructive overwrite against filesystem roots, source dirs, or shared base dirs."""
+    resolved = target.expanduser().resolve()
+    if resolved == resolved.parent:
+        raise ValueError(f"Refusing to overwrite filesystem root: {resolved}")
+    if source_root is not None:
+        src = source_root.expanduser().resolve()
+        if resolved == src or resolved in src.parents:
+            raise ValueError(f"Refusing to overwrite source directory or its parent: {resolved}")
+    for p in protected_dirs:
+        prot = p.expanduser().resolve()
+        if resolved == prot:
+            raise ValueError(f"Refusing to overwrite protected root directory: {resolved}")
+
+
+def _remove_dir(path: Path) -> bool:
+    if not path.exists():
+        return False
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+        return True
+    shutil.rmtree(path)
+    return True
+
+
+def _clear_dir_contents(path: Path) -> bool:
+    if not path.exists() or not path.is_dir():
+        return False
+    removed = False
+    for child in list(path.iterdir()):
+        if child.is_symlink() or child.is_file():
+            child.unlink()
+        else:
+            shutil.rmtree(child)
+        removed = True
+    return removed
+
+
+def find_existing_export_targets(dirs: Sequence[Path]) -> List[Dict[str, Any]]:
+    conflicts: List[Dict[str, Any]] = []
+    for d in dirs:
+        if not d.exists() or not d.is_dir():
+            continue
+        if not any(d.iterdir()):
+            continue
+        conflicts.append(
+            {
+                "path": str(d),
+                "name": d.name,
+                "file_count": count_files_in_dir(d),
+            }
+        )
+    return conflicts
+
+
+def all_known_bucket_names() -> List[str]:
+    return [k for k, _ in BUCKETS] + ["unchecked", "skipped"]
+
+
+def inspect_selection_export_conflicts(dataset_out: Path) -> List[Dict[str, Any]]:
+    out_root = dataset_out.expanduser().resolve()
+    return find_existing_export_targets([out_root / "train", out_root / "val"])
+
+
+def inspect_buckets_export_conflicts(
+    out_dir: Path,
+    only_buckets: Optional[Sequence[str]] = None,
+    clean_all: bool = False,
+) -> List[Dict[str, Any]]:
+    target_root = out_dir.expanduser().resolve()
+    if clean_all:
+        return find_existing_export_targets([target_root])
+    names = list(only_buckets) if only_buckets else all_known_bucket_names()
+    dirs = [target_root / n for n in names if _is_safe_subdir_name(n)]
+    return find_existing_export_targets(dirs)
+
+
 def export_selection(
     root: Path,
     images: Sequence[Path],
@@ -913,9 +1005,19 @@ def export_selection(
     dataset_out: Path,
     copy_mode: str = "copy",
     write_captions: bool = True,
+    overwrite: bool = False,
+    protected_dirs: Sequence[Path] = (),
 ) -> Dict[str, Any]:
     """Export triaged train/val images (collision-safe for recursive folders) with optional .txt captions."""
     out_root = dataset_out.expanduser().resolve()
+    cleared: List[str] = []
+    if overwrite:
+        validate_overwrite_target(out_root, source_root=root, protected_dirs=protected_dirs)
+        for split in ("train", "val"):
+            sub = out_root / split
+            if _remove_dir(sub):
+                cleared.append(str(sub))
+
     mode = "hardlink" if copy_mode == "hardlink" else "copy"
     exported: Dict[str, int] = {"train": 0, "val": 0}
     used_names: Dict[str, set[str]] = {"train": set(), "val": set()}
@@ -952,6 +1054,7 @@ def export_selection(
         "val_count": exported["val"],
         "copy_mode": mode,
         "write_captions": write_captions,
+        "cleared_dirs": cleared,
     }
 
 
@@ -963,11 +1066,28 @@ def export_buckets(
     sharp_threshold: float = 25.0,
     copy_mode: str = "copy",
     only_buckets: Optional[Sequence[str]] = None,
+    overwrite: bool = False,
+    clean_all: bool = False,
+    protected_dirs: Sequence[Path] = (),
 ) -> Dict[str, Any]:
     """Copy or hardlink images into per-bucket subdirectories (source images remain untouched)."""
     target_root = out_dir.expanduser().resolve()
+    allowed = [b for b in only_buckets if _is_safe_subdir_name(b)] if only_buckets else None
+    allowed_set = set(allowed) if allowed is not None else None
+    cleared: List[str] = []
+    if overwrite:
+        validate_overwrite_target(target_root, source_root=root, protected_dirs=protected_dirs)
+        if clean_all:
+            if _clear_dir_contents(target_root):
+                cleared.append(str(target_root))
+        else:
+            to_clear = allowed if allowed is not None else all_known_bucket_names()
+            for name in to_clear:
+                sub = target_root / name
+                if _remove_dir(sub):
+                    cleared.append(str(sub))
+
     mode = "hardlink" if copy_mode == "hardlink" else "copy"
-    allowed = set(only_buckets) if only_buckets else None
     bucket_counts: Counter[str] = Counter()
     used_names: Dict[str, set[str]] = {}
 
@@ -975,7 +1095,7 @@ def export_buckets(
         rel = img_path.relative_to(root).as_posix()
         row = _lookup_by_rel_or_name(csv_rows, rel, img_path.name)
         bucket = classify_row(row, sharp_threshold=sharp_threshold) if row else "unchecked"
-        if allowed is not None and bucket not in allowed:
+        if allowed_set is not None and bucket not in allowed_set:
             continue
 
         safe_src = resolve_safe_path(root, rel)
@@ -993,4 +1113,5 @@ def export_buckets(
         "copy_mode": mode,
         "total_exported": sum(bucket_counts.values()),
         "bucket_counts": dict(bucket_counts),
+        "cleared_dirs": cleared,
     }

@@ -20,6 +20,7 @@ from .. import __version__
 from ..config import (
     AppConfig,
     DEFAULT_CONFIG_PATH,
+    PROJECT_ROOT,
     load_config,
     save_config,
 )
@@ -33,6 +34,8 @@ from ..curation import (
     default_curation_paths,
     export_buckets,
     export_selection,
+    inspect_buckets_export_conflicts,
+    inspect_selection_export_conflicts,
     load_curation_csv,
     load_curation_meta,
     load_decisions,
@@ -42,6 +45,7 @@ from ..curation import (
     save_curation_meta_atomic,
     save_decisions_atomic,
     selection_path_for_csv,
+    validate_overwrite_target,
 )
 from ..engine import CaptionOptions, ItemResult, caption_single_image, resolve_prompts, run_batch
 from ..image_utils import (
@@ -368,12 +372,15 @@ class CurationExportBody(BaseModel):
     dataset_out: str = ""
     copy_mode: str = "copy"  # copy | hardlink
     write_captions: bool = True
+    overwrite: bool = False
 
 
 class CurationExportBucketsBody(BaseModel):
     out_dir: str = ""
     copy_mode: str = "copy"  # copy | hardlink
     only_buckets: Optional[List[str]] = None
+    overwrite: bool = False
+    clean_all: bool = False
 
 
 class UpsertPresetBody(BaseModel):
@@ -1102,16 +1109,38 @@ def create_app(
         csv_p, sel_p = state.ensure_curation_paths(root)
         raw_out = (body.dataset_out or "").strip().strip('"')
         out_dir = Path(raw_out) if raw_out else (FINAL_DIR / root.name)
+        protected = (FINAL_DIR, REVIEW_DIR, FINAL_DIR.parent, PROJECT_ROOT)
+        conflicts = inspect_selection_export_conflicts(out_dir)
+        if conflicts:
+            try:
+                validate_overwrite_target(out_dir, source_root=root, protected_dirs=protected)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if not body.overwrite:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "export_exists",
+                        "scope": "split",
+                        "message": "目标目录已存在 train/ 或 val/ 非空文件夹，请确认是否覆盖。",
+                        "conflicts": conflicts,
+                    },
+                )
         images = scan_images(root, recursive=state.recursive)
-        result = export_selection(
-            root=root,
-            images=images,
-            csv_rows=load_curation_csv(csv_p),
-            decisions=load_decisions(sel_p),
-            dataset_out=out_dir,
-            copy_mode=body.copy_mode,
-            write_captions=body.write_captions,
-        )
+        try:
+            result = export_selection(
+                root=root,
+                images=images,
+                csv_rows=load_curation_csv(csv_p),
+                decisions=load_decisions(sel_p),
+                dataset_out=out_dir,
+                copy_mode=body.copy_mode,
+                write_captions=body.write_captions,
+                overwrite=body.overwrite,
+                protected_dirs=protected,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return result
 
     @app.post("/api/curation/export-buckets")
@@ -1120,16 +1149,43 @@ def create_app(
         csv_p, _ = state.ensure_curation_paths(root)
         raw_out = (body.out_dir or "").strip().strip('"')
         out_dir = Path(raw_out) if raw_out else (REVIEW_DIR / root.name)
-        images = scan_images(root, recursive=state.recursive)
-        return export_buckets(
-            root=root,
-            images=images,
-            csv_rows=load_curation_csv(csv_p),
-            out_dir=out_dir,
-            sharp_threshold=state.curation_sharp_threshold,
-            copy_mode=body.copy_mode,
+        protected = (FINAL_DIR, REVIEW_DIR, FINAL_DIR.parent, PROJECT_ROOT)
+        conflicts = inspect_buckets_export_conflicts(
+            out_dir,
             only_buckets=body.only_buckets,
+            clean_all=body.clean_all,
         )
+        if conflicts:
+            try:
+                validate_overwrite_target(out_dir, source_root=root, protected_dirs=protected)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if not body.overwrite:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "export_exists",
+                        "scope": "all" if body.clean_all else "buckets",
+                        "message": "目标分桶目录已存在非空文件夹，请确认是否覆盖。",
+                        "conflicts": conflicts,
+                    },
+                )
+        images = scan_images(root, recursive=state.recursive)
+        try:
+            return export_buckets(
+                root=root,
+                images=images,
+                csv_rows=load_curation_csv(csv_p),
+                out_dir=out_dir,
+                sharp_threshold=state.curation_sharp_threshold,
+                copy_mode=body.copy_mode,
+                only_buckets=body.only_buckets,
+                overwrite=body.overwrite,
+                clean_all=body.clean_all,
+                protected_dirs=protected,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ---------------- LoRA Metadata Workbench API ----------------
 
