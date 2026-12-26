@@ -275,7 +275,11 @@ def collect_concepts_from_config(cfg: Dict[str, Any], cfg_path: Optional[Path]) 
     return train_dirs, val_dirs, stat_train, stat_val
 
 
-def analyze_dataset_dirs(dirs: Sequence[Path], max_captions: int = 8) -> Dict[str, Any]:
+def analyze_dataset_dirs(
+    dirs: Sequence[Path],
+    max_captions: int = 30,
+    collect_captions: bool = True,
+) -> Dict[str, Any]:
     image_count = 0
     caption_count = 0
     first_tokens: collections.Counter[str] = collections.Counter()
@@ -308,8 +312,8 @@ def analyze_dataset_dirs(dirs: Sequence[Path], max_captions: int = 8) -> Dict[st
             trigger_word = top_tok
 
     picked: List[str] = []
-    if sample_captions and max_captions > 0:
-        if len(sample_captions) <= max_captions:
+    if collect_captions and sample_captions:
+        if max_captions <= 0 or len(sample_captions) <= max_captions:
             picked = sample_captions
         else:
             step = len(sample_captions) / max_captions
@@ -584,7 +588,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-key", default=os.environ.get("VLM_API_KEY", ""), help="API key (default: env VLM_API_KEY or config.local.json).")
     p.add_argument("--model", default=os.environ.get("VLM_MODEL", ""), help="Vision model ID (default: env VLM_MODEL or config.local.json).")
     p.add_argument("--max-samples", type=int, default=3, help="Max sample images sent to VLM (default: 3).")
-    p.add_argument("--max-captions", type=int, default=8, help="Max dataset captions sent to VLM (default: 8).")
+    p.add_argument("--max-captions", type=int, default=30, help="Max dataset captions sent to VLM (default: 30; 0 = all captions).")
     p.add_argument("--timeout", type=int, default=120, help="VLM request timeout seconds (default: 120).")
     p.add_argument("--disable-reasoning", action="store_true", help="Send reasoning_effort=none & reasoning_budget_tokens=0.")
     # Safety
@@ -625,8 +629,8 @@ def main() -> int:
     train_dirs = [p.expanduser().resolve() for p in args.dataset] if args.dataset else cfg_train_dirs
     val_dirs = [p.expanduser().resolve() for p in args.val_dataset] if args.val_dataset else cfg_val_dirs
 
-    train_stats = analyze_dataset_dirs(train_dirs, max_captions=args.max_captions)
-    val_stats = analyze_dataset_dirs(val_dirs, max_captions=0)
+    train_stats = analyze_dataset_dirs(train_dirs, max_captions=args.max_captions, collect_captions=True)
+    val_stats = analyze_dataset_dirs(val_dirs, max_captions=0, collect_captions=False)
 
     train_images = train_stats["image_count"] or stat_train or None
     val_images = val_stats["image_count"] or stat_val or None
