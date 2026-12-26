@@ -1,4 +1,5 @@
 const state = {
+  mode: "caption", // caption | curation
   config: null,
   presets: [],
   folder: "",
@@ -10,10 +11,59 @@ const state = {
   search: "",
   dirty: false,
   jobTimer: null,
+  curJobTimer: null,
+  activeJobKind: "caption",
   seenUpdatesCount: 0,
+  curation: {
+    loaded: false,
+    items: [],
+    filtered: [],
+    selectedPath: null,
+    bucket: "all",
+    decision: "all",
+    framing: "",
+    angle: "",
+    noBlur: false,
+    noWm: false,
+    dupRes: false,
+    onlyMatch: false,
+    minScore: 0,
+    search: "",
+    sharpThreshold: 25,
+    csvPath: "",
+    selectionPath: "",
+    meta: {},
+    defaultExportDir: "",
+    defaultReviewDir: "",
+    lastExportedTrainDir: "",
+    buckets: [],
+    presets: [],
+    framingValues: ["extreme_close_up", "close_up", "medium", "full_body"],
+    angleValues: ["front", "three_quarter", "side", "back", "top_down", "low_angle"],
+    bucketCounts: {},
+    decisionCounts: {},
+    matrix: {},
+    checkedCount: 0,
+    total: 0,
+  },
 };
 
 const $ = (id) => document.getElementById(id);
+const i18n = window.LC_I18N;
+const t = (key, vars) => i18n.t(key, vars);
+
+function getIssueLabels(item) {
+  if (item && Array.isArray(item.issues) && item.issues.length) {
+    const raw = Array.isArray(item.issue_labels) ? item.issue_labels : [];
+    return item.issues.map((code, idx) => i18n.issueLabel(code, raw[idx] || code));
+  }
+  return (item && item.issue_labels) || [];
+}
+
+function parseSharpThreshold(val, fallback = 25) {
+  const n = parseFloat(val);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
 
 function toast(message, type = "ok") {
   const el = document.createElement("div");
@@ -34,7 +84,7 @@ async function api(url, options = {}) {
     data = null;
   }
   if (!resp.ok) {
-    throw new Error((data && data.detail) || `请求失败 (HTTP ${resp.status})`);
+    throw new Error((data && data.detail) || t("err.requestFailed", { status: resp.status }));
   }
   return data;
 }
@@ -46,25 +96,29 @@ function getPresetById(id) {
 function populatePresetSelects() {
   const selects = [$("quickPresetSelect"), $("batchPresetSelect"), $("cfgDefaultPreset")];
   selects.forEach((sel) => {
+    const prev = sel.value;
     sel.innerHTML = "";
     state.presets.forEach((p) => {
       const opt = document.createElement("option");
       opt.value = p.id;
-      opt.textContent = p.name;
+      opt.textContent = i18n.presetName(p);
       sel.appendChild(opt);
     });
+    if (prev && state.presets.some((p) => p.id === prev)) {
+      sel.value = prev;
+    }
   });
   const defId = (state.config && state.config.default_preset) || (state.presets[0] && state.presets[0].id);
-  if (defId) {
-    selects.forEach((sel) => { sel.value = defId; });
-    syncBatchPresetFields();
-  }
+  selects.forEach((sel) => {
+    if (!sel.value && defId) sel.value = defId;
+  });
+  syncBatchPresetFields();
 }
 
 function syncBatchPresetFields() {
   const preset = getPresetById($("batchPresetSelect").value);
   if (!preset) return;
-  $("batchPresetDesc").textContent = preset.description || "";
+  $("batchPresetDesc").textContent = i18n.presetDesc(preset);
   $("batchSystemPrompt").value = preset.system_prompt || "";
 }
 
@@ -104,7 +158,7 @@ function renderThumbGrid() {
   const grid = $("thumbGrid");
   grid.innerHTML = "";
   if (!state.filtered.length) {
-    grid.innerHTML = `<div class="empty-hint">${state.items.length ? "当前筛选无匹配图片" : "打开一个文件夹开始浏览与打标"}</div>`;
+    grid.innerHTML = `<div class="empty-hint">${state.items.length ? t("caption.noMatch") : t("caption.emptyFolder")}</div>`;
     updateNavIndicator();
     return;
   }
@@ -131,7 +185,8 @@ function renderThumbGrid() {
     name.title = item.rel_path;
     const dot = document.createElement("span");
     dot.className = `status-dot ${item.status}`;
-    dot.title = item.issue_labels.length ? item.issue_labels.join("、") : (item.status === "ok" ? "正常" : "未标注");
+    const labels = getIssueLabels(item);
+    dot.title = labels.length ? labels.join(t("listSep")) : (item.status === "ok" ? t("status.ok") : t("status.missing"));
 
     footer.append(name, dot);
     card.append(media, footer);
@@ -155,14 +210,14 @@ function getSelectedItem() {
 
 function selectImage(relPath, skipDirtyCheck = false) {
   if (!skipDirtyCheck && state.dirty && relPath !== state.selectedPath) {
-    if (!confirm("当前标注有未保存修改，确定切换吗？")) return;
+    if (!confirm(t("confirm.unsavedSwitch"))) return;
   }
   const item = state.items.find((x) => x.rel_path === relPath);
   if (!item) return;
   state.selectedPath = relPath;
   state.dirty = false;
 
-  document.querySelectorAll(".thumb-card").forEach((el) => {
+  document.querySelectorAll("#thumbGrid .thumb-card").forEach((el) => {
     el.classList.toggle("active", el.dataset.path === relPath);
   });
 
@@ -176,10 +231,10 @@ function selectImage(relPath, skipDirtyCheck = false) {
 
   $("captionTextarea").value = item.caption || "";
   updateCharCount();
-  renderIssueBadges(item.issue_labels || []);
+  renderIssueBadges(getIssueLabels(item));
   updateNavIndicator();
 
-  const activeCard = document.querySelector(`.thumb-card[data-path="${CSS.escape(relPath)}"]`);
+  const activeCard = document.querySelector(`#thumbGrid .thumb-card[data-path="${CSS.escape(relPath)}"]`);
   if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
 }
 
@@ -196,7 +251,7 @@ function renderIssueBadges(labels) {
 
 function updateCharCount() {
   const len = $("captionTextarea").value.length;
-  $("charCount").textContent = `${len} chars${state.dirty ? " *" : ""}`;
+  $("charCount").textContent = t("charCount", { n: len, dirty: state.dirty ? " *" : "" });
 }
 
 function replaceItemInState(updated) {
@@ -209,14 +264,14 @@ function replaceItemInState(updated) {
     $("captionTextarea").value = updated.caption || "";
     state.dirty = false;
     updateCharCount();
-    renderIssueBadges(updated.issue_labels || []);
+    renderIssueBadges(getIssueLabels(updated));
   }
 }
 
 async function openFolder(folderPath) {
   const target = (folderPath ?? $("folderInput").value).trim();
   if (!target) {
-    toast("请输入文件夹路径", "err");
+    toast(t("toast.enterFolder"), "err");
     return;
   }
   try {
@@ -240,12 +295,17 @@ async function openFolder(folderPath) {
       selectImage(state.filtered[0].rel_path, true);
     } else {
       $("previewImg").classList.add("hidden");
-      $("currentFileName").textContent = "未选择图片";
+      $("currentFileName").textContent = t("viewer.noneSelected");
       $("currentFileMeta").textContent = "";
       $("captionTextarea").value = "";
       updateCharCount();
     }
-    toast(`已打开 ${data.total} 张图片`);
+    toast(t("toast.openedFolder", { n: data.total }));
+    if (state.mode === "curation") {
+      await loadCurationState();
+    } else {
+      state.curation.loaded = false;
+    }
   } catch (err) {
     toast(err.message, "err");
   }
@@ -261,7 +321,7 @@ async function refreshDataset() {
     const sel = getSelectedItem();
     if (sel && !state.dirty) {
       $("captionTextarea").value = sel.caption || "";
-      renderIssueBadges(sel.issue_labels || []);
+      renderIssueBadges(getIssueLabels(sel));
       updateCharCount();
     }
   } catch (err) {
@@ -282,7 +342,7 @@ async function saveCurrent(advance = false) {
       }),
     });
     replaceItemInState(updated);
-    toast(`已保存 ${item.name}`);
+    toast(t("toast.saved", { name: item.name }));
     if (advance) {
       stepImage(1);
     }
@@ -303,7 +363,7 @@ async function recaptionCurrent() {
   if (!item) return;
   const btn = $("recaptionOneBtn");
   btn.disabled = true;
-  btn.textContent = "正在调用 VLM...";
+  btn.textContent = t("editor.recaptionRunning");
   try {
     const data = await api("/api/caption/one", {
       method: "POST",
@@ -316,16 +376,17 @@ async function recaptionCurrent() {
       }),
     });
     replaceItemInState(data.item);
-    toast(`已重打 ${item.name} (${data.result.elapsed_sec}s)`);
+    toast(t("toast.recaptioned", { name: item.name, sec: data.result.elapsed_sec }));
   } catch (err) {
     toast(err.message, "err");
   } finally {
     btn.disabled = false;
-    btn.textContent = "VLM 重打当前图";
+    btn.textContent = t("editor.recaptionOne");
   }
 }
 
 function showJobBanner(job) {
+  state.lastJob = job || null;
   const banner = $("jobBanner");
   if (!job) {
     banner.classList.add("hidden");
@@ -334,17 +395,19 @@ function showJobBanner(job) {
   banner.classList.remove("hidden");
   const badge = $("jobStatusBadge");
   badge.className = `badge ${job.status === "running" ? "" : job.status}`;
-  badge.textContent = {
-    running: "运行中",
-    done: "已完成",
-    cancelled: "已停止",
-    error: "出错",
-  }[job.status] || job.status;
+  badge.textContent = t(`job.status.${job.status}`) !== `job.status.${job.status}`
+    ? t(`job.status.${job.status}`)
+    : job.status;
 
   const pct = job.total > 0 ? Math.round((job.completed / job.total) * 100) : 0;
   $("jobProgressBar").style.width = `${pct}%`;
   $("jobProgressText").textContent = `${job.completed} / ${job.total} (${pct}%)`;
-  $("jobStatsText").textContent = `成功 ${job.done} · 跳过 ${job.skipped} · 失败 ${job.failed} · ${job.elapsed_sec}s`;
+  $("jobStatsText").textContent = t("job.stats", {
+    done: job.done,
+    skipped: job.skipped,
+    failed: job.failed,
+    elapsed: job.elapsed_sec,
+  });
   $("jobCurrentFile").textContent = job.last_error || job.current || "";
   $("cancelJobBtn").classList.toggle("hidden", job.status !== "running");
 }
@@ -370,8 +433,8 @@ function startJobPolling() {
         await refreshDataset();
         toast(
           job.status === "done"
-            ? `批量完成：成功 ${job.done}，跳过 ${job.skipped}，失败 ${job.failed}`
-            : `批量任务状态：${job.status}`,
+            ? t("toast.batchDone", { done: job.done, skipped: job.skipped, failed: job.failed })
+            : t("toast.batchStatus", { status: t(`job.status.${job.status}`) }),
           job.failed > 0 || job.status === "error" ? "err" : "ok"
         );
       }
@@ -383,7 +446,7 @@ function startJobPolling() {
 
 async function startBatchJob() {
   if (!state.folder) {
-    toast("请先打开图片文件夹", "err");
+    toast(t("toast.openFolderFirst"), "err");
     return;
   }
   const onlyMissing = $("batchOnlyMissingCheck").checked;
@@ -391,7 +454,7 @@ async function startBatchJob() {
     ? state.items.filter((x) => x.status !== "ok").map((x) => x.rel_path)
     : null;
   if (onlyPaths && onlyPaths.length === 0) {
-    toast("当前没有未标或异常的图片");
+    toast(t("toast.noMissingOrIssue"));
     return;
   }
   const preset = getPresetById($("batchPresetSelect").value);
@@ -414,6 +477,7 @@ async function startBatchJob() {
       body: JSON.stringify(payload),
     });
     closeModal("batchModal");
+    state.activeJobKind = "caption";
     showJobBanner(job);
     startJobPolling();
   } catch (err) {
@@ -425,7 +489,7 @@ function loadSettingsIntoForm() {
   const c = state.config || {};
   $("cfgApiUrl").value = c.api_url || "";
   $("cfgApiKey").value = "";
-  $("cfgApiKey").placeholder = c.has_api_key ? "已保存（留空保留原 Key，填 EMPTY 清除）" : "EMPTY";
+  $("cfgApiKey").placeholder = c.has_api_key ? t("settings.apiKeySaved") : "EMPTY";
   $("cfgModel").value = c.model || "";
   $("cfgMaxSide").value = c.max_image_side ?? 1024;
   $("cfgConcurrency").value = c.concurrency ?? 1;
@@ -461,7 +525,7 @@ async function saveSettings() {
     $("batchConcurrency").value = updated.concurrency;
     syncBatchPresetFields();
     closeModal("settingsModal");
-    toast("设置已保存");
+    toast(t("toast.settingsSaved"));
   } catch (err) {
     toast(err.message, "err");
   }
@@ -470,7 +534,7 @@ async function saveSettings() {
 async function fetchModels() {
   const btn = $("fetchModelsBtn");
   btn.disabled = true;
-  btn.textContent = "探测中";
+  btn.textContent = t("settings.detecting");
   try {
     const url = encodeURIComponent($("cfgApiUrl").value.trim());
     const typedKey = $("cfgApiKey").value.trim();
@@ -486,28 +550,32 @@ async function fetchModels() {
     if (models.length && !$("cfgModel").value.trim()) {
       $("cfgModel").value = models[0];
     }
-    toast(`探测到 ${models.length} 个模型`);
+    toast(t("toast.modelsFound", { n: models.length }));
   } catch (err) {
     toast(err.message, "err");
   } finally {
     btn.disabled = false;
-    btn.textContent = "探测";
+    btn.textContent = t("settings.detect");
   }
 }
 
 async function runQcCheck() {
   if (!state.folder) {
-    toast("请先打开文件夹", "err");
+    toast(t("toast.openFolderFirst"), "err");
     return;
   }
   try {
     const tw = encodeURIComponent($("activeTriggerInput").value.trim());
     const report = await api(`/api/qc?trigger_word=${tw}`);
-    $("qcSummaryText").textContent = `共 ${report.total_images} 张 · 已标 ${report.captioned} · 问题 ${report.issue_count}`;
+    $("qcSummaryText").textContent = t("tools.qcSummary", {
+      total: report.total_images,
+      captioned: report.captioned,
+      issues: report.issue_count,
+    });
     const list = $("qcList");
     list.innerHTML = "";
     if (!report.items.length) {
-      list.innerHTML = `<div class="empty-hint">未发现问题，全部标注干净！</div>`;
+      list.innerHTML = `<div class="empty-hint">${t("tools.qcClean")}</div>`;
       return;
     }
     report.items.forEach((it) => {
@@ -518,7 +586,7 @@ async function runQcCheck() {
       pathSpan.textContent = it.rel_path;
       const issueSpan = document.createElement("span");
       issueSpan.className = "issue-pill";
-      issueSpan.textContent = it.issue_labels.join("、");
+      issueSpan.textContent = getIssueLabels(it).join(t("listSep"));
       div.append(pathSpan, issueSpan);
       div.addEventListener("click", () => {
         closeModal("toolsModal");
@@ -533,7 +601,7 @@ async function runQcCheck() {
 
 async function runBulkEdit(dryRun) {
   if (!state.folder) {
-    toast("请先打开文件夹", "err");
+    toast(t("toast.openFolderFirst"), "err");
     return;
   }
   const removePhrases = $("bulkRemoveInput").value
@@ -556,7 +624,10 @@ async function runBulkEdit(dryRun) {
     box.innerHTML = "";
     const summary = document.createElement("div");
     summary.className = "muted";
-    summary.textContent = `${dryRun ? "预览" : "已写入"}：扫描 ${res.scanned}，将修改/已修改 ${res.changed_count} 条`;
+    summary.textContent = t(dryRun ? "tools.bulkSummaryPreview" : "tools.bulkSummaryApplied", {
+      scanned: res.scanned,
+      changed: res.changed_count,
+    });
     box.appendChild(summary);
     res.changes.slice(0, 30).forEach((ch) => {
       const d = document.createElement("div");
@@ -575,7 +646,7 @@ async function runBulkEdit(dryRun) {
     });
     if (!dryRun) {
       await refreshDataset();
-      toast(`批量修改完成，共更新 ${res.changed_count} 个文件`);
+      toast(t("toast.bulkApplied", { n: res.changed_count }));
     }
   } catch (err) {
     toast(err.message, "err");
@@ -624,7 +695,7 @@ function wireEvents() {
 
   $("insertTriggerBtn").addEventListener("click", () => {
     const tw = $("activeTriggerInput").value.trim();
-    if (!tw) { toast("请先填入 Trigger Word", "err"); return; }
+    if (!tw) { toast(t("toast.enterTriggerFirst"), "err"); return; }
     const sep = (state.config && state.config.trigger_separator) || ", ";
     const cur = $("captionTextarea").value.trim();
     if (!cur.toLowerCase().includes(tw.toLowerCase())) {
@@ -645,6 +716,7 @@ function wireEvents() {
   });
   $("saveBtn").addEventListener("click", () => saveCurrent(false));
   $("saveNextBtn").addEventListener("click", () => saveCurrent(true));
+  $("deleteImgBtn").addEventListener("click", deleteCurrentImage);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
 
   // Batch modal
@@ -657,8 +729,9 @@ function wireEvents() {
   $("batchPresetSelect").addEventListener("change", syncBatchPresetFields);
   $("startBatchBtn").addEventListener("click", startBatchJob);
   $("cancelJobBtn").addEventListener("click", async () => {
-    await api("/api/jobs/cancel", { method: "POST" });
-    toast("已发送停止信号...");
+    const endpoint = state.activeJobKind === "curation" ? "/api/curation/cancel" : "/api/jobs/cancel";
+    await api(endpoint, { method: "POST" });
+    toast(t("toast.cancelSent"));
   });
 
   // Tools modal
@@ -667,13 +740,17 @@ function wireEvents() {
     openModal("toolsModal");
     runQcCheck();
   });
-  document.querySelectorAll(".subtab").forEach((btn) => {
+  document.querySelectorAll("#toolsModal [data-subtab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".subtab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll("#toolsModal [data-subtab]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      document.querySelectorAll(".subpane").forEach((p) => p.classList.add("hidden"));
+      document.querySelectorAll("#toolsModal .subpane").forEach((p) => p.classList.add("hidden"));
       $(btn.dataset.subtab).classList.remove("hidden");
     });
+  });
+  $("langToggleBtn").addEventListener("click", () => {
+    i18n.toggleLang();
+    rerenderForLanguage();
   });
   $("runQcBtn").addEventListener("click", runQcCheck);
   $("bulkPreviewBtn").addEventListener("click", () => runBulkEdit(true));
@@ -692,6 +769,38 @@ function wireEvents() {
   });
 
   document.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    const typing = tag === "input" || tag === "textarea" || tag === "select";
+
+    if (e.key === "Escape") {
+      document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
+      return;
+    }
+
+    if (state.mode === "curation") {
+      if (typing) return;
+      const anyModalOpen = Array.from(document.querySelectorAll(".modal")).some((m) => !m.classList.contains("hidden"));
+      if (anyModalOpen) return;
+      const k = e.key.toLowerCase();
+      if (k === "t") {
+        e.preventDefault();
+        setCurationDecision("train");
+      } else if (k === "v") {
+        e.preventDefault();
+        setCurationDecision("val");
+      } else if (k === "s") {
+        e.preventDefault();
+        setCurationDecision("skip");
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepCurationImage(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepCurationImage(1);
+      }
+      return;
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveCurrent(false);
@@ -704,19 +813,1145 @@ function wireEvents() {
     } else if (e.altKey && e.key === "ArrowRight") {
       e.preventDefault();
       stepImage(1);
-    } else if (e.key === "Escape") {
-      document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
     }
+  });
+
+  wireCurationEvents();
+}
+
+// ---------------- Curation Workbench ----------------
+
+const MODE_STORAGE_KEY = "lora_captioner.mode";
+
+function getSavedMode() {
+  try {
+    return localStorage.getItem(MODE_STORAGE_KEY) === "curation" ? "curation" : "caption";
+  } catch (_) {
+    return "caption";
+  }
+}
+
+function saveMode(mode) {
+  try {
+    localStorage.setItem(MODE_STORAGE_KEY, mode === "curation" ? "curation" : "caption");
+  } catch (_) {
+    // Ignore storage errors (e.g. private browsing restrictions).
+  }
+}
+
+function setMode(mode, options = {}) {
+  const { persist = true, load = true } = options;
+  state.mode = mode === "curation" ? "curation" : "caption";
+  if (persist) saveMode(state.mode);
+  $("modeCaptionBtn").classList.toggle("active", state.mode === "caption");
+  $("modeCurationBtn").classList.toggle("active", state.mode === "curation");
+  $("captionWorkspace").classList.toggle("hidden", state.mode !== "caption");
+  $("curationWorkspace").classList.toggle("hidden", state.mode !== "curation");
+  $("captionTopActions").classList.toggle("hidden", state.mode !== "caption");
+  $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
+  if (load && state.mode === "curation" && state.folder) {
+    loadCurationState();
+  }
+}
+
+function applyCurationSnapshot(snap) {
+  const c = state.curation;
+  c.loaded = true;
+  c.items = snap.items || [];
+  c.total = snap.total || 0;
+  c.checkedCount = snap.checked_count || 0;
+  c.sharpThreshold = snap.sharp_threshold ?? 25;
+  c.csvPath = snap.csv_path || "";
+  c.selectionPath = snap.selection_path || "";
+  c.meta = snap.meta || {};
+  c.defaultExportDir = snap.default_export_dir || "";
+  c.defaultReviewDir = snap.default_review_dir || "";
+  c.buckets = snap.buckets || [];
+  if (snap.presets && snap.presets.length) c.presets = snap.presets;
+  c.framingValues = snap.framing_values || c.framingValues;
+  c.angleValues = snap.angle_values || c.angleValues;
+  c.bucketCounts = snap.bucket_counts || {};
+  c.decisionCounts = snap.decision_counts || {};
+  c.matrix = snap.matrix || {};
+
+  $("curSharpInput").value = c.sharpThreshold;
+  $("curProgressSummary").textContent = t("cur.progressSummary", { checked: c.checkedCount, total: c.total });
+  populateCurationSelects();
+  renderCurationBucketTabs();
+  renderCurationMatrix();
+  renderCurationGrid();
+
+  if (c.selectedPath && c.items.some((x) => x.rel_path === c.selectedPath)) {
+    selectCurationImage(c.selectedPath);
+  } else if (c.filtered.length) {
+    selectCurationImage(c.filtered[0].rel_path);
+  } else {
+    c.selectedPath = null;
+    $("curPreviewImg").classList.add("hidden");
+    $("curCurrentFileName").textContent = t("viewer.noneSelected");
+    $("curCurrentFileMeta").textContent = "";
+    $("curMetaGrid").innerHTML = "";
+    $("curNoteBox").textContent = "—";
+    $("curCaptionBox").textContent = "—";
+  }
+
+  if (snap.job && snap.job.status === "running") {
+    state.activeJobKind = "curation";
+    showJobBanner(snap.job);
+    startCurationJobPolling();
+  }
+}
+
+async function loadCurationState(sharpOverride = null) {
+  if (!state.folder) return;
+  try {
+    const qs = sharpOverride !== null ? `?sharp_threshold=${encodeURIComponent(sharpOverride)}` : "";
+    const snap = await api(`/api/curation/state${qs}`);
+    applyCurationSnapshot(snap);
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function populateCurationSelects() {
+  const c = state.curation;
+  const fSel = $("curFramingSelect");
+  const prevF = c.framing;
+  fSel.innerHTML = `<option value="">${t("cur.framingAll")}</option>`;
+  c.framingValues.forEach((v) => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = v;
+    fSel.appendChild(opt);
+  });
+  fSel.value = prevF;
+
+  const aSel = $("curAngleSelect");
+  const prevA = c.angle;
+  aSel.innerHTML = `<option value="">${t("cur.angleAll")}</option>`;
+  c.angleValues.forEach((v) => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = v;
+    aSel.appendChild(opt);
+  });
+  aSel.value = prevA;
+}
+
+function renderCurationBucketTabs() {
+  const c = state.curation;
+  const box = $("curBucketTabs");
+  box.innerHTML = "";
+  const order = [
+    "all",
+    "train_candidates",
+    "check_low_sharp",
+    "target_mismatch",
+    "check_cropped_rescue",
+    "back_watermark_candidates",
+    "edge_watermark_backup",
+    "clean_watermark_rescue",
+    "rejected",
+    "unchecked",
+    "skipped",
+  ];
+  order.forEach((key) => {
+    const cnt = key === "all" ? c.total : (c.bucketCounts[key] || 0);
+    if (key !== "all" && key !== "train_candidates" && key !== "unchecked" && cnt === 0) return;
+    const btn = document.createElement("button");
+    btn.className = `chip${c.bucket === key ? " active" : ""}`;
+    btn.textContent = `${i18n.bucketLabel(key)} ${cnt}`;
+    btn.addEventListener("click", () => {
+      c.bucket = key;
+      renderCurationBucketTabs();
+      renderCurationGrid();
+    });
+    box.appendChild(btn);
   });
 }
 
+function renderCurationMatrix() {
+  const c = state.curation;
+  const box = $("curMatrixBox");
+  const table = document.createElement("table");
+  table.className = "matrix-table";
+
+  const thead = document.createElement("thead");
+  const hrow = document.createElement("tr");
+  const corner = document.createElement("th");
+  corner.textContent = t("cur.matrixCorner");
+  hrow.appendChild(corner);
+  c.angleValues.forEach((a) => {
+    const th = document.createElement("th");
+    th.textContent = a.replace("three_quarter", "3/4").replace("low_angle", "low").replace("top_down", "top");
+    th.title = a;
+    hrow.appendChild(th);
+  });
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  c.framingValues.forEach((f) => {
+    const tr = document.createElement("tr");
+    const rh = document.createElement("th");
+    rh.textContent = f.replace("extreme_close_up", "ECU").replace("close_up", "CU").replace("full_body", "FB").replace("medium", "MD");
+    rh.title = f;
+    tr.appendChild(rh);
+    c.angleValues.forEach((a) => {
+      const cnt = (c.matrix[f] && c.matrix[f][a]) || 0;
+      const td = document.createElement("td");
+      td.className = `matrix-cell${cnt > 0 ? " nonzero" : ""}${c.framing === f && c.angle === a ? " active" : ""}`;
+      td.textContent = cnt || "·";
+      td.title = `${f} × ${a}: ${cnt}`;
+      td.addEventListener("click", () => {
+        if (c.framing === f && c.angle === a) {
+          c.framing = "";
+          c.angle = "";
+        } else {
+          c.framing = f;
+          c.angle = a;
+        }
+        $("curFramingSelect").value = c.framing;
+        $("curAngleSelect").value = c.angle;
+        renderCurationMatrix();
+        renderCurationGrid();
+      });
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  box.innerHTML = "";
+  box.appendChild(table);
+}
+
+function updateDecisionCountsUI() {
+  const c = state.curation;
+  const counts = { train: 0, val: 0, skip: 0, unset: 0 };
+  c.items.forEach((it) => {
+    if (it.decision === "train") counts.train++;
+    else if (it.decision === "val") counts.val++;
+    else if (it.decision === "skip") counts.skip++;
+    else counts.unset++;
+  });
+  c.decisionCounts = counts;
+  $("curDecAll").textContent = c.items.length;
+  $("curDecTrain").textContent = counts.train;
+  $("curDecVal").textContent = counts.val;
+  $("curDecSkip").textContent = counts.skip;
+  $("curDecUnset").textContent = counts.unset;
+}
+
+function computeCurationFiltered() {
+  const c = state.curation;
+  updateDecisionCountsUI();
+  const q = c.search.trim().toLowerCase();
+  c.filtered = c.items.filter((it) => {
+    if (c.bucket !== "all" && it.bucket !== c.bucket) return false;
+    if (c.decision !== "all") {
+      if (c.decision === "unset") {
+        if (it.decision) return false;
+      } else if (it.decision !== c.decision) {
+        return false;
+      }
+    }
+    if (c.framing && it.framing !== c.framing) return false;
+    if (c.angle && it.angle !== c.angle) return false;
+    if (c.noBlur && it.blur_or_artifact) return false;
+    if (c.noWm && it.has_watermark_or_text) return false;
+    if (c.dupRes && (it.res_group_count || 0) < 2) return false;
+    if (c.onlyMatch && (!it.checked || it.skip || !it.target_match)) return false;
+    if (c.minScore > 0 && (!it.target_score || it.target_score < c.minScore)) return false;
+    if (!q) return true;
+    return (
+      it.rel_path.toLowerCase().includes(q) ||
+      (it.note || "").toLowerCase().includes(q) ||
+      (it.match_reason || "").toLowerCase().includes(q) ||
+      (it.caption || "").toLowerCase().includes(q)
+    );
+  });
+}
+
+function renderCurationGrid() {
+  computeCurationFiltered();
+  const c = state.curation;
+  const grid = $("curThumbGrid");
+  grid.innerHTML = "";
+  if (!c.filtered.length) {
+    grid.innerHTML = `<div class="empty-hint">${c.items.length ? t("cur.noMatch") : t("cur.emptyFolder")}</div>`;
+    updateCurationNavIndicator();
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  c.filtered.forEach((it) => {
+    const card = document.createElement("div");
+    card.className = `thumb-card${it.rel_path === c.selectedPath ? " active" : ""}`;
+    card.dataset.curPath = it.rel_path;
+
+    const media = document.createElement("div");
+    media.className = "thumb-media";
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
+    img.alt = it.name;
+    media.appendChild(img);
+
+    const topBadges = document.createElement("div");
+    topBadges.className = "cur-thumb-badges";
+    const leftB = document.createElement("span");
+    if (it.decision) {
+      leftB.className = `cur-badge ${it.decision}`;
+      leftB.textContent = it.decision.toUpperCase();
+    } else if (!it.checked) {
+      leftB.className = "cur-badge";
+      leftB.textContent = t("cur.pendingBadge");
+    }
+    const rightB = document.createElement("span");
+    if (it.checked && !it.skip) {
+      const flags = [];
+      if (it.has_watermark_or_text) flags.push("WM");
+      if (it.blur_or_artifact) flags.push("BLUR");
+      if (it.occluded_or_cropped) flags.push("CROP");
+      if (flags.length) {
+        rightB.className = "cur-badge warn";
+        rightB.textContent = flags.join("·");
+      }
+    }
+    topBadges.append(leftB, rightB);
+    media.appendChild(topBadges);
+
+    if (it.checked) {
+      const bottomMeta = document.createElement("div");
+      bottomMeta.className = "cur-thumb-meta";
+      const sEl = document.createElement("span");
+      const scoreTag = it.target_score > 0 ? ` ★${it.target_score}` : "";
+      sEl.textContent = it.skip ? it.skip.slice(0, 8) : `S:${it.sharpness}${scoreTag}`;
+      const rEl = document.createElement("span");
+      rEl.textContent = it.res_group_count > 1 ? `×${it.res_group_count}` : `${it.w}×${it.h}`;
+      bottomMeta.append(sEl, rEl);
+      media.appendChild(bottomMeta);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "thumb-footer";
+    const name = document.createElement("span");
+    name.className = "thumb-name";
+    name.textContent = it.name;
+    name.title = it.rel_path;
+    footer.appendChild(name);
+
+    card.append(media, footer);
+    card.addEventListener("click", () => selectCurationImage(it.rel_path));
+    frag.appendChild(card);
+  });
+  grid.appendChild(frag);
+  updateCurationNavIndicator();
+}
+
+function updateCurationNavIndicator() {
+  const c = state.curation;
+  const idx = c.filtered.findIndex((x) => x.rel_path === c.selectedPath);
+  $("curIndexIndicator").textContent = idx >= 0 ? `${idx + 1} / ${c.filtered.length}` : `0 / ${c.filtered.length}`;
+  $("curPrevBtn").disabled = idx <= 0;
+  $("curNextBtn").disabled = idx < 0 || idx >= c.filtered.length - 1;
+}
+
+function selectCurationImage(relPath) {
+  const c = state.curation;
+  const it = c.items.find((x) => x.rel_path === relPath);
+  if (!it) return;
+  c.selectedPath = relPath;
+
+  document.querySelectorAll("[data-cur-path]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.curPath === relPath);
+  });
+
+  $("curCurrentFileName").textContent = it.name;
+  $("curCurrentFileMeta").textContent = `${it.w || "?"}×${it.h || "?"}  ·  ${it.rel_path}`;
+  const img = $("curPreviewImg");
+  img.classList.remove("hidden", "zoomed");
+  img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  const hint = $("curImageStage").querySelector(".empty-hint");
+  if (hint) hint.classList.add("hidden");
+
+  $("curBtnTrain").classList.toggle("selected", it.decision === "train");
+  $("curBtnVal").classList.toggle("selected", it.decision === "val");
+  $("curBtnSkip").classList.toggle("selected", it.decision === "skip");
+
+  const meta = $("curMetaGrid");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const kv = (k, v, cls = "") => `<div class="meta-kv"><span class="k">${esc(k)}</span><span class="v ${cls}">${esc(v)}</span></div>`;
+  if (!it.checked) {
+    meta.innerHTML = kv(t("cur.meta.status"), t("cur.meta.unchecked"));
+    $("curNoteBox").textContent = "—";
+    $("curCaptionBox").textContent = "—";
+  } else if (it.skip) {
+    meta.innerHTML =
+      kv(t("cur.meta.status"), it.skip, "bad") +
+      kv(t("cur.meta.res"), `${it.w}×${it.h}`) +
+      kv(t("cur.meta.sharp"), `${it.sharpness}`);
+    $("curNoteBox").textContent = it.skip;
+    $("curCaptionBox").textContent = "—";
+  } else {
+    meta.innerHTML =
+      kv(t("cur.meta.bucket"), i18n.bucketLabel(it.bucket, it.bucket_label)) +
+      kv(t("cur.meta.sharpCenter"), `${it.sharpness}`, it.sharpness >= c.sharpThreshold ? "good" : "warn") +
+      kv(t("cur.meta.targetMatch"), it.target_match ? t("cur.meta.matched") : t("cur.meta.mismatch"), it.target_match ? "good" : "bad") +
+      kv(t("cur.meta.score"), it.target_score > 0 ? `${it.target_score} / 5` : "—", it.target_score >= 4 ? "good" : (it.target_score > 0 && it.target_score <= 2 ? "warn" : "")) +
+      kv(t("cur.meta.framing"), it.framing || "—") +
+      kv(t("cur.meta.angle"), it.angle || "—") +
+      kv(t("cur.meta.resCluster"), `${it.w}×${it.h} (×${it.res_group_count})`, it.res_group_count >= 3 ? "warn" : "") +
+      kv(t("cur.meta.cropped"), it.occluded_or_cropped ? t("cur.yes") : t("cur.no"), it.occluded_or_cropped ? "warn" : "good") +
+      kv(t("cur.meta.blur"), it.blur_or_artifact ? t("cur.yes") : t("cur.no"), it.blur_or_artifact ? "bad" : "good") +
+      kv(t("cur.meta.watermark"), it.has_watermark_or_text ? t("cur.yes") : t("cur.no"), it.has_watermark_or_text ? "bad" : "good");
+    const noteParts = [];
+    if (it.match_reason) noteParts.push(t("cur.matchReasonPrefix", { text: it.match_reason }));
+    if (it.note) noteParts.push(t("cur.notePrefix", { text: it.note }));
+    $("curNoteBox").textContent = noteParts.length ? noteParts.join("\n") : t("cur.noNote");
+    $("curCaptionBox").textContent = it.caption || t("cur.noCaption");
+  }
+
+  updateCurationNavIndicator();
+  const activeCard = document.querySelector(`[data-cur-path="${CSS.escape(relPath)}"]`);
+  if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
+}
+
+function stepCurationImage(delta) {
+  const c = state.curation;
+  const idx = c.filtered.findIndex((x) => x.rel_path === c.selectedPath);
+  const next = idx + delta;
+  if (next >= 0 && next < c.filtered.length) {
+    selectCurationImage(c.filtered[next].rel_path);
+  }
+}
+
+async function setCurationDecision(decision) {
+  const c = state.curation;
+  if (!c.selectedPath) return;
+  const prevIdx = c.filtered.findIndex((x) => x.rel_path === c.selectedPath);
+  const targetPath = c.selectedPath;
+  try {
+    await api("/api/curation/decision", {
+      method: "POST",
+      body: JSON.stringify({ rel_paths: [targetPath], decision }),
+    });
+    const it = c.items.find((x) => x.rel_path === targetPath);
+    if (it) it.decision = decision;
+    const autoNext = $("curAutoNextCheck").checked && decision !== "";
+    renderCurationGrid();
+    if (autoNext) {
+      if (prevIdx >= 0 && prevIdx < c.filtered.length) {
+        const nextItem = c.filtered[prevIdx].rel_path === targetPath
+          ? c.filtered[prevIdx + 1]
+          : c.filtered[prevIdx];
+        if (nextItem) selectCurationImage(nextItem.rel_path);
+        else selectCurationImage(targetPath);
+      }
+    } else if (c.filtered.some((x) => x.rel_path === targetPath)) {
+      selectCurationImage(targetPath);
+    }
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function bulkSetCurationDecision(decision) {
+  const c = state.curation;
+  const targets = c.filtered.map((x) => x.rel_path);
+  if (!targets.length) {
+    toast(t("toast.curListEmpty"), "err");
+    return;
+  }
+  const label = decision ? decision.toUpperCase() : t("confirm.clearLabel");
+  if (!confirm(t("confirm.bulkDecision", { n: targets.length, label }))) return;
+  try {
+    await api("/api/curation/decision", {
+      method: "POST",
+      body: JSON.stringify({ rel_paths: targets, decision }),
+    });
+    const set = new Set(targets);
+    c.items.forEach((it) => {
+      if (set.has(it.rel_path)) it.decision = decision;
+    });
+    renderCurationGrid();
+    if (c.selectedPath && c.filtered.some((x) => x.rel_path === c.selectedPath)) {
+      selectCurationImage(c.selectedPath);
+    }
+    toast(t("toast.curBulkUpdated", { n: targets.length, label }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function autoPickStratifiedVal() {
+  const c = state.curation;
+  const eligible = c.items.filter(
+    (it) =>
+      it.decision === "train" &&
+      it.checked &&
+      !it.skip &&
+      !it.has_watermark_or_text &&
+      !it.occluded_or_cropped &&
+      !it.blur_or_artifact
+  );
+  if (!eligible.length) {
+    toast(t("toast.curNoValEligible"), "err");
+    return;
+  }
+  const suggested = Math.max(1, Math.min(10, Math.round(eligible.length * 0.1)));
+  const raw = prompt(t("prompt.autoVal", { eligible: eligible.length }), String(suggested));
+  if (raw === null) return;
+  const targetN = Math.max(1, Math.min(eligible.length, parseInt(raw, 10) || 0));
+  if (!targetN) return;
+
+  // Group by (framing, angle), sort each group by sharpness desc, then round-robin pick
+  const groups = new Map();
+  eligible.forEach((it) => {
+    const key = `${it.framing || "?"}|${it.angle || "?"}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  });
+  groups.forEach((arr) => arr.sort((a, b) => (b.sharpness || 0) - (a.sharpness || 0)));
+  const groupKeys = Array.from(groups.keys()).sort((a, b) => groups.get(b).length - groups.get(a).length);
+
+  const picked = [];
+  let added = true;
+  while (picked.length < targetN && added) {
+    added = false;
+    for (const k of groupKeys) {
+      if (picked.length >= targetN) break;
+      const arr = groups.get(k);
+      if (arr.length > 0) {
+        picked.push(arr.shift());
+        added = true;
+      }
+    }
+  }
+
+  const paths = picked.map((x) => x.rel_path);
+  try {
+    await api("/api/curation/decision", {
+      method: "POST",
+      body: JSON.stringify({ rel_paths: paths, decision: "val" }),
+    });
+    const set = new Set(paths);
+    c.items.forEach((it) => {
+      if (set.has(it.rel_path)) it.decision = "val";
+    });
+    renderCurationGrid();
+    if (c.selectedPath && c.filtered.some((x) => x.rel_path === c.selectedPath)) {
+      selectCurationImage(c.selectedPath);
+    }
+    toast(t("toast.curAutoValDone", { n: paths.length }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function startCurationJobPolling() {
+  if (state.curJobTimer) clearInterval(state.curJobTimer);
+  state.activeJobKind = "curation";
+  state.curJobTimer = setInterval(async () => {
+    try {
+      const { job } = await api("/api/curation/job");
+      showJobBanner(job);
+      if (!job) {
+        clearInterval(state.curJobTimer);
+        state.curJobTimer = null;
+        return;
+      }
+      if (job.status === "running") {
+        await loadCurationState();
+      } else {
+        clearInterval(state.curJobTimer);
+        state.curJobTimer = null;
+        await loadCurationState();
+        toast(
+          job.status === "done"
+            ? t("toast.curDone", { done: job.done, skipped: job.skipped, failed: job.failed })
+            : t("toast.curStatus", { status: t(`job.status.${job.status}`) }),
+          job.failed > 0 || job.status === "error" ? "err" : "ok"
+        );
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, 1800);
+}
+
+async function persistCurationPrefs() {
+  try {
+    const updated = await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        curation_preset: $("curPresetSelect").value || "action_pose",
+        curation_extra_prompt: $("curExtraPrompt").value,
+        curation_min_side: parseInt($("curMinSide").value, 10) || 0,
+        curation_sharp_threshold: parseSharpThreshold($("curRunSharpThreshold").value, 25),
+        curation_disable_reasoning: $("curDisableReasoningCheck").checked,
+      }),
+    });
+    state.config = updated;
+  } catch {
+    // non-fatal
+  }
+}
+
+function populateCurationPresetSelect() {
+  const sel = $("curPresetSelect");
+  const prev = sel.value;
+  const presets = state.curation.presets || [];
+  sel.innerHTML = "";
+  presets.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = i18n.curationPresetName(p);
+    sel.appendChild(opt);
+  });
+  const savedId = prev || (state.config && state.config.curation_preset) || "action_pose";
+  if (presets.some((p) => p.id === savedId)) sel.value = savedId;
+  const cur = presets.find((p) => p.id === sel.value);
+  $("curPresetDesc").textContent = cur ? i18n.curationPresetDesc(cur) : "";
+}
+
+function getSavedPrompts() {
+  return (state.config && Array.isArray(state.config.curation_saved_prompts))
+    ? state.config.curation_saved_prompts
+    : [];
+}
+
+function renderSavedPromptsSelect(preferId = "") {
+  const sel = $("curSavedPromptSelect");
+  if (!sel) return;
+  const items = getSavedPrompts();
+  sel.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = items.length ? t("curRun.savedCount", { n: items.length }) : t("curRun.savedEmpty");
+  sel.appendChild(placeholder);
+  items.forEach((it) => {
+    const opt = document.createElement("option");
+    opt.value = it.id;
+    opt.textContent = it.name;
+    sel.appendChild(opt);
+  });
+  if (preferId && items.some((x) => x.id === preferId)) {
+    sel.value = preferId;
+  } else {
+    const curPreset = $("curPresetSelect").value || "action_pose";
+    const curText = $("curExtraPrompt").value.trim();
+    const matched = items.find((x) => x.preset_id === curPreset && x.extra_prompt.trim() === curText);
+    sel.value = matched ? matched.id : "";
+  }
+  $("curDeletePromptBtn").disabled = !sel.value;
+}
+
+function updateCurMetaHint() {
+  const row = $("curMetaHintRow");
+  const textEl = $("curMetaHintText");
+  if (!row || !textEl) return;
+  const meta = state.curation.meta || {};
+  const hasMeta = Boolean((meta.preset_id || "").trim() || (meta.extra_prompt || "").trim());
+  if (!hasMeta) {
+    row.classList.add("hidden");
+    return;
+  }
+  const samePreset = ($("curPresetSelect").value || "action_pose") === (meta.preset_id || "action_pose");
+  const samePrompt = $("curExtraPrompt").value.trim() === String(meta.extra_prompt || "").trim();
+  const btn = $("curRestoreMetaBtn");
+  const timeStr = meta.updated_at ? ` (${meta.updated_at})` : "";
+  if (samePreset && samePrompt) {
+    textEl.textContent = t("curRun.metaMatch", { time: timeStr });
+    btn.classList.add("hidden");
+  } else {
+    textEl.textContent = t("curRun.metaDiff", { time: timeStr });
+    btn.classList.remove("hidden");
+  }
+  row.classList.remove("hidden");
+}
+
+function applyMetaToForm(meta) {
+  if (!meta || (!(meta.preset_id || "").trim() && !(meta.extra_prompt || "").trim())) return false;
+  const presets = state.curation.presets || [];
+  if (meta.preset_id && presets.some((p) => p.id === meta.preset_id)) {
+    $("curPresetSelect").value = meta.preset_id;
+    const p = presets.find((x) => x.id === meta.preset_id);
+    $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
+  }
+  $("curExtraPrompt").value = meta.extra_prompt || "";
+  renderSavedPromptsSelect();
+  updateCurMetaHint();
+  return true;
+}
+
+async function saveSavedPromptsList(nextList, selectId = "") {
+  const updated = await api("/api/config", {
+    method: "POST",
+    body: JSON.stringify({ curation_saved_prompts: nextList }),
+  });
+  state.config = updated;
+  renderSavedPromptsSelect(selectId);
+}
+
+async function saveCurrentPromptTemplate() {
+  const extraPrompt = $("curExtraPrompt").value.trim();
+  if (!extraPrompt) {
+    toast(t("toast.curEnterExtraPrompt"), "err");
+    return;
+  }
+  const presetId = $("curPresetSelect").value || "action_pose";
+  const defaultName = extraPrompt.replace(/\s+/g, " ").slice(0, 16);
+  const nameRaw = prompt(t("prompt.saveTpl"), defaultName);
+  if (nameRaw === null) return;
+  const name = nameRaw.trim() || defaultName;
+  const items = getSavedPrompts().slice();
+  const existingIdx = items.findIndex((x) => x.name === name);
+  const newId = existingIdx >= 0 ? items[existingIdx].id : `tpl_${Date.now().toString(36)}`;
+  const entry = { id: newId, name, preset_id: presetId, extra_prompt: extraPrompt };
+  if (existingIdx >= 0) items[existingIdx] = entry;
+  else items.unshift(entry);
+  try {
+    await saveSavedPromptsList(items, newId);
+    toast(t(existingIdx >= 0 ? "toast.curTplUpdated" : "toast.curTplSaved", { name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function deleteSelectedPromptTemplate() {
+  const sel = $("curSavedPromptSelect");
+  const targetId = sel.value;
+  if (!targetId) return;
+  const items = getSavedPrompts();
+  const found = items.find((x) => x.id === targetId);
+  if (!found) return;
+  if (!confirm(t("confirm.deleteTpl", { name: found.name }))) return;
+  try {
+    await saveSavedPromptsList(items.filter((x) => x.id !== targetId), "");
+    toast(t("toast.curTplDeleted", { name: found.name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function startCurationJob(onlyRelPaths = null) {
+  if (!state.folder) {
+    toast(t("toast.openFolderFirst"), "err");
+    return;
+  }
+  const payload = {
+    recursive: $("curRunRecursiveCheck").checked,
+    csv_path: $("curCsvPathInput").value.trim(),
+    base_csv_path: $("curBaseCsvPathInput").value.trim(),
+    preset_id: $("curPresetSelect").value || "action_pose",
+    min_side: parseInt($("curMinSide").value, 10) || 0,
+    max_side: parseInt($("curMaxSide").value, 10) || 1024,
+    sharp_threshold: parseSharpThreshold($("curRunSharpThreshold").value, 25),
+    concurrency: parseInt($("curConcurrency").value, 10) || 1,
+    max_tokens: parseInt($("curMaxTokens").value, 10) || 1024,
+    disable_reasoning: $("curDisableReasoningCheck").checked,
+    overwrite: $("curOverwriteCheck").checked || Boolean(onlyRelPaths),
+    extra_prompt: $("curExtraPrompt").value.trim(),
+    only_rel_paths: onlyRelPaths,
+  };
+  try {
+    const job = await api("/api/curation/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (state.config) {
+      state.config.curation_preset = payload.preset_id;
+      state.config.curation_extra_prompt = payload.extra_prompt;
+      state.config.curation_min_side = payload.min_side;
+      state.config.curation_sharp_threshold = payload.sharp_threshold;
+      state.config.curation_disable_reasoning = payload.disable_reasoning;
+    }
+    closeModal("curationRunModal");
+    state.activeJobKind = "curation";
+    showJobBanner(job);
+    await loadCurationState();
+    startCurationJobPolling();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function deleteCurrentImage() {
+  const targetPath = state.selectedPath;
+  if (!targetPath) return;
+  if (!confirm(t("confirm.deleteCaption", { path: targetPath }))) return;
+
+  const idx = state.filtered.findIndex((x) => x.rel_path === targetPath);
+  let nextPath = null;
+  if (idx >= 0) {
+    if (idx + 1 < state.filtered.length) nextPath = state.filtered[idx + 1].rel_path;
+    else if (idx - 1 >= 0) nextPath = state.filtered[idx - 1].rel_path;
+  }
+
+  try {
+    const res = await api("/api/image/delete", {
+      method: "POST",
+      body: JSON.stringify({ rel_path: targetPath, delete_sidecar: true }),
+    });
+    state.items = state.items.filter((x) => x.rel_path !== targetPath);
+    state.curation.loaded = false;
+    state.dirty = false;
+    state.selectedPath = null;
+    renderThumbGrid();
+    if (nextPath && state.filtered.some((x) => x.rel_path === nextPath)) {
+      selectImage(nextPath, true);
+    } else if (state.filtered.length) {
+      selectImage(state.filtered[0].rel_path, true);
+    } else {
+      $("previewImg").classList.add("hidden");
+      $("currentFileName").textContent = t("viewer.noneSelected");
+      $("currentFileMeta").textContent = "";
+      $("captionTextarea").value = "";
+      renderIssueBadges([]);
+      updateCharCount();
+    }
+    const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
+    toast(t("toast.deleted", { path: targetPath, extra }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function deleteCurationImage() {
+  const c = state.curation;
+  const targetPath = c.selectedPath;
+  if (!targetPath) return;
+  if (!confirm(t("confirm.deleteCuration", { path: targetPath }))) return;
+
+  const idx = c.filtered.findIndex((x) => x.rel_path === targetPath);
+  let nextPath = null;
+  if (idx >= 0) {
+    if (idx + 1 < c.filtered.length) nextPath = c.filtered[idx + 1].rel_path;
+    else if (idx - 1 >= 0) nextPath = c.filtered[idx - 1].rel_path;
+  }
+
+  try {
+    const res = await api("/api/image/delete", {
+      method: "POST",
+      body: JSON.stringify({ rel_path: targetPath, delete_sidecar: true }),
+    });
+    state.items = state.items.filter((x) => x.rel_path !== targetPath);
+    if (state.selectedPath === targetPath) {
+      state.selectedPath = null;
+      state.dirty = false;
+    }
+    c.selectedPath = nextPath;
+    await loadCurationState();
+    const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
+    toast(t("toast.deleted", { path: targetPath, extra }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function wireCurationEvents() {
+  $("modeCaptionBtn").addEventListener("click", () => setMode("caption"));
+  $("modeCurationBtn").addEventListener("click", () => setMode("curation"));
+
+  document.querySelectorAll("[data-cur-decision]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-cur-decision]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.curation.decision = btn.dataset.curDecision;
+      renderCurationGrid();
+    });
+  });
+
+  $("curFramingSelect").addEventListener("change", (e) => {
+    state.curation.framing = e.target.value;
+    renderCurationMatrix();
+    renderCurationGrid();
+  });
+  $("curAngleSelect").addEventListener("change", (e) => {
+    state.curation.angle = e.target.value;
+    renderCurationMatrix();
+    renderCurationGrid();
+  });
+  $("curNoBlurCheck").addEventListener("change", (e) => { state.curation.noBlur = e.target.checked; renderCurationGrid(); });
+  $("curNoWmCheck").addEventListener("change", (e) => { state.curation.noWm = e.target.checked; renderCurationGrid(); });
+  $("curDupResCheck").addEventListener("change", (e) => { state.curation.dupRes = e.target.checked; renderCurationGrid(); });
+  $("curOnlyMatchCheck").addEventListener("change", (e) => { state.curation.onlyMatch = e.target.checked; renderCurationGrid(); });
+  $("curMinScoreSelect").addEventListener("change", (e) => { state.curation.minScore = parseInt(e.target.value, 10) || 0; renderCurationGrid(); });
+  $("curSearchInput").addEventListener("input", (e) => { state.curation.search = e.target.value; renderCurationGrid(); });
+  $("curPresetSelect").addEventListener("change", () => {
+    const p = (state.curation.presets || []).find((x) => x.id === $("curPresetSelect").value);
+    $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
+    renderSavedPromptsSelect();
+    updateCurMetaHint();
+    persistCurationPrefs();
+  });
+  $("curExtraPrompt").addEventListener("input", () => {
+    renderSavedPromptsSelect();
+    updateCurMetaHint();
+  });
+  $("curExtraPrompt").addEventListener("change", persistCurationPrefs);
+  $("curSavedPromptSelect").addEventListener("change", () => {
+    const id = $("curSavedPromptSelect").value;
+    $("curDeletePromptBtn").disabled = !id;
+    if (!id) return;
+    const found = getSavedPrompts().find((x) => x.id === id);
+    if (!found) return;
+    const presets = state.curation.presets || [];
+    if (presets.some((p) => p.id === found.preset_id)) {
+      $("curPresetSelect").value = found.preset_id;
+      const p = presets.find((x) => x.id === found.preset_id);
+      $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
+    }
+    $("curExtraPrompt").value = found.extra_prompt;
+    updateCurMetaHint();
+    persistCurationPrefs();
+  });
+  $("curSavePromptBtn").addEventListener("click", saveCurrentPromptTemplate);
+  $("curDeletePromptBtn").addEventListener("click", deleteSelectedPromptTemplate);
+  $("curRestoreMetaBtn").addEventListener("click", () => {
+    if (applyMetaToForm(state.curation.meta)) {
+      persistCurationPrefs();
+      toast(t("toast.curMetaRestored"));
+    }
+  });
+  $("curDisableReasoningCheck").addEventListener("change", persistCurationPrefs);
+  $("curBulkTrainBtn").addEventListener("click", () => bulkSetCurationDecision("train"));
+  $("curBulkSkipBtn").addEventListener("click", () => bulkSetCurationDecision("skip"));
+  $("curBulkClearBtn").addEventListener("click", () => bulkSetCurationDecision(""));
+  $("curAutoValBtn").addEventListener("click", autoPickStratifiedVal);
+
+  $("curPrevBtn").addEventListener("click", () => stepCurationImage(-1));
+  $("curNextBtn").addEventListener("click", () => stepCurationImage(1));
+  $("curPreviewImg").addEventListener("click", () => $("curPreviewImg").classList.toggle("zoomed"));
+
+  $("curBtnTrain").addEventListener("click", () => setCurationDecision("train"));
+  $("curBtnVal").addEventListener("click", () => setCurationDecision("val"));
+  $("curBtnSkip").addEventListener("click", () => setCurationDecision("skip"));
+  $("curBtnClear").addEventListener("click", () => setCurationDecision(""));
+  $("curSharpApplyBtn").addEventListener("click", () => {
+    const thr = parseFloat($("curSharpInput").value);
+    loadCurationState(Number.isFinite(thr) ? thr : 25);
+  });
+  $("curRefreshBtn").addEventListener("click", () => loadCurationState());
+  $("curDeleteBtn").addEventListener("click", () => deleteCurationImage());
+  $("curRecheckOneBtn").addEventListener("click", () => {
+    if (!state.curation.selectedPath) return;
+    startCurationJob([state.curation.selectedPath]);
+  });
+
+  $("openCurationRunBtn").addEventListener("click", () => {
+    if (!state.folder) { toast(t("toast.openFolderFirst"), "err"); return; }
+    const cfg = state.config || {};
+    populateCurationPresetSelect();
+    $("curCsvPathInput").value = state.curation.csvPath || cfg.curation_last_csv || "";
+    $("curMinSide").value = cfg.curation_min_side ?? 512;
+    $("curRunSharpThreshold").value = state.curation.sharpThreshold ?? cfg.curation_sharp_threshold ?? 25;
+    $("curRunRecursiveCheck").checked = $("recursiveCheck").checked;
+    $("curDisableReasoningCheck").checked = Boolean(cfg.curation_disable_reasoning);
+    $("curExtraPrompt").value = cfg.curation_extra_prompt || "";
+    $("curMaxSide").value = cfg.max_image_side > 0 ? cfg.max_image_side : 1024;
+    $("curConcurrency").value = cfg.concurrency || 1;
+    $("curMaxTokens").value = Math.max(256, cfg.max_tokens || 1024);
+    renderSavedPromptsSelect();
+    updateCurMetaHint();
+    openModal("curationRunModal");
+  });
+  $("curLoadCsvBtn").addEventListener("click", async () => {
+    try {
+      const snap = await api("/api/curation/load-csv", {
+        method: "POST",
+        body: JSON.stringify({
+          csv_path: $("curCsvPathInput").value.trim(),
+          sharp_threshold: parseSharpThreshold($("curRunSharpThreshold").value, 25),
+        }),
+      });
+      applyCurationSnapshot(snap);
+      const restored = applyMetaToForm(snap.meta);
+      if (restored) {
+        await persistCurationPrefs();
+      }
+      closeModal("curationRunModal");
+      const tail = restored ? t("toast.curCsvMetaRestoredTail") : "";
+      toast(t("toast.curCsvLoaded", { checked: snap.checked_count, total: snap.total, tail }));
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+  $("startCurationBtn").addEventListener("click", () => startCurationJob(null));
+
+  $("openCurationExportBtn").addEventListener("click", () => {
+    if (!state.folder) { toast(t("toast.openFolderFirst"), "err"); return; }
+    updateDecisionCountsUI();
+    const dc = state.curation.decisionCounts;
+    $("curExportCountsText").textContent = t("curExp.counts", {
+      train: dc.train || 0,
+      val: dc.val || 0,
+      skip: dc.skip || 0,
+    });
+    $("curExportDirInput").value = state.curation.defaultExportDir || "";
+    $("curBucketsOutDirInput").value = state.curation.defaultReviewDir || "";
+    $("curExportResultBox").classList.add("hidden");
+    $("curBucketsResultBox").classList.add("hidden");
+    $("curOpenExportedTrainBtn").classList.add("hidden");
+    renderExportBucketsChecklist();
+    openModal("curationExportModal");
+  });
+  document.querySelectorAll("[data-export-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-export-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      $("expTrainValPane").classList.add("hidden");
+      $("expBucketsPane").classList.add("hidden");
+      $(btn.dataset.exportTab).classList.remove("hidden");
+    });
+  });
+  $("confirmExportBucketsBtn").addEventListener("click", async () => {
+    const selected = Array.from($("curBucketsChecklist").querySelectorAll("input[type='checkbox']:checked")).map((el) => el.value);
+    if (!selected.length) { toast(t("toast.selectBucketFirst"), "err"); return; }
+    try {
+      const res = await api("/api/curation/export-buckets", {
+        method: "POST",
+        body: JSON.stringify({
+          out_dir: $("curBucketsOutDirInput").value.trim(),
+          copy_mode: $("curBucketsCopyMode").value,
+          only_buckets: selected,
+        }),
+      });
+      const parts = Object.entries(res.bucket_counts || {}).map(([k, v]) => `${i18n.bucketLabel(k)}: ${v}`);
+      const box = $("curBucketsResultBox");
+      box.textContent = t("curExp.bucketsDone", {
+        total: res.total_exported,
+        mode: res.copy_mode,
+        dir: res.output_dir,
+        parts: parts.join(" · "),
+      });
+      box.classList.remove("hidden");
+      toast(t("toast.exportedBuckets", { n: res.total_exported }));
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+  $("confirmCurationExportBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/curation/export", {
+        method: "POST",
+        body: JSON.stringify({
+          dataset_out: $("curExportDirInput").value.trim(),
+          copy_mode: $("curExportCopyMode").value,
+          write_captions: $("curExportCaptionsCheck").checked,
+        }),
+      });
+      state.curation.lastExportedTrainDir = res.train_dir;
+      const box = $("curExportResultBox");
+      box.textContent = t("curExp.splitDone", {
+        train: res.train_count,
+        val: res.val_count,
+        dir: res.output_dir,
+      });
+      box.classList.remove("hidden");
+      if (res.train_count > 0) $("curOpenExportedTrainBtn").classList.remove("hidden");
+      toast(t("toast.exportedSplit", { train: res.train_count, val: res.val_count }));
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+  $("curOpenExportedTrainBtn").addEventListener("click", async () => {
+    const dir = state.curation.lastExportedTrainDir;
+    if (!dir) return;
+    closeModal("curationExportModal");
+    $("recursiveCheck").checked = false;
+    setMode("caption");
+    await openFolder(dir);
+  });
+}
+
+function renderExportBucketsChecklist() {
+  const list = $("curBucketsChecklist");
+  if (!list) return;
+  const prevChecked = new Map();
+  list.querySelectorAll("input[type='checkbox']").forEach((cb) => prevChecked.set(cb.value, cb.checked));
+  list.innerHTML = "";
+  const bc = state.curation.bucketCounts || {};
+  const bucketEntries = (state.curation.buckets || []).concat([
+    ["unchecked", i18n.bucketLabel("unchecked")],
+    ["skipped", i18n.bucketLabel("skipped")],
+  ]);
+  bucketEntries.forEach(([key, label]) => {
+    const cnt = bc[key] || 0;
+    if (cnt === 0) return;
+    const lbl = document.createElement("label");
+    lbl.className = "inline-check";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = key;
+    cb.checked = prevChecked.has(key) ? prevChecked.get(key) : (key !== "unchecked" && key !== "skipped");
+    const sp = document.createElement("span");
+    sp.textContent = `${i18n.bucketLabel(key, label)} (${cnt})`;
+    sp.title = `${key}: ${label}`;
+    lbl.append(cb, sp);
+    list.appendChild(lbl);
+  });
+}
+
+function rerenderForLanguage() {
+  populatePresetSelects();
+  populateCurationPresetSelect();
+  renderSavedPromptsSelect();
+  updateCurMetaHint();
+  if (state.config) {
+    $("cfgApiKey").placeholder = state.config.has_api_key ? t("settings.apiKeySaved") : "EMPTY";
+  }
+  renderThumbGrid();
+  const sel = getSelectedItem();
+  if (sel) {
+    renderIssueBadges(getIssueLabels(sel));
+  } else {
+    $("currentFileName").textContent = t("viewer.noneSelected");
+  }
+  updateCharCount();
+
+  if (state.curation.loaded) {
+    $("curProgressSummary").textContent = t("cur.progressSummary", {
+      checked: state.curation.checkedCount,
+      total: state.curation.total,
+    });
+    populateCurationSelects();
+    renderCurationBucketTabs();
+    renderCurationMatrix();
+    renderCurationGrid();
+    if (state.curation.selectedPath && state.curation.items.some((x) => x.rel_path === state.curation.selectedPath)) {
+      selectCurationImage(state.curation.selectedPath);
+    } else {
+      $("curCurrentFileName").textContent = t("viewer.noneSelected");
+    }
+    const dc = state.curation.decisionCounts || {};
+    $("curExportCountsText").textContent = t("curExp.counts", {
+      train: dc.train || 0,
+      val: dc.val || 0,
+      skip: dc.skip || 0,
+    });
+    renderExportBucketsChecklist();
+  } else {
+    $("curCurrentFileName").textContent = t("viewer.noneSelected");
+  }
+
+  if (state.lastJob) {
+    showJobBanner(state.lastJob);
+  }
+}
+
 async function init() {
+  i18n.setLang(i18n.getLang());
   wireEvents();
+  setMode(getSavedMode(), { persist: false, load: false });
   try {
     const data = await api("/api/bootstrap");
     state.config = data.config;
     state.presets = data.presets || [];
+    state.curation.presets = data.curation_presets || [];
     populatePresetSelects();
+    populateCurationPresetSelect();
     updateRecentFolders(data.config.recent_folders);
     if (data.folder) {
       $("folderInput").value = data.folder;
@@ -727,8 +1962,13 @@ async function init() {
       showJobBanner(data.job);
       if (data.job.status === "running") startJobPolling();
     }
+    if (data.curation_job && data.curation_job.status === "running") {
+      state.activeJobKind = "curation";
+      showJobBanner(data.curation_job);
+      startCurationJobPolling();
+    }
   } catch (err) {
-    toast(`初始化失败: ${err.message}`, "err");
+    toast(t("err.initFailed", { msg: err.message }), "err");
   }
 }
 

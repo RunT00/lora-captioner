@@ -13,27 +13,39 @@
       <span>LoRA Captioner</span>
     </div>
 
+    <div class="mode-switch" role="tablist" aria-label="工作模式" data-i18n-aria-label="mode.aria">
+      <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption">打标画廊</button>
+      <button id="modeCurationBtn" class="mode-btn" data-mode="curation" data-i18n="mode.curation">筛选工作台</button>
+    </div>
+
     <div class="folder-bar">
-      <input id="folderInput" type="text" placeholder="粘贴图片数据集目录路径，如 D:\datasets\my_lora" list="recentFoldersList" />
+      <input id="folderInput" type="text" placeholder="粘贴图片数据集目录路径，如 D:\datasets\my_lora" data-i18n-placeholder="topbar.folderPlaceholder" list="recentFoldersList" />
       <datalist id="recentFoldersList"></datalist>
-      <button id="pickFolderBtn" class="btn btn-ghost" title="选择文件夹">浏览</button>
-      <label class="inline-check" title="递归扫描子目录">
+      <button id="pickFolderBtn" class="btn btn-ghost" title="选择文件夹" data-i18n="topbar.browse" data-i18n-title="topbar.browseTitle">浏览</button>
+      <label class="inline-check" title="递归扫描子目录" data-i18n-title="topbar.recursiveTitle">
         <input id="recursiveCheck" type="checkbox" />
-        <span>子目录</span>
+        <span data-i18n="topbar.recursive">子目录</span>
       </label>
-      <button id="openFolderBtn" class="btn btn-primary">打开</button>
+      <button id="openFolderBtn" class="btn btn-primary" data-i18n="topbar.open">打开</button>
     </div>
 
     <div class="top-actions">
-      <button id="openBatchModalBtn" class="btn btn-accent">批量打标</button>
-      <button id="openToolsModalBtn" class="btn btn-ghost">质检 / 批改</button>
-      <button id="openSettingsModalBtn" class="btn btn-ghost">设置</button>
+      <span id="captionTopActions" class="top-action-group">
+        <button id="openBatchModalBtn" class="btn btn-accent" data-i18n="topbar.batchCaption">批量打标</button>
+        <button id="openToolsModalBtn" class="btn btn-ghost" data-i18n="topbar.qcBulk">质检 / 批改</button>
+      </span>
+      <span id="curationTopActions" class="top-action-group hidden">
+        <button id="openCurationRunBtn" class="btn btn-accent" data-i18n="topbar.curationRun">开始质检 / CSV</button>
+        <button id="openCurationExportBtn" class="btn btn-primary" data-i18n="topbar.curationExport">导出数据集 / 分桶</button>
+      </span>
+      <button id="langToggleBtn" class="btn btn-ghost lang-btn" title="切换界面语言 (中文 / English)" data-i18n-title="topbar.langTitle">EN</button>
+      <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings">设置</button>
     </div>
   </header>
 
   <section id="jobBanner" class="job-banner hidden">
     <div class="job-info">
-      <span id="jobStatusBadge" class="badge">运行中</span>
+      <span id="jobStatusBadge" class="badge" data-i18n="job.status.running">运行中</span>
       <span id="jobProgressText">0 / 0</span>
       <span id="jobStatsText" class="muted"></span>
       <span id="jobCurrentFile" class="muted mono"></span>
@@ -41,71 +53,183 @@
     <div class="job-progress-track">
       <div id="jobProgressBar" class="job-progress-fill" style="width: 0%"></div>
     </div>
-    <button id="cancelJobBtn" class="btn btn-danger btn-sm">停止</button>
+    <button id="cancelJobBtn" class="btn btn-danger btn-sm" data-i18n="job.stop">停止</button>
   </section>
 
-  <main class="workspace">
+  <main id="captionWorkspace" class="workspace">
     <aside class="sidebar">
       <div class="sidebar-controls">
         <div class="filter-tabs">
-          <button class="tab active" data-filter="all">全部 <span id="countAll">0</span></button>
-          <button class="tab" data-filter="missing">未标 <span id="countMissing">0</span></button>
-          <button class="tab" data-filter="ok">正常 <span id="countOk">0</span></button>
-          <button class="tab" data-filter="issue">异常 <span id="countIssue">0</span></button>
+          <button class="tab active" data-filter="all"><span data-i18n="filter.all">全部</span> <span id="countAll">0</span></button>
+          <button class="tab" data-filter="missing"><span data-i18n="filter.missing">未标</span> <span id="countMissing">0</span></button>
+          <button class="tab" data-filter="ok"><span data-i18n="filter.ok">正常</span> <span id="countOk">0</span></button>
+          <button class="tab" data-filter="issue"><span data-i18n="filter.issue">异常</span> <span id="countIssue">0</span></button>
         </div>
-        <input id="searchInput" class="search-input" type="text" placeholder="搜索文件名或标注内容..." />
+        <input id="searchInput" class="search-input" type="text" placeholder="搜索文件名或标注内容..." data-i18n-placeholder="caption.searchPlaceholder" />
       </div>
       <div id="thumbGrid" class="thumb-grid">
-        <div class="empty-hint">打开一个文件夹开始浏览与打标</div>
+        <div class="empty-hint" data-i18n="caption.emptyFolder">打开一个文件夹开始浏览与打标</div>
       </div>
     </aside>
 
     <section class="viewer">
       <div class="viewer-toolbar">
         <div class="viewer-meta">
-          <strong id="currentFileName">未选择图片</strong>
+          <strong id="currentFileName" data-i18n="viewer.noneSelected">未选择图片</strong>
           <span id="currentFileMeta" class="muted"></span>
         </div>
         <div class="viewer-nav">
-          <button id="prevBtn" class="btn btn-ghost btn-sm" title="快捷键 ←">← 上一张</button>
+          <button id="prevBtn" class="btn btn-ghost btn-sm" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
           <span id="indexIndicator" class="muted mono">0 / 0</span>
-          <button id="nextBtn" class="btn btn-ghost btn-sm" title="快捷键 →">下一张 →</button>
+          <button id="nextBtn" class="btn btn-ghost btn-sm" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
         </div>
       </div>
       <div id="imageStage" class="image-stage">
-        <div class="empty-hint">从左侧选择图片预览</div>
+        <div class="empty-hint" data-i18n="viewer.selectHint">从左侧选择图片预览</div>
         <img id="previewImg" class="hidden" alt="preview" />
       </div>
     </section>
 
     <aside class="editor">
       <div class="editor-header">
-        <span>标注内容 (.txt)</span>
+        <span data-i18n="editor.header">标注内容 (.txt)</span>
         <span id="charCount" class="muted mono">0 chars</span>
       </div>
 
       <div class="editor-trigger-row">
         <label class="field-label-inline" for="activeTriggerInput">Trigger</label>
-        <input id="activeTriggerInput" type="text" placeholder="如 ohwx_char（用于校验与打标）" />
-        <button id="insertTriggerBtn" class="btn btn-ghost btn-sm" title="在开头插入触发词">插前缀</button>
+        <input id="activeTriggerInput" type="text" placeholder="如 ohwx_char（用于校验与打标）" data-i18n-placeholder="editor.triggerPlaceholder" />
+        <button id="insertTriggerBtn" class="btn btn-ghost btn-sm" title="在开头插入触发词" data-i18n="editor.insertPrefix" data-i18n-title="editor.insertPrefixTitle">插前缀</button>
       </div>
 
       <div id="issueBadges" class="issue-badges"></div>
 
-      <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" spellcheck="true"></textarea>
+      <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
       <div class="editor-actions">
         <div class="row-gap">
-          <button id="revertBtn" class="btn btn-ghost">撤销</button>
-          <button id="saveBtn" class="btn btn-primary">保存</button>
-          <button id="saveNextBtn" class="btn btn-accent">保存并下一张</button>
+          <button id="revertBtn" class="btn btn-ghost" data-i18n="editor.revert">撤销</button>
+          <button id="saveBtn" class="btn btn-primary" data-i18n="editor.save">保存</button>
+          <button id="saveNextBtn" class="btn btn-accent" data-i18n="editor.saveNext">保存并下一张</button>
+          <button id="deleteImgBtn" class="btn btn-danger" style="margin-left:auto;" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
         </div>
         <div class="recaption-box">
           <select id="quickPresetSelect"></select>
-          <button id="recaptionOneBtn" class="btn btn-ghost">VLM 重打当前图</button>
+          <button id="recaptionOneBtn" class="btn btn-ghost" data-i18n="editor.recaptionOne">VLM 重打当前图</button>
         </div>
       </div>
-      <div id="editorHint" class="editor-hint muted">快捷键：Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图</div>
+      <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint">快捷键：Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图</div>
+    </aside>
+  </main>
+
+  <main id="curationWorkspace" class="workspace curation-workspace hidden">
+    <aside class="sidebar">
+      <div class="sidebar-controls curation-controls">
+        <div class="cur-filter-group">
+          <div id="curBucketTabs" class="chip-grid"></div>
+        </div>
+        <div class="cur-decision-row">
+          <button class="chip active" data-cur-decision="all"><span data-i18n="cur.dec.all">全部</span> <span id="curDecAll">0</span></button>
+          <button class="chip dec-train" data-cur-decision="train"><span data-i18n="cur.dec.train">Train</span> <span id="curDecTrain">0</span></button>
+          <button class="chip dec-val" data-cur-decision="val"><span data-i18n="cur.dec.val">Val</span> <span id="curDecVal">0</span></button>
+          <button class="chip dec-skip" data-cur-decision="skip"><span data-i18n="cur.dec.skip">Skip</span> <span id="curDecSkip">0</span></button>
+          <button class="chip" data-cur-decision="unset"><span data-i18n="cur.dec.unset">未标</span> <span id="curDecUnset">0</span></button>
+        </div>
+        <div class="cur-select-row">
+          <select id="curFramingSelect" title="按景别筛选" data-i18n-title="cur.framingTitle">
+            <option value="" data-i18n="cur.framingAll">全部景别</option>
+          </select>
+          <select id="curAngleSelect" title="按角度筛选" data-i18n-title="cur.angleTitle">
+            <option value="" data-i18n="cur.angleAll">全部角度</option>
+          </select>
+        </div>
+        <div class="cur-toggle-row">
+          <label class="inline-check"><input id="curNoBlurCheck" type="checkbox" /><span data-i18n="cur.noBlur">无模糊</span></label>
+          <label class="inline-check"><input id="curNoWmCheck" type="checkbox" /><span data-i18n="cur.noWm">无水印</span></label>
+          <label class="inline-check"><input id="curDupResCheck" type="checkbox" /><span data-i18n="cur.dupRes">重复分辨率</span></label>
+          <label class="inline-check"><input id="curOnlyMatchCheck" type="checkbox" /><span data-i18n="cur.onlyMatch">仅主题匹配</span></label>
+          <select id="curMinScoreSelect" class="cur-score-select" title="最低主题匹配分" data-i18n-title="cur.scoreTitle">
+            <option value="0" data-i18n="cur.scoreAll">全部分数</option>
+            <option value="3" data-i18n="cur.score3">≥3 分</option>
+            <option value="4" data-i18n="cur.score4">≥4 分</option>
+            <option value="5" data-i18n="cur.score5">5 分</option>
+          </select>
+        </div>
+        <input id="curSearchInput" class="search-input" type="text" placeholder="搜索路径 / 备注 / 初标..." data-i18n-placeholder="cur.searchPlaceholder" />
+        <div class="cur-bulk-row">
+          <span class="muted cur-bulk-label" data-i18n="cur.bulk">批量</span>
+          <button id="curBulkTrainBtn" class="chip" title="将当前筛选结果全部设为 Train" data-i18n="cur.bulkTrain" data-i18n-title="cur.bulkTrainTitle">全 Train</button>
+          <button id="curBulkSkipBtn" class="chip" title="将当前筛选结果全部设为 Skip" data-i18n="cur.bulkSkip" data-i18n-title="cur.bulkSkipTitle">全 Skip</button>
+          <button id="curBulkClearBtn" class="chip" title="清除当前筛选结果的标记" data-i18n="cur.bulkClear" data-i18n-title="cur.bulkClearTitle">清标记</button>
+          <button id="curAutoValBtn" class="chip dec-val-btn" title="从干净 Train 中按景别/角度分层抽选 Val" data-i18n="cur.autoVal" data-i18n-title="cur.autoValTitle">抽 Val</button>
+        </div>
+        <details class="matrix-panel">
+          <summary data-i18n="cur.matrixSummary">景别 × 角度分布（点击单元格筛选）</summary>
+          <div id="curMatrixBox" class="matrix-box"></div>
+        </details>
+      </div>
+      <div id="curThumbGrid" class="thumb-grid">
+        <div class="empty-hint" data-i18n="cur.emptyFolder">打开图片目录后切换到筛选工作台</div>
+      </div>
+    </aside>
+
+    <section class="viewer">
+      <div class="viewer-toolbar">
+        <div class="viewer-meta">
+          <strong id="curCurrentFileName" data-i18n="viewer.noneSelected">未选择图片</strong>
+          <span id="curCurrentFileMeta" class="muted"></span>
+        </div>
+        <div class="viewer-nav">
+          <button id="curPrevBtn" class="btn btn-ghost btn-sm" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
+          <span id="curIndexIndicator" class="muted mono">0 / 0</span>
+          <button id="curNextBtn" class="btn btn-ghost btn-sm" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
+        </div>
+      </div>
+      <div id="curImageStage" class="image-stage">
+        <div class="empty-hint" data-i18n="viewer.selectHint">从左侧选择图片预览</div>
+        <img id="curPreviewImg" class="hidden" alt="curation preview" />
+      </div>
+    </section>
+
+    <aside class="editor curation-inspector">
+      <div class="editor-header">
+        <span data-i18n="cur.inspectorHeader">筛选判定 & VLM 质检报告</span>
+        <span id="curProgressSummary" class="muted mono">0 / 0</span>
+      </div>
+
+      <div class="decision-bar">
+        <button id="curBtnTrain" class="btn btn-train" title="快捷键 T" data-i18n-title="cur.btnTrainTitle">Train (T)</button>
+        <button id="curBtnVal" class="btn btn-val" title="快捷键 V" data-i18n-title="cur.btnValTitle">Val (V)</button>
+        <button id="curBtnSkip" class="btn btn-skip" title="快捷键 S" data-i18n-title="cur.btnSkipTitle">Skip (S)</button>
+        <button id="curBtnClear" class="btn btn-ghost" title="清除标记" data-i18n="cur.btnClear" data-i18n-title="cur.btnClearTitle">清除</button>
+      </div>
+      <div class="row-between">
+        <label class="inline-check"><input id="curAutoNextCheck" type="checkbox" checked /><span data-i18n="cur.autoNext">标记后自动下一张</span></label>
+        <div class="inline-sharp">
+          <span class="muted" data-i18n="cur.sharpLabel">锐度阈值</span>
+          <input id="curSharpInput" type="number" min="0" step="1" value="25" />
+          <button id="curSharpApplyBtn" class="btn btn-ghost btn-sm" data-i18n="cur.sharpApply">重分桶</button>
+        </div>
+      </div>
+
+      <div id="curMetaGrid" class="cur-meta-grid"></div>
+
+      <div class="cur-text-box">
+        <span class="field-label" data-i18n="cur.noteHeader">主题匹配说明 (match_reason) & 质检备注 (note)</span>
+        <div id="curNoteBox" class="cur-readonly-box muted">—</div>
+      </div>
+
+      <div class="cur-text-box flex-fill">
+        <span class="field-label" data-i18n="cur.captionHeader">VLM 初标描述 (caption)</span>
+        <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
+      </div>
+
+      <div class="cur-actions-bottom">
+        <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne">重新质检当前图</button>
+        <button id="curRefreshBtn" class="btn btn-ghost" data-i18n="cur.refresh">刷新列表</button>
+        <button id="curDeleteBtn" class="btn btn-danger" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
+      </div>
+      <div class="editor-hint muted" data-i18n="cur.hint">快捷键：T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放</div>
     </aside>
   </main>
 
@@ -113,55 +237,55 @@
   <div id="batchModal" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-header">
-        <h3>批量自动打标</h3>
+        <h3 data-i18n="batch.title">批量自动打标</h3>
         <button class="icon-close" data-close="batchModal">×</button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <label class="field">
-            <span>打标预设</span>
+            <span data-i18n="batch.preset">打标预设</span>
             <select id="batchPresetSelect"></select>
             <small id="batchPresetDesc" class="muted"></small>
           </label>
           <label class="field">
-            <span>Trigger Word（Python 硬拼接，防漏写）</span>
-            <input id="batchTriggerInput" type="text" placeholder="留空则不插入" />
+            <span data-i18n="batch.trigger">Trigger Word（Python 硬拼接，防漏写）</span>
+            <input id="batchTriggerInput" type="text" placeholder="留空则不插入" data-i18n-placeholder="batch.triggerPlaceholder" />
           </label>
           <label class="field">
-            <span>Trigger 插入方式</span>
+            <span data-i18n="batch.triggerMode">Trigger 插入方式</span>
             <select id="batchTriggerMode">
-              <option value="prefix">前缀硬拼接（trigger, ...）</option>
-              <option value="placeholder">占位符模式（无则回退前缀）</option>
-              <option value="none">不自动插入</option>
+              <option value="prefix" data-i18n="batch.triggerMode.prefix">前缀硬拼接（trigger, ...）</option>
+              <option value="placeholder" data-i18n="batch.triggerMode.placeholder">占位符模式（无则回退前缀）</option>
+              <option value="none" data-i18n="batch.triggerMode.none">不自动插入</option>
             </select>
           </label>
           <label class="field">
-            <span>并发数（本地单卡建议 1）</span>
+            <span data-i18n="batch.concurrency">并发数（本地单卡建议 1）</span>
             <input id="batchConcurrency" type="number" min="1" max="16" value="1" />
           </label>
         </div>
         <label class="field">
-          <span>额外补充指令（可选）</span>
-          <input id="batchExtraInput" type="text" placeholder="例如：Do not describe hair color or eye color. Focus on clothing and lighting." />
+          <span data-i18n="batch.extra">额外补充指令（可选）</span>
+          <input id="batchExtraInput" type="text" placeholder="例如：Do not describe hair color or eye color. Focus on clothing and lighting." data-i18n-placeholder="batch.extraPlaceholder" />
         </label>
         <label class="field">
-          <span>System Prompt（默认使用所选预设，可临时微调）</span>
+          <span data-i18n="batch.systemPrompt">System Prompt（默认使用所选预设，可临时微调）</span>
           <textarea id="batchSystemPrompt" rows="6"></textarea>
         </label>
         <div class="row-gap">
           <label class="inline-check">
             <input id="batchOverwriteCheck" type="checkbox" />
-            <span>覆盖已有非空 .txt（默认关闭，断点续跑跳过已标图）</span>
+            <span data-i18n="batch.overwrite">覆盖已有非空 .txt（默认关闭，断点续跑跳过已标图）</span>
           </label>
           <label class="inline-check">
             <input id="batchOnlyMissingCheck" type="checkbox" />
-            <span>仅运行当前筛选为“未标/异常”的图</span>
+            <span data-i18n="batch.onlyMissing">仅运行当前筛选为“未标/异常”的图</span>
           </label>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-ghost" data-close="batchModal">取消</button>
-        <button id="startBatchBtn" class="btn btn-accent">开始批量打标</button>
+        <button class="btn btn-ghost" data-close="batchModal" data-i18n="batch.cancel">取消</button>
+        <button id="startBatchBtn" class="btn btn-accent" data-i18n="batch.start">开始批量打标</button>
       </div>
     </div>
   </div>
@@ -170,18 +294,18 @@
   <div id="toolsModal" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-header">
-        <h3>质检与批量词条编辑</h3>
+        <h3 data-i18n="tools.title">质检与批量词条编辑</h3>
         <button class="icon-close" data-close="toolsModal">×</button>
       </div>
       <div class="modal-body">
         <div class="subtabs">
-          <button class="subtab active" data-subtab="qcPane">质检报告</button>
-          <button class="subtab" data-subtab="bulkPane">批量查找替换 / 补前缀</button>
+          <button class="subtab active" data-subtab="qcPane" data-i18n="tools.tabQc">质检报告</button>
+          <button class="subtab" data-subtab="bulkPane" data-i18n="tools.tabBulk">批量查找替换 / 补前缀</button>
         </div>
 
         <div id="qcPane" class="subpane">
           <div class="row-gap">
-            <button id="runQcBtn" class="btn btn-primary btn-sm">重新质检</button>
+            <button id="runQcBtn" class="btn btn-primary btn-sm" data-i18n="tools.runQc">重新质检</button>
             <span id="qcSummaryText" class="muted"></span>
           </div>
           <div id="qcList" class="qc-list"></div>
@@ -190,29 +314,29 @@
         <div id="bulkPane" class="subpane hidden">
           <div class="form-grid">
             <label class="field">
-              <span>查找内容</span>
-              <input id="bulkFindInput" type="text" placeholder="留空则跳过替换" />
+              <span data-i18n="tools.find">查找内容</span>
+              <input id="bulkFindInput" type="text" placeholder="留空则跳过替换" data-i18n-placeholder="tools.findPlaceholder" />
             </label>
             <label class="field">
-              <span>替换为</span>
+              <span data-i18n="tools.replace">替换为</span>
               <input id="bulkReplaceInput" type="text" />
             </label>
             <label class="field">
-              <span>补全 Trigger 前缀（防重）</span>
-              <input id="bulkPrependInput" type="text" placeholder="如 ohwx_char" />
+              <span data-i18n="tools.prepend">补全 Trigger 前缀（防重）</span>
+              <input id="bulkPrependInput" type="text" placeholder="如 ohwx_char" data-i18n-placeholder="tools.prependPlaceholder" />
             </label>
             <label class="field">
-              <span>删除禁用词（逗号分隔）</span>
-              <input id="bulkRemoveInput" type="text" placeholder="如 masterpiece, best quality, 8k" />
+              <span data-i18n="tools.remove">删除禁用词（逗号分隔）</span>
+              <input id="bulkRemoveInput" type="text" placeholder="如 masterpiece, best quality, 8k" data-i18n-placeholder="tools.removePlaceholder" />
             </label>
           </div>
           <label class="inline-check">
             <input id="bulkRegexCheck" type="checkbox" />
-            <span>使用正则表达式</span>
+            <span data-i18n="tools.regex">使用正则表达式</span>
           </label>
           <div class="row-gap">
-            <button id="bulkPreviewBtn" class="btn btn-ghost">预览改动</button>
-            <button id="bulkApplyBtn" class="btn btn-accent">确认写入所有改动</button>
+            <button id="bulkPreviewBtn" class="btn btn-ghost" data-i18n="tools.preview">预览改动</button>
+            <button id="bulkApplyBtn" class="btn btn-accent" data-i18n="tools.apply">确认写入所有改动</button>
           </div>
           <div id="bulkPreviewBox" class="bulk-preview"></div>
         </div>
@@ -224,61 +348,204 @@
   <div id="settingsModal" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-header">
-        <h3>VLM 接口与默认设置</h3>
+        <h3 data-i18n="settings.title">VLM 接口与默认设置</h3>
         <button class="icon-close" data-close="settingsModal">×</button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <label class="field">
-            <span>API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）</span>
+            <span data-i18n="settings.apiUrl">API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）</span>
             <input id="cfgApiUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
           </label>
           <label class="field">
-            <span>API Key（本地一般填 EMPTY）</span>
+            <span data-i18n="settings.apiKey">API Key（本地一般填 EMPTY）</span>
             <input id="cfgApiKey" type="password" autocomplete="off" placeholder="EMPTY" />
           </label>
           <label class="field">
-            <span>模型名（Model ID）</span>
+            <span data-i18n="settings.model">模型名（Model ID）</span>
             <div class="input-with-btn">
-              <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" list="modelsDatalist" />
+              <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" data-i18n-placeholder="settings.modelPlaceholder" list="modelsDatalist" />
               <datalist id="modelsDatalist"></datalist>
-              <button id="fetchModelsBtn" class="btn btn-ghost btn-sm">探测</button>
+              <button id="fetchModelsBtn" class="btn btn-ghost btn-sm" data-i18n="settings.detect">探测</button>
             </div>
           </label>
           <label class="field">
-            <span>默认预设</span>
+            <span data-i18n="settings.defaultPreset">默认预设</span>
             <select id="cfgDefaultPreset"></select>
           </label>
           <label class="field">
-            <span>送检图最长边 px（0=原图，原文件永不修改）</span>
+            <span data-i18n="settings.maxSide">送检图最长边 px（0=原图，原文件永不修改）</span>
             <input id="cfgMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
           <label class="field">
-            <span>默认并发数</span>
+            <span data-i18n="settings.concurrency">默认并发数</span>
             <input id="cfgConcurrency" type="number" min="1" max="16" value="1" />
           </label>
           <label class="field">
-            <span>Temperature</span>
+            <span data-i18n="settings.temperature">Temperature</span>
             <input id="cfgTemperature" type="number" min="0" max="2" step="0.05" value="0.2" />
           </label>
           <label class="field">
-            <span>Max Tokens</span>
+            <span data-i18n="settings.maxTokens">Max Tokens</span>
             <input id="cfgMaxTokens" type="number" min="64" max="16384" step="128" value="2048" />
           </label>
           <label class="field">
-            <span>超时秒数</span>
+            <span data-i18n="settings.timeout">超时秒数</span>
             <input id="cfgTimeout" type="number" min="5" max="600" value="120" />
           </label>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-ghost" data-close="settingsModal">关闭</button>
-        <button id="saveSettingsBtn" class="btn btn-primary">保存设置</button>
+        <button class="btn btn-ghost" data-close="settingsModal" data-i18n="settings.close">关闭</button>
+        <button id="saveSettingsBtn" class="btn btn-primary" data-i18n="settings.save">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Curation Run / CSV Modal -->
+  <div id="curationRunModal" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 data-i18n="curRun.title">VLM 质检任务 & 报告 CSV</h3>
+        <button class="icon-close" data-close="curationRunModal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="cur-csv-box">
+          <span class="field-label" data-i18n="curRun.csvLabel">本次任务报告 CSV 路径（不同主题用不同 CSV，自动配对独立的 .selection.json）</span>
+          <div class="input-with-btn">
+            <input id="curCsvPathInput" type="text" placeholder="datasets/reports/curation_xxx.csv" />
+            <button id="curLoadCsvBtn" class="btn btn-ghost btn-sm" data-i18n="curRun.loadCsv">仅载入 CSV</button>
+          </div>
+          <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel">可选：底表 CSV（跳过底表里已判低清/模糊/裁切的硬伤图，加速新主题重筛）</span>
+          <input id="curBaseCsvPathInput" type="text" placeholder="留空则全部按当前标准检查，如 datasets/reports/base_2048.csv" data-i18n-placeholder="curRun.baseCsvPlaceholder" />
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span data-i18n="curRun.preset">筛选预设（自动持久化）</span>
+            <select id="curPresetSelect"></select>
+          </label>
+          <label class="field">
+            <span data-i18n="curRun.minSide">最小短边 px（低于此值标 low_res 跳过）</span>
+            <input id="curMinSide" type="number" min="0" step="32" value="512" />
+          </label>
+          <label class="field">
+            <span data-i18n="curRun.maxSide">送检 & 锐度归一化最长边 px（默认继承设置）</span>
+            <input id="curMaxSide" type="number" min="256" step="64" value="1024" />
+          </label>
+          <label class="field">
+            <span data-i18n="curRun.sharpThreshold">锐度阈值（train_candidates 下限）</span>
+            <input id="curRunSharpThreshold" type="number" min="0" step="1" value="25" />
+          </label>
+          <label class="field">
+            <span data-i18n="curRun.concurrency">并发数（默认继承设置，单卡建议 1）</span>
+            <input id="curConcurrency" type="number" min="1" max="16" value="1" />
+          </label>
+          <label class="field">
+            <span data-i18n="curRun.maxTokens">Max Tokens（默认继承设置）</span>
+            <input id="curMaxTokens" type="number" min="256" max="8192" step="128" value="1024" />
+          </label>
+        </div>
+        <div class="row-gap">
+          <label class="inline-check"><input id="curRunRecursiveCheck" type="checkbox" checked /><span data-i18n="curRun.recursive">递归扫描子目录</span></label>
+          <label class="inline-check"><input id="curDisableReasoningCheck" type="checkbox" /><span data-i18n="curRun.disableReasoning">禁用思考模式 (reasoning_effort=none)</span></label>
+          <label class="inline-check"><input id="curOverwriteCheck" type="checkbox" /><span data-i18n="curRun.overwrite">覆盖已有 CSV 记录（否则断点续跑）</span></label>
+        </div>
+        <div class="field">
+          <div class="cur-prompt-header">
+            <span data-i18n="curRun.extraLabel">主题目标 / 额外筛选标准（自动持久化，刷新不丢失）</span>
+            <div class="cur-saved-bar">
+              <select id="curSavedPromptSelect" title="选择已保存的筛选标准模板" data-i18n-title="curRun.savedTemplatesTitle">
+                <option value="" data-i18n="curRun.savedEmpty">暂无已保存标准</option>
+              </select>
+              <button id="curSavePromptBtn" class="btn btn-ghost btn-sm" type="button" title="将当前预设与筛选标准存为可复用模板" data-i18n="curRun.saveCurrent" data-i18n-title="curRun.saveCurrentTitle">保存当前</button>
+              <button id="curDeletePromptBtn" class="btn btn-ghost btn-sm" type="button" title="删除选中的已保存模板" data-i18n="curRun.deleteTpl" data-i18n-title="curRun.deleteTplTitle">删除</button>
+            </div>
+          </div>
+          <textarea id="curExtraPrompt" rows="3" placeholder="例如：仅筛选主体特写、自然光线、无重水印；在 note 中写明水印位置与大小。" data-i18n-placeholder="curRun.extraPlaceholder"></textarea>
+          <div id="curMetaHintRow" class="cur-meta-hint hidden">
+            <span id="curMetaHintText" class="muted"></span>
+            <button id="curRestoreMetaBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.restoreMeta">恢复报告标准</button>
+          </div>
+        </div>
+        <div id="curPresetDesc" class="muted" style="font-size:11px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="curationRunModal" data-i18n="settings.close">关闭</button>
+        <button id="startCurationBtn" class="btn btn-accent" data-i18n="curRun.start">开始质检</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Curation Export Modal -->
+  <div id="curationExportModal" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 data-i18n="curExp.title">导出数据集 / 分桶文件夹</h3>
+        <button class="icon-close" data-close="curationExportModal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="subtabs">
+          <button class="subtab active" data-export-tab="expTrainValPane" data-i18n="curExp.tabSplit">导出 Train / Val</button>
+          <button class="subtab" data-export-tab="expBucketsPane" data-i18n="curExp.tabBuckets">按分组桶导出文件夹</button>
+        </div>
+
+        <div id="expTrainValPane" class="subpane">
+          <p id="curExportCountsText" class="muted">当前已标记：Train 0 · Val 0 · Skip 0</p>
+          <label class="field">
+            <span data-i18n="curExp.outDir">导出目录（将自动创建 train/ 与 val/ 子目录，原图永不改动）</span>
+            <input id="curExportDirInput" type="text" placeholder="datasets/final/my_dataset" />
+          </label>
+          <div class="row-gap">
+            <label class="field flex-1">
+              <span data-i18n="curExp.copyMode">文件模式</span>
+              <select id="curExportCopyMode">
+                <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
+                <option value="hardlink" data-i18n="curExp.modeHardlink">hardlink（硬链接，省空间）</option>
+              </select>
+            </label>
+            <label class="inline-check" style="margin-top: 18px;">
+              <input id="curExportCaptionsCheck" type="checkbox" checked />
+              <span data-i18n="curExp.writeCaptions">同时导出 CSV 初标 .txt</span>
+            </label>
+          </div>
+          <div id="curExportResultBox" class="cur-export-result hidden"></div>
+          <div class="row-gap" style="justify-content:flex-end;">
+            <button id="curOpenExportedTrainBtn" class="btn btn-ghost hidden" data-i18n="curExp.openTrain">打开 train 目录去打标</button>
+            <button id="confirmCurationExportBtn" class="btn btn-primary" data-i18n="curExp.confirmSplit">确认导出 Train/Val</button>
+          </div>
+        </div>
+
+        <div id="expBucketsPane" class="subpane hidden">
+          <p class="muted" style="margin:0;" data-i18n="curExp.bucketsHint">按当前分组桶复制或硬链接到独立子文件夹（例如只导出「边缘水印 / 仅水印待审」去批量消水印）。原图保持不动。</p>
+          <label class="field">
+            <span data-i18n="curExp.bucketsOutDir">输出目录（默认 datasets/review/目录名）</span>
+            <input id="curBucketsOutDirInput" type="text" placeholder="datasets/review/my_dataset" />
+          </label>
+          <label class="field" style="max-width:260px;">
+            <span data-i18n="curExp.copyMode">文件模式</span>
+            <select id="curBucketsCopyMode">
+              <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
+              <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">hardlink（硬链接，不占双倍空间）</option>
+            </select>
+          </label>
+          <div>
+            <span class="field-label" data-i18n="curExp.bucketsSelect">选择要导出的分组桶：</span>
+            <div id="curBucketsChecklist" class="cur-bucket-checklist"></div>
+          </div>
+          <div id="curBucketsResultBox" class="cur-export-result hidden"></div>
+          <div class="row-gap" style="justify-content:flex-end;">
+            <button id="confirmExportBucketsBtn" class="btn btn-accent" data-i18n="curExp.confirmBuckets">确认导出分桶文件夹</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="curationExportModal" data-i18n="settings.close">关闭</button>
       </div>
     </div>
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
