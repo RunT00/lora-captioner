@@ -132,11 +132,96 @@ function populatePresetSelects() {
   syncBatchPresetFields();
 }
 
-function syncBatchPresetFields() {
+function syncBatchPresetFields(options = {}) {
+  const { keepCustomPrompt = false } = options;
   const preset = getPresetById($("batchPresetSelect").value);
   if (!preset) return;
   $("batchPresetDesc").textContent = i18n.presetDesc(preset);
+  if (keepCustomPrompt) {
+    const prefs = loadBatchPrefs();
+    if (
+      prefs.system_prompt_custom &&
+      prefs.preset_id === preset.id &&
+      typeof prefs.system_prompt === "string"
+    ) {
+      $("batchSystemPrompt").value = prefs.system_prompt;
+      return;
+    }
+  }
   $("batchSystemPrompt").value = preset.system_prompt || "";
+}
+
+const BATCH_PREFS_STORAGE_KEY = "lora_captioner.batch_prefs";
+
+function loadBatchPrefs() {
+  try {
+    const raw = localStorage.getItem(BATCH_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveBatchPrefs(patch = {}) {
+  try {
+    const cur = loadBatchPrefs();
+    const next = Object.assign({}, cur, patch);
+    localStorage.setItem(BATCH_PREFS_STORAGE_KEY, JSON.stringify(next));
+  } catch (_) {
+    // Ignore storage errors.
+  }
+}
+
+function saveCurrentBatchFormPrefs() {
+  const presetId = $("batchPresetSelect").value;
+  const preset = getPresetById(presetId);
+  const sysRaw = $("batchSystemPrompt").value;
+  const isCustomSys = Boolean(preset && sysRaw.trim() !== (preset.system_prompt || "").trim());
+  const conc = parseInt($("batchConcurrency").value, 10);
+  saveBatchPrefs({
+    preset_id: presetId,
+    trigger_word: $("batchTriggerInput").value,
+    trigger_mode: $("batchTriggerMode").value,
+    concurrency: Number.isFinite(conc) && conc >= 1 ? conc : 1,
+    extra_instructions: $("batchExtraInput").value,
+    system_prompt: isCustomSys ? sysRaw : "",
+    system_prompt_custom: isCustomSys,
+    overwrite: $("batchOverwriteCheck").checked,
+    only_missing: $("batchOnlyMissingCheck").checked,
+  });
+}
+
+function restoreBatchFormPrefs() {
+  const prefs = loadBatchPrefs();
+  if (prefs.preset_id && state.presets.some((p) => p.id === prefs.preset_id)) {
+    $("batchPresetSelect").value = prefs.preset_id;
+  }
+  const activeTrigger = $("activeTriggerInput").value.trim();
+  if (activeTrigger) {
+    $("batchTriggerInput").value = activeTrigger;
+  } else if (typeof prefs.trigger_word === "string") {
+    $("batchTriggerInput").value = prefs.trigger_word;
+  }
+  if (["prefix", "placeholder", "none"].includes(prefs.trigger_mode)) {
+    $("batchTriggerMode").value = prefs.trigger_mode;
+  }
+  if (Number.isFinite(prefs.concurrency) && prefs.concurrency >= 1) {
+    $("batchConcurrency").value = prefs.concurrency;
+  } else {
+    $("batchConcurrency").value = (state.config && state.config.concurrency) || 1;
+  }
+  if (typeof prefs.extra_instructions === "string") {
+    $("batchExtraInput").value = prefs.extra_instructions;
+  }
+  if (typeof prefs.overwrite === "boolean") {
+    $("batchOverwriteCheck").checked = prefs.overwrite;
+  }
+  if (typeof prefs.only_missing === "boolean") {
+    $("batchOnlyMissingCheck").checked = prefs.only_missing;
+  }
+  syncBatchPresetFields({ keepCustomPrompt: true });
 }
 
 function updateRecentFolders(list) {
@@ -170,16 +255,44 @@ function computeFiltered() {
   });
 }
 
-function renderThumbGrid() {
+function renderThumbGrid(options = {}) {
+  const { preserveScroll = false } = options;
   computeFiltered();
   const grid = $("thumbGrid");
-  grid.innerHTML = "";
+  const prevScrollTop = preserveScroll ? grid.scrollTop : 0;
+
   if (!state.filtered.length) {
     grid.innerHTML = `<div class="empty-hint">${state.items.length ? t("caption.noMatch") : t("caption.emptyFolder")}</div>`;
     updateNavIndicator();
     return;
   }
 
+  // Fast path: if folder and card order match, update status dots/active state in place
+  // so polling never tears down <img> nodes or interrupts wheel scrolling.
+  const curFolderKey = state.folder || "";
+  const existingCards = grid.querySelectorAll(":scope > .thumb-card");
+  if (
+    grid.dataset.folder === curFolderKey &&
+    existingCards.length === state.filtered.length &&
+    state.filtered.every((item, i) => existingCards[i].dataset.path === item.rel_path)
+  ) {
+    state.filtered.forEach((item, i) => {
+      const card = existingCards[i];
+      card.classList.toggle("active", item.rel_path === state.selectedPath);
+      const dot = card.querySelector(".status-dot");
+      if (dot) {
+        dot.className = `status-dot ${item.status}`;
+        const labels = getIssueLabels(item);
+        dot.title = labels.length ? labels.join(t("listSep")) : (item.status === "ok" ? t("status.ok") : t("status.missing"));
+      }
+    });
+    updateNavIndicator();
+    if (preserveScroll) grid.scrollTop = prevScrollTop;
+    return;
+  }
+
+  grid.innerHTML = "";
+  grid.dataset.folder = curFolderKey;
   const frag = document.createDocumentFragment();
   state.filtered.forEach((item) => {
     const card = document.createElement("div");
@@ -211,6 +324,7 @@ function renderThumbGrid() {
     frag.appendChild(card);
   });
   grid.appendChild(frag);
+  if (preserveScroll) grid.scrollTop = prevScrollTop;
   updateNavIndicator();
 }
 
@@ -413,16 +527,20 @@ async function refreshCurrentFolder() {
   }
 }
 
-async function refreshDataset() {
+async function refreshDataset(options = {}) {
+  const { preserveScroll = false } = options;
   if (!state.folder) return;
   try {
     const tw = encodeURIComponent($("activeTriggerInput").value.trim());
     const data = await api(`/api/dataset?trigger_word=${tw}`);
     state.items = data.items || [];
-    renderThumbGrid();
+    renderThumbGrid({ preserveScroll });
     const sel = getSelectedItem();
     if (sel && !state.dirty) {
-      $("captionTextarea").value = sel.caption || "";
+      const nextCaption = sel.caption || "";
+      if ($("captionTextarea").value !== nextCaption) {
+        $("captionTextarea").value = nextCaption;
+      }
       renderIssueBadges(getIssueLabels(sel));
       updateCharCount();
     }
@@ -516,7 +634,7 @@ function showJobBanner(job) {
 
 function startJobPolling() {
   if (state.jobTimer) clearInterval(state.jobTimer);
-  state.seenUpdatesCount = 0;
+  let lastCompleted = -1;
   state.jobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/jobs/current");
@@ -526,13 +644,15 @@ function startJobPolling() {
         state.jobTimer = null;
         return;
       }
-      if (job.recent_updates && job.recent_updates.length > 0 && job.status === "running") {
-        await refreshDataset();
-      }
-      if (job.status !== "running") {
+      if (job.status === "running") {
+        if (job.completed !== lastCompleted) {
+          lastCompleted = job.completed;
+          await refreshDataset({ preserveScroll: true });
+        }
+      } else {
         clearInterval(state.jobTimer);
         state.jobTimer = null;
-        await refreshDataset();
+        await refreshDataset({ preserveScroll: true });
         toast(
           job.status === "done"
             ? t("toast.batchDone", { done: job.done, skipped: job.skipped, failed: job.failed })
@@ -573,6 +693,8 @@ async function startBatchJob() {
     only_rel_paths: onlyPaths,
   };
   $("activeTriggerInput").value = payload.trigger_word;
+  saveWorkspacePrefs({ triggerWord: payload.trigger_word });
+  saveCurrentBatchFormPrefs();
   try {
     const job = await api("/api/jobs/start", {
       method: "POST",
@@ -626,6 +748,7 @@ async function saveSettings() {
     $("batchPresetSelect").value = updated.default_preset;
     $("batchConcurrency").value = updated.concurrency;
     syncBatchPresetFields();
+    saveBatchPrefs({ preset_id: updated.default_preset, concurrency: updated.concurrency, system_prompt: "", system_prompt_custom: false });
     closeModal("settingsModal");
     toast(t("toast.settingsSaved"));
   } catch (err) {
@@ -830,12 +953,19 @@ function wireEvents() {
 
   // Batch modal
   $("openBatchModalBtn").addEventListener("click", () => {
-    $("batchTriggerInput").value = $("activeTriggerInput").value.trim();
-    $("batchConcurrency").value = (state.config && state.config.concurrency) || 1;
-    syncBatchPresetFields();
+    restoreBatchFormPrefs();
     openModal("batchModal");
   });
-  $("batchPresetSelect").addEventListener("change", syncBatchPresetFields);
+  $("batchPresetSelect").addEventListener("change", () => {
+    syncBatchPresetFields();
+    saveCurrentBatchFormPrefs();
+  });
+  ["batchTriggerInput", "batchExtraInput", "batchSystemPrompt", "batchConcurrency"].forEach((id) => {
+    $(id).addEventListener("input", saveCurrentBatchFormPrefs);
+  });
+  ["batchTriggerMode", "batchOverwriteCheck", "batchOnlyMissingCheck"].forEach((id) => {
+    $(id).addEventListener("change", saveCurrentBatchFormPrefs);
+  });
   $("batchSavePresetBtn").addEventListener("click", openPresetEditorFromBatch);
   $("startBatchBtn").addEventListener("click", startBatchJob);
   $("cancelJobBtn").addEventListener("click", async () => {
@@ -1015,7 +1145,7 @@ function applyCurationSnapshot(snap, options = {}) {
   populateCurationSelects();
   renderCurationBucketTabs();
   renderCurationMatrix();
-  renderCurationGrid();
+  renderCurationGrid({ preserveScroll });
 
   if (c.selectedPath && c.items.some((x) => x.rel_path === c.selectedPath)) {
     selectCurationImage(c.selectedPath, { scroll: !preserveScroll });
@@ -1209,33 +1339,13 @@ function computeCurationFiltered() {
   });
 }
 
-function renderCurationGrid() {
-  computeCurationFiltered();
-  const c = state.curation;
-  const grid = $("curThumbGrid");
-  grid.innerHTML = "";
-  if (!c.filtered.length) {
-    grid.innerHTML = `<div class="empty-hint">${c.items.length ? t("cur.noMatch") : t("cur.emptyFolder")}</div>`;
-    updateCurationNavIndicator();
-    return;
-  }
-
-  const frag = document.createDocumentFragment();
-  c.filtered.forEach((it) => {
-    const card = document.createElement("div");
-    card.className = `thumb-card${it.rel_path === c.selectedPath ? " active" : ""}`;
-    card.dataset.curPath = it.rel_path;
-
-    const media = document.createElement("div");
-    media.className = "thumb-media";
-    const img = document.createElement("img");
-    img.loading = "lazy";
-    img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
-    img.alt = it.name;
-    media.appendChild(img);
-
-    const topBadges = document.createElement("div");
-    topBadges.className = "cur-thumb-badges";
+function updateCurationCardInPlace(card, it, selectedPath) {
+  card.classList.toggle("active", it.rel_path === selectedPath);
+  const media = card.querySelector(".thumb-media");
+  if (!media) return;
+  const topBadges = media.querySelector(".cur-thumb-badges");
+  if (topBadges) {
+    topBadges.innerHTML = "";
     const leftB = document.createElement("span");
     if (it.decision) {
       leftB.className = `cur-badge ${it.decision}`;
@@ -1256,19 +1366,73 @@ function renderCurationGrid() {
       }
     }
     topBadges.append(leftB, rightB);
-    media.appendChild(topBadges);
-
-    if (it.checked) {
-      const bottomMeta = document.createElement("div");
+  }
+  let bottomMeta = media.querySelector(".cur-thumb-meta");
+  if (it.checked) {
+    if (!bottomMeta) {
+      bottomMeta = document.createElement("div");
       bottomMeta.className = "cur-thumb-meta";
-      const sEl = document.createElement("span");
-      const scoreTag = it.target_score > 0 ? ` ★${it.target_score}` : "";
-      sEl.textContent = it.skip ? it.skip.slice(0, 8) : `S:${it.sharpness}${scoreTag}`;
-      const rEl = document.createElement("span");
-      rEl.textContent = it.res_group_count > 1 ? `×${it.res_group_count}` : `${it.w}×${it.h}`;
-      bottomMeta.append(sEl, rEl);
       media.appendChild(bottomMeta);
     }
+    bottomMeta.innerHTML = "";
+    const sEl = document.createElement("span");
+    const scoreTag = it.target_score > 0 ? ` ★${it.target_score}` : "";
+    sEl.textContent = it.skip ? it.skip.slice(0, 8) : `S:${it.sharpness}${scoreTag}`;
+    const rEl = document.createElement("span");
+    rEl.textContent = it.res_group_count > 1 ? `×${it.res_group_count}` : `${it.w}×${it.h}`;
+    bottomMeta.append(sEl, rEl);
+  } else if (bottomMeta) {
+    bottomMeta.remove();
+  }
+}
+
+function renderCurationGrid(options = {}) {
+  const { preserveScroll = false } = options;
+  computeCurationFiltered();
+  const c = state.curation;
+  const grid = $("curThumbGrid");
+  const prevScrollTop = preserveScroll ? grid.scrollTop : 0;
+
+  if (!c.filtered.length) {
+    grid.innerHTML = `<div class="empty-hint">${c.items.length ? t("cur.noMatch") : t("cur.emptyFolder")}</div>`;
+    updateCurationNavIndicator();
+    return;
+  }
+
+  // Fast path: update badges/meta in place when folder and card sequence match so polling
+  // never tears down <img> nodes or interrupts wheel scrolling.
+  const curFolderKey = state.folder || "";
+  const existingCards = grid.querySelectorAll(":scope > .thumb-card");
+  if (
+    grid.dataset.folder === curFolderKey &&
+    existingCards.length === c.filtered.length &&
+    c.filtered.every((it, i) => existingCards[i].dataset.curPath === it.rel_path)
+  ) {
+    c.filtered.forEach((it, i) => updateCurationCardInPlace(existingCards[i], it, c.selectedPath));
+    if (preserveScroll) grid.scrollTop = prevScrollTop;
+    updateCurationNavIndicator();
+    return;
+  }
+
+  grid.innerHTML = "";
+  grid.dataset.folder = curFolderKey;
+  const frag = document.createDocumentFragment();
+  c.filtered.forEach((it) => {
+    const card = document.createElement("div");
+    card.className = `thumb-card${it.rel_path === c.selectedPath ? " active" : ""}`;
+    card.dataset.curPath = it.rel_path;
+
+    const media = document.createElement("div");
+    media.className = "thumb-media";
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
+    img.alt = it.name;
+    media.appendChild(img);
+
+    const topBadges = document.createElement("div");
+    topBadges.className = "cur-thumb-badges";
+    media.appendChild(topBadges);
 
     const footer = document.createElement("div");
     footer.className = "thumb-footer";
@@ -1279,10 +1443,12 @@ function renderCurationGrid() {
     footer.appendChild(name);
 
     card.append(media, footer);
+    updateCurationCardInPlace(card, it, c.selectedPath);
     card.addEventListener("click", () => selectCurationImage(it.rel_path));
     frag.appendChild(card);
   });
   grid.appendChild(frag);
+  if (preserveScroll) grid.scrollTop = prevScrollTop;
   updateCurationNavIndicator();
 }
 
@@ -1308,8 +1474,16 @@ function selectCurationImage(relPath, options = {}) {
   $("curCurrentFileName").textContent = it.name;
   $("curCurrentFileMeta").textContent = `${it.w || "?"}×${it.h || "?"}  ·  ${it.rel_path}`;
   const img = $("curPreviewImg");
-  img.classList.remove("hidden", "zoomed");
-  img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  const isSameImage =
+    img.dataset.loadedFolder === state.folder &&
+    img.dataset.loadedPath === relPath &&
+    !img.classList.contains("hidden");
+  if (!isSameImage) {
+    img.classList.remove("hidden", "zoomed");
+    img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+    img.dataset.loadedFolder = state.folder || "";
+    img.dataset.loadedPath = relPath;
+  }
   const hint = $("curImageStage").querySelector(".empty-hint");
   if (hint) hint.classList.add("hidden");
 
@@ -2218,6 +2392,7 @@ async function savePresetFromEditor() {
     $("quickPresetSelect").value = res.preset.id;
     $("batchPresetSelect").value = res.preset.id;
     syncBatchPresetFields();
+    saveBatchPrefs({ preset_id: res.preset.id, system_prompt: "", system_prompt_custom: false });
     selectPresetInEditor(res.preset.id);
     toast(t("toast.presetSaved", { name: res.preset.name }));
   } catch (err) {
