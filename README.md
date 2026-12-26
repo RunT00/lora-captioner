@@ -99,8 +99,8 @@ python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
 # Write metadata in place (add --use-vlm to inspect sample images + captions via config.local.json)
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --apply
-# Optional: pass --workspace to auto-extract config, steps/epochs, and samples from OneTrainer
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
+# Optional: OneTrainer workspace (+ local VLM summary; auto-reads config, step/epoch, concepts & samples/)
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
 # Legacy standalone CLI screening (optional dependency: opencv-python, numpy, requests)
 pip install -e ".[filter]"
