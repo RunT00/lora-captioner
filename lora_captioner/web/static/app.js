@@ -381,6 +381,30 @@ async function openFolder(folderPath, options = {}) {
   }
 }
 
+async function refreshCurrentFolder() {
+  if (!state.folder) {
+    await openFolder();
+    return;
+  }
+  if (Boolean($("recursiveCheck").checked) !== Boolean(state.recursive)) {
+    await openFolder(state.folder);
+    return;
+  }
+  const btn = $("refreshFolderBtn");
+  if (btn) btn.disabled = true;
+  try {
+    await refreshDataset();
+    if (state.mode === "curation") {
+      await loadCurationForCurrentFolder();
+    } else {
+      state.curation.loaded = false;
+    }
+    toast(t("toast.refreshedFolder", { n: state.items.length }));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function refreshDataset() {
   if (!state.folder) return;
   try {
@@ -728,6 +752,7 @@ function closeModal(id) { $(id).classList.add("hidden"); }
 
 function wireEvents() {
   $("openFolderBtn").addEventListener("click", () => openFolder());
+  $("refreshFolderBtn").addEventListener("click", () => refreshCurrentFolder());
   $("folderInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") openFolder();
   });
