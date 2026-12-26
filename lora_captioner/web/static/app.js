@@ -277,10 +277,66 @@ function replaceItemInState(updated) {
   }
 }
 
-async function openFolder(folderPath) {
+const WORKSPACE_PREFS_STORAGE_KEY = "lora_captioner.workspace_prefs";
+
+function loadWorkspacePrefs() {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveWorkspacePrefs(patch = {}) {
+  try {
+    const cur = loadWorkspacePrefs();
+    const next = Object.assign({}, cur, patch);
+    if (!next.curationCsvByFolder || typeof next.curationCsvByFolder !== "object") {
+      next.curationCsvByFolder = {};
+    }
+    localStorage.setItem(WORKSPACE_PREFS_STORAGE_KEY, JSON.stringify(next));
+  } catch (_) {
+    // Ignore storage errors.
+  }
+}
+
+function rememberCurationCsv(folderPath, csvPath) {
+  if (!folderPath || !csvPath) return;
+  const cur = loadWorkspacePrefs();
+  const map = (cur.curationCsvByFolder && typeof cur.curationCsvByFolder === "object")
+    ? Object.assign({}, cur.curationCsvByFolder)
+    : {};
+  map[normalizeLoraKey(folderPath)] = csvPath;
+  saveWorkspacePrefs({ curationCsvByFolder: map });
+}
+
+async function loadCurationForCurrentFolder() {
+  if (!state.folder) return;
+  const wsPrefs = loadWorkspacePrefs();
+  const savedCsv = wsPrefs.curationCsvByFolder && wsPrefs.curationCsvByFolder[normalizeLoraKey(state.folder)];
+  if (savedCsv) {
+    try {
+      const snap = await api("/api/curation/load-csv", {
+        method: "POST",
+        body: JSON.stringify({ csv_path: savedCsv }),
+      });
+      applyCurationSnapshot(snap);
+      return;
+    } catch (_) {
+      // Fall back to default curation state if CSV no longer exists.
+    }
+  }
+  await loadCurationState();
+}
+
+async function openFolder(folderPath, options = {}) {
+  const { silent = false } = options;
   const target = (folderPath ?? $("folderInput").value).trim();
   if (!target) {
-    toast(t("toast.enterFolder"), "err");
+    if (!silent) toast(t("toast.enterFolder"), "err");
     return;
   }
   try {
@@ -298,6 +354,11 @@ async function openFolder(folderPath) {
     state.selectedPath = null;
     state.dirty = false;
     $("folderInput").value = data.folder;
+    saveWorkspacePrefs({
+      folder: data.folder,
+      recursive: Boolean(data.recursive),
+      triggerWord: $("activeTriggerInput").value.trim(),
+    });
     updateRecentFolders(data.recent_folders);
     renderThumbGrid();
     if (state.filtered.length) {
@@ -309,14 +370,14 @@ async function openFolder(folderPath) {
       $("captionTextarea").value = "";
       updateCharCount();
     }
-    toast(t("toast.openedFolder", { n: data.total }));
+    if (!silent) toast(t("toast.openedFolder", { n: data.total }));
     if (state.mode === "curation") {
-      await loadCurationState();
+      await loadCurationForCurrentFolder();
     } else {
       state.curation.loaded = false;
     }
   } catch (err) {
-    toast(err.message, "err");
+    if (!silent) toast(err.message, "err");
   }
 }
 
@@ -714,7 +775,13 @@ function wireEvents() {
     }
   });
 
-  $("activeTriggerInput").addEventListener("change", () => refreshDataset());
+  $("activeTriggerInput").addEventListener("input", () => {
+    saveWorkspacePrefs({ triggerWord: $("activeTriggerInput").value.trim() });
+  });
+  $("activeTriggerInput").addEventListener("change", () => {
+    saveWorkspacePrefs({ triggerWord: $("activeTriggerInput").value.trim() });
+    refreshDataset();
+  });
 
   $("revertBtn").addEventListener("click", () => {
     const item = getSelectedItem();
@@ -882,7 +949,7 @@ function setMode(mode, options = {}) {
   const folderBar = document.querySelector(".folder-bar");
   if (folderBar) folderBar.classList.toggle("hidden", state.mode === "metadata");
   if (load && state.mode === "curation" && state.folder) {
-    loadCurationState();
+    loadCurationForCurrentFolder();
   }
 }
 
@@ -1599,6 +1666,7 @@ async function startCurationJob(onlyRelPaths = null) {
       state.config.curation_sharp_threshold = payload.sharp_threshold;
       state.config.curation_disable_reasoning = payload.disable_reasoning;
     }
+    if (state.folder && payload.csv_path) rememberCurationCsv(state.folder, payload.csv_path);
     closeModal("curationRunModal");
     state.activeJobKind = "curation";
     showJobBanner(job);
@@ -1800,6 +1868,7 @@ function wireCurationEvents() {
         }),
       });
       applyCurationSnapshot(snap);
+      if (state.folder && snap.csv_path) rememberCurationCsv(state.folder, snap.csv_path);
       const restored = applyMetaToForm(snap.meta);
       if (restored) {
         await persistCurationPrefs();
@@ -2751,10 +2820,18 @@ async function init() {
     populatePresetSelects();
     populateCurationPresetSelect();
     updateRecentFolders(data.config.recent_folders);
+    const wsPrefs = loadWorkspacePrefs();
+    if (typeof wsPrefs.triggerWord === "string" && wsPrefs.triggerWord) {
+      $("activeTriggerInput").value = wsPrefs.triggerWord;
+    }
     if (data.folder) {
       $("folderInput").value = data.folder;
       $("recursiveCheck").checked = Boolean(data.recursive);
       await openFolder(data.folder);
+    } else if (typeof wsPrefs.folder === "string" && wsPrefs.folder.trim()) {
+      $("folderInput").value = wsPrefs.folder;
+      $("recursiveCheck").checked = Boolean(wsPrefs.recursive);
+      await openFolder(wsPrefs.folder, { silent: true });
     }
     if (data.job) {
       showJobBanner(data.job);
