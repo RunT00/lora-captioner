@@ -9,7 +9,7 @@
 - **纯本地、无 Docker 挂载**：直接读取本地图片文件夹，筛选/打标期间原图严格只读，仅原子写入同名 `.txt`（临时文件 + `os.replace`）。
 - **一图一请求无状态调用**：支持 Ollama / LM Studio / vLLM / llama.cpp 等所有 OpenAI 兼容 Vision API，避免上下文污染、串标与长对话超时。
 - **内置网页筛选工作台（免 OpenCV）**：在浏览器中直接完成 EXIF 感知锐度计算与可断点续跑的 VLM 结构化质检，支持按主题独立绑定 CSV + `.selection.json` + `.meta.json` 报告元信息、保存可复用筛选标准模板、景别 × 角度矩阵筛选、批量标记、分层抽取 `Val`、一键导出 `train/` / `val/` 或按分组桶导出（`copy` / `hardlink`），以及同步清理 `.txt` / CSV / 标记的安全删图。
-- **中 / 英双语界面 (`zh-CN` / `en`)**：右上角 `EN / 中` 按钮一键切换，默认跟随浏览器语言并保存在 `localStorage`。
+- **中 / 英双语界面 (`zh-CN` / `en`)**：点击左上角品牌名旁的 `EN / 中` 标签一键切换，默认跟随浏览器语言并保存在 `localStorage`。
 - **Trigger Word 硬拼接**：由 Python 统一校验去重并在开头强制插入（支持 `prefix` / `placeholder` / `none` 模式），不靠模型“记住”触发词。
 - **针对 Krea 2 与 MOSS-Image 调优的自然语言预设**：
   - `krea2_action` / `krea2_character` / `krea2_style` / `krea2_object`
@@ -53,7 +53,7 @@ python -m lora_captioner serve "D:\datasets\my_lora" --open
 ```
 
 默认仅监听 `127.0.0.1:7868`。进入界面后：
-1. 点击右上角 **设置**，填好本地 VLM 的 API URL（如 `http://127.0.0.1:11434/v1`），点 **探测** 选择视觉模型并保存；可用右上角 **EN / 中** 切换界面语言。
+1. 点击右上角 **设置**，填好本地 VLM 的 API URL（如 `http://127.0.0.1:11434/v1`），点 **探测** 选择视觉模型并保存；可用左上角品牌旁的 **EN / 中** 切换界面语言。
 2. 粘贴图片文件夹路径（或点 **浏览**），点击 **打开**。
 3. 在顶部切换 **打标画廊** / **筛选工作台**：
    - **筛选工作台**：点击 **开始质检 / CSV** 跑锐度 + VLM 结构化质检（支持保存标准模板、底表 CSV 跳过硬伤图），用快捷键逐张标记（`T` Train · `V` Val · `S` Skip · `←/→` 切图），支持景别 × 角度矩阵筛选与分层抽 `Val`，最后点 **导出数据集 / 分桶** 生成 `train/` 与 `val/`（或按分桶导出文件夹）并一键切回打标。
@@ -112,7 +112,9 @@ python curation/build_review_gallery.py --csv ./datasets/reports/curation_report
 
 ## 自定义预设
 
-将 `presets.example.json` 复制为 `presets.local.json`（已被 `.gitignore` 忽略），按 JSON 数组格式添加你的专属预设即可。若 `id` 与内置预设相同，将优先使用本地定义。
+你可以直接在网页工作台中新建、复制、编辑或删除自定义预设：在 **批量打标** 弹窗点击 **存为新预设**，或打开 **设置 → 自定义预设**。改动会原子写入 `presets.local.json`（已被 `.gitignore` 忽略），CLI 与网页端共用同一份配置。
+
+也可以手动将 `presets.example.json` 复制为 `presets.local.json` 编辑。若 `id` 与内置预设相同，将优先使用本地覆盖（删除覆盖后会自动恢复内置默认）。
 
 ## 目录结构
 

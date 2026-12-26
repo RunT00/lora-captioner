@@ -13,6 +13,7 @@ const state = {
   jobTimer: null,
   curJobTimer: null,
   activeJobKind: "caption",
+  selectedPresetEditorId: "",
   seenUpdatesCount: 0,
   curation: {
     loaded: false,
@@ -727,6 +728,7 @@ function wireEvents() {
     openModal("batchModal");
   });
   $("batchPresetSelect").addEventListener("change", syncBatchPresetFields);
+  $("batchSavePresetBtn").addEventListener("click", openPresetEditorFromBatch);
   $("startBatchBtn").addEventListener("click", startBatchJob);
   $("cancelJobBtn").addEventListener("click", async () => {
     const endpoint = state.activeJobKind === "curation" ? "/api/curation/cancel" : "/api/jobs/cancel";
@@ -759,8 +761,21 @@ function wireEvents() {
   // Settings modal
   $("openSettingsModalBtn").addEventListener("click", () => {
     loadSettingsIntoForm();
+    setSettingsTab("cfgVlmPane");
+    renderPresetList();
+    if (state.presets.length) {
+      const defId = state.selectedPresetEditorId || (state.config && state.config.default_preset) || state.presets[0].id;
+      selectPresetInEditor(defId);
+    }
     openModal("settingsModal");
   });
+  document.querySelectorAll("#settingsModal [data-settings-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => setSettingsTab(btn.dataset.settingsTab));
+  });
+  $("presetNewBtn").addEventListener("click", startNewPresetDraft);
+  $("pmDuplicateBtn").addEventListener("click", duplicateCurrentPresetDraft);
+  $("pmSaveBtn").addEventListener("click", savePresetFromEditor);
+  $("pmDeleteBtn").addEventListener("click", deletePresetFromEditor);
   $("fetchModelsBtn").addEventListener("click", fetchModels);
   $("saveSettingsBtn").addEventListener("click", saveSettings);
 
@@ -1894,9 +1909,195 @@ function renderExportBucketsChecklist() {
   });
 }
 
+function setSettingsTab(tabId) {
+  document.querySelectorAll("#settingsModal [data-settings-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.settingsTab === tabId);
+  });
+  $("cfgVlmPane").classList.toggle("hidden", tabId !== "cfgVlmPane");
+  $("cfgPresetsPane").classList.toggle("hidden", tabId !== "cfgPresetsPane");
+  $("saveSettingsBtn").classList.toggle("hidden", tabId !== "cfgVlmPane");
+}
+
+function makeUniquePresetId(baseId) {
+  const cleanBase = String(baseId || "custom_preset").replace(/[^A-Za-z0-9_-]/g, "_").replace(/^[^A-Za-z0-9]+/, "") || "custom_preset";
+  const taken = new Set(state.presets.map((p) => p.id.toLowerCase()));
+  let cand = `${cleanBase}_custom`.slice(0, 64);
+  if (!taken.has(cand.toLowerCase())) return cand;
+  let i = 2;
+  while (taken.has(`${cleanBase}_custom_${i}`.toLowerCase())) i++;
+  return `${cleanBase}_custom_${i}`.slice(0, 64);
+}
+
+function renderPresetList() {
+  const box = $("presetListBox");
+  if (!box) return;
+  box.innerHTML = "";
+  state.presets.forEach((p) => {
+    const src = p.source || "builtin";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `preset-item${p.id === state.selectedPresetEditorId ? " active" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "preset-item-top";
+    const nameEl = document.createElement("span");
+    nameEl.className = "preset-item-name";
+    nameEl.textContent = i18n.presetName(p);
+    const tag = document.createElement("span");
+    tag.className = `preset-tag ${src}`;
+    tag.textContent = t(`presets.source.${src}`);
+    top.append(nameEl, tag);
+
+    const idEl = document.createElement("span");
+    idEl.className = "preset-item-id mono";
+    idEl.textContent = p.id;
+
+    btn.append(top, idEl);
+    btn.addEventListener("click", () => selectPresetInEditor(p.id));
+    box.appendChild(btn);
+  });
+}
+
+function selectPresetInEditor(presetId) {
+  const p = state.presets.find((x) => x.id === presetId);
+  if (!p) return;
+  state.selectedPresetEditorId = p.id;
+  const src = p.source || "builtin";
+  $("pmId").value = p.id;
+  $("pmName").value = i18n.presetName(p);
+  $("pmFamily").value = p.model_family || "general";
+  $("pmCategory").value = p.category || "general";
+  $("pmDescription").value = i18n.presetDesc(p);
+  $("pmSystemPrompt").value = p.system_prompt || "";
+  $("pmUserPrompt").value = p.user_prompt || "";
+
+  $("pmReadonlyHint").classList.toggle("hidden", src !== "builtin");
+  const delBtn = $("pmDeleteBtn");
+  if (src === "custom") {
+    delBtn.classList.remove("hidden");
+    delBtn.textContent = t("presets.delete");
+  } else if (src === "override") {
+    delBtn.classList.remove("hidden");
+    delBtn.textContent = t("presets.restore");
+  } else {
+    delBtn.classList.add("hidden");
+  }
+  renderPresetList();
+}
+
+function startNewPresetDraft() {
+  state.selectedPresetEditorId = "";
+  $("pmId").value = makeUniquePresetId("my_preset");
+  $("pmName").value = "";
+  $("pmFamily").value = "general";
+  $("pmCategory").value = "general";
+  $("pmDescription").value = "";
+  $("pmSystemPrompt").value = "";
+  $("pmUserPrompt").value = "";
+  $("pmReadonlyHint").classList.add("hidden");
+  $("pmDeleteBtn").classList.add("hidden");
+  renderPresetList();
+  $("pmName").focus();
+}
+
+function duplicateCurrentPresetDraft() {
+  const curId = $("pmId").value.trim() || "custom";
+  const curName = $("pmName").value.trim() || curId;
+  state.selectedPresetEditorId = "";
+  $("pmId").value = makeUniquePresetId(curId);
+  $("pmName").value = `${curName} (Custom)`;
+  $("pmReadonlyHint").classList.add("hidden");
+  $("pmDeleteBtn").classList.add("hidden");
+  renderPresetList();
+  $("pmName").focus();
+}
+
+function openPresetEditorFromBatch() {
+  const base = getPresetById($("batchPresetSelect").value);
+  const editedSys = $("batchSystemPrompt").value.trim();
+  closeModal("batchModal");
+  loadSettingsIntoForm();
+  setSettingsTab("cfgPresetsPane");
+  state.selectedPresetEditorId = "";
+  $("pmId").value = makeUniquePresetId(base ? base.id : "custom");
+  $("pmName").value = base ? `${i18n.presetName(base)} (Custom)` : "";
+  $("pmFamily").value = (base && base.model_family) || "general";
+  $("pmCategory").value = (base && base.category) || "general";
+  $("pmDescription").value = base ? i18n.presetDesc(base) : "";
+  $("pmSystemPrompt").value = editedSys || (base ? base.system_prompt : "");
+  $("pmUserPrompt").value = (base && base.user_prompt) || "";
+  $("pmReadonlyHint").classList.add("hidden");
+  $("pmDeleteBtn").classList.add("hidden");
+  renderPresetList();
+  openModal("settingsModal");
+  $("pmName").focus();
+}
+
+async function savePresetFromEditor() {
+  const payload = {
+    id: $("pmId").value.trim(),
+    name: $("pmName").value.trim(),
+    model_family: $("pmFamily").value,
+    category: $("pmCategory").value,
+    style: "natural",
+    description: $("pmDescription").value.trim(),
+    system_prompt: $("pmSystemPrompt").value.trim(),
+    user_prompt: $("pmUserPrompt").value.trim(),
+  };
+  try {
+    const res = await api("/api/presets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.presets = res.presets || [];
+    state.selectedPresetEditorId = res.preset.id;
+    populatePresetSelects();
+    $("quickPresetSelect").value = res.preset.id;
+    $("batchPresetSelect").value = res.preset.id;
+    syncBatchPresetFields();
+    selectPresetInEditor(res.preset.id);
+    toast(t("toast.presetSaved", { name: res.preset.name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function deletePresetFromEditor() {
+  const targetId = state.selectedPresetEditorId || $("pmId").value.trim();
+  const p = state.presets.find((x) => x.id === targetId);
+  if (!p) return;
+  const isOverride = p.source === "override";
+  const msg = isOverride
+    ? t("confirm.restorePreset", { id: p.id })
+    : t("confirm.deletePreset", { name: p.name, id: p.id });
+  if (!confirm(msg)) return;
+  try {
+    const res = await api(`/api/presets/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+    state.presets = res.presets || [];
+    populatePresetSelects();
+    toast(
+      res.outcome === "restored_builtin"
+        ? t("toast.presetRestored", { id: p.id })
+        : t("toast.presetDeleted", { id: p.id })
+    );
+    const next = state.presets.find((x) => x.id === p.id) || state.presets[0];
+    if (next) selectPresetInEditor(next.id);
+    else startNewPresetDraft();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
 function rerenderForLanguage() {
   populatePresetSelects();
   populateCurationPresetSelect();
+  renderPresetList();
+  if (state.selectedPresetEditorId && state.presets.some((x) => x.id === state.selectedPresetEditorId)) {
+    const delBtn = $("pmDeleteBtn");
+    const cur = state.presets.find((x) => x.id === state.selectedPresetEditorId);
+    if (cur && cur.source === "custom") delBtn.textContent = t("presets.delete");
+    else if (cur && cur.source === "override") delBtn.textContent = t("presets.restore");
+  }
   renderSavedPromptsSelect();
   updateCurMetaHint();
   if (state.config) {

@@ -49,7 +49,12 @@ from ..image_utils import (
     resolve_safe_path,
     scan_images,
 )
-from ..presets import list_presets
+from ..presets import (
+    LOCAL_PRESETS_PATH,
+    delete_local_preset,
+    list_presets_with_meta,
+    upsert_local_preset,
+)
 from ..text_utils import (
     ISSUE_LABELS,
     bulk_edit_captions,
@@ -101,8 +106,14 @@ class JobState:
 
 
 class WorkspaceState:
-    def __init__(self, config_path: Optional[Path] = None, initial_folder: str = "") -> None:
+    def __init__(
+        self,
+        config_path: Optional[Path] = None,
+        initial_folder: str = "",
+        presets_path: Optional[Path] = None,
+    ) -> None:
         self.config_path = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
+        self.presets_path = Path(presets_path) if presets_path else LOCAL_PRESETS_PATH
         self.cfg: AppConfig = load_config(self.config_path)
         self.folder: Optional[Path] = None
         self.recursive: bool = False
@@ -242,6 +253,17 @@ class CurationExportBucketsBody(BaseModel):
     only_buckets: Optional[List[str]] = None
 
 
+class UpsertPresetBody(BaseModel):
+    id: str
+    name: str
+    model_family: str = "general"
+    category: str = "general"
+    style: str = "natural"
+    description: str = ""
+    system_prompt: str
+    user_prompt: str = ""
+
+
 class DeleteImageBody(BaseModel):
     rel_path: str
     delete_sidecar: bool = True
@@ -274,8 +296,13 @@ def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> D
 def create_app(
     config_path: Optional[Path] = None,
     initial_folder: str = "",
+    presets_path: Optional[Path] = None,
 ) -> FastAPI:
-    state = WorkspaceState(config_path=config_path, initial_folder=initial_folder)
+    state = WorkspaceState(
+        config_path=config_path,
+        initial_folder=initial_folder,
+        presets_path=presets_path,
+    )
     app = FastAPI(title="LoRA Captioner", version=__version__)
 
     @app.get("/api/bootstrap")
@@ -283,12 +310,43 @@ def create_app(
         return {
             "version": __version__,
             "config": state.cfg.to_public_dict(),
-            "presets": [p.to_dict() for p in list_presets()],
+            "presets": list_presets_with_meta(state.presets_path),
             "curation_presets": CURATION_PRESETS,
             "folder": str(state.folder) if state.folder else "",
             "recursive": state.recursive,
             "job": state.job.to_dict() if state.job else None,
             "curation_job": state.curation_job.to_dict() if state.curation_job else None,
+        }
+
+    @app.get("/api/presets")
+    def api_list_presets() -> Dict[str, Any]:
+        return {"presets": list_presets_with_meta(state.presets_path)}
+
+    @app.post("/api/presets")
+    def api_upsert_preset(body: UpsertPresetBody) -> Dict[str, Any]:
+        try:
+            saved = upsert_local_preset(body.model_dump(), extra_path=state.presets_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "preset": saved.to_dict(),
+            "presets": list_presets_with_meta(state.presets_path),
+        }
+
+    @app.delete("/api/presets/{preset_id}")
+    def api_delete_preset(preset_id: str) -> Dict[str, Any]:
+        try:
+            outcome = delete_local_preset(preset_id, extra_path=state.presets_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if outcome == "deleted" and state.cfg.default_preset == preset_id:
+            state.cfg.default_preset = "krea2_character"
+            save_config(state.cfg, state.config_path)
+        return {
+            "outcome": outcome,
+            "presets": list_presets_with_meta(state.presets_path),
         }
 
     @app.get("/api/config")
@@ -494,7 +552,7 @@ def create_app(
             skip_existing=False,
         )
         try:
-            sys_p, usr_p = resolve_prompts(opts)
+            sys_p, usr_p = resolve_prompts(opts, presets_path=state.presets_path)
         except KeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -583,6 +641,7 @@ def create_app(
                     progress_cb=_progress,
                     cancel_event=job.cancel_event,
                     images=images,
+                    presets_path=state.presets_path,
                 )
                 with state.lock:
                     job.status = "cancelled" if job.cancel_event.is_set() else "done"

@@ -248,7 +248,10 @@
         <div class="form-grid">
           <label class="field">
             <span data-i18n="batch.preset">打标预设</span>
-            <select id="batchPresetSelect"></select>
+            <div class="input-with-btn">
+              <select id="batchPresetSelect" class="flex-1"></select>
+              <button id="batchSavePresetBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="batch.saveAsPreset" data-i18n-title="batch.saveAsPresetTitle">存为新预设</button>
+            </div>
             <small id="batchPresetDesc" class="muted"></small>
           </label>
           <label class="field">
@@ -350,53 +353,118 @@
 
   <!-- Settings Modal -->
   <div id="settingsModal" class="modal hidden">
-    <div class="modal-card modal-lg">
+    <div class="modal-card modal-xl">
       <div class="modal-header">
         <h3 data-i18n="settings.title">VLM 接口与默认设置</h3>
         <button class="icon-close" data-close="settingsModal">×</button>
       </div>
       <div class="modal-body">
-        <div class="form-grid">
-          <label class="field">
-            <span data-i18n="settings.apiUrl">API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）</span>
-            <input id="cfgApiUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.apiKey">API Key（本地一般填 EMPTY）</span>
-            <input id="cfgApiKey" type="password" autocomplete="off" placeholder="EMPTY" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.model">模型名（Model ID）</span>
-            <div class="input-with-btn">
-              <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" data-i18n-placeholder="settings.modelPlaceholder" list="modelsDatalist" />
-              <datalist id="modelsDatalist"></datalist>
-              <button id="fetchModelsBtn" class="btn btn-ghost btn-sm" data-i18n="settings.detect">探测</button>
+        <div class="subtabs">
+          <button class="subtab active" data-settings-tab="cfgVlmPane" data-i18n="settings.tabVlm">VLM 接口</button>
+          <button class="subtab" data-settings-tab="cfgPresetsPane" data-i18n="settings.tabPresets">自定义预设</button>
+        </div>
+
+        <div id="cfgVlmPane" class="subpane">
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="settings.apiUrl">API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）</span>
+              <input id="cfgApiUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.apiKey">API Key（本地一般填 EMPTY）</span>
+              <input id="cfgApiKey" type="password" autocomplete="off" placeholder="EMPTY" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.model">模型名（Model ID）</span>
+              <div class="input-with-btn">
+                <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" data-i18n-placeholder="settings.modelPlaceholder" list="modelsDatalist" />
+                <datalist id="modelsDatalist"></datalist>
+                <button id="fetchModelsBtn" class="btn btn-ghost btn-sm" data-i18n="settings.detect">探测</button>
+              </div>
+            </label>
+            <label class="field">
+              <span data-i18n="settings.defaultPreset">默认预设</span>
+              <select id="cfgDefaultPreset"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="settings.maxSide">送检图最长边 px（0=原图，原文件永不修改）</span>
+              <input id="cfgMaxSide" type="number" min="0" step="64" value="1024" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.concurrency">默认并发数</span>
+              <input id="cfgConcurrency" type="number" min="1" max="16" value="1" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.temperature">Temperature</span>
+              <input id="cfgTemperature" type="number" min="0" max="2" step="0.05" value="0.2" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.maxTokens">Max Tokens</span>
+              <input id="cfgMaxTokens" type="number" min="64" max="16384" step="128" value="2048" />
+            </label>
+            <label class="field">
+              <span data-i18n="settings.timeout">超时秒数</span>
+              <input id="cfgTimeout" type="number" min="5" max="600" value="120" />
+            </label>
+          </div>
+        </div>
+
+        <div id="cfgPresetsPane" class="subpane hidden">
+          <div class="row-between">
+            <span class="muted" style="font-size:12px;" data-i18n="presets.hint">写入项目根目录 presets.local.json（已加入 .gitignore），CLI 与网页端共用。</span>
+            <button id="presetNewBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="presets.new">+ 新建</button>
+          </div>
+          <div class="preset-manager">
+            <div id="presetListBox" class="preset-list"></div>
+            <div class="preset-form">
+              <div class="form-grid">
+                <label class="field">
+                  <span data-i18n="presets.id">Preset ID（字母/数字/_/-）</span>
+                  <input id="pmId" type="text" placeholder="如 my_style_custom" data-i18n-placeholder="presets.idPlaceholder" />
+                </label>
+                <label class="field">
+                  <span data-i18n="presets.name">显示名称</span>
+                  <input id="pmName" type="text" placeholder="如 自定义 · 胶片人像" data-i18n-placeholder="presets.namePlaceholder" />
+                </label>
+                <label class="field">
+                  <span data-i18n="presets.family">底模系列</span>
+                  <select id="pmFamily">
+                    <option value="krea2">krea2</option>
+                    <option value="moss_image">moss_image</option>
+                    <option value="general">general</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span data-i18n="presets.category">类别</span>
+                  <select id="pmCategory">
+                    <option value="character">character</option>
+                    <option value="action">action</option>
+                    <option value="style">style</option>
+                    <option value="object">object</option>
+                    <option value="general">general</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span data-i18n="presets.description">简短说明（可选）</span>
+                <input id="pmDescription" type="text" />
+              </label>
+              <label class="field">
+                <span data-i18n="presets.systemPrompt">System Prompt</span>
+                <textarea id="pmSystemPrompt" rows="5"></textarea>
+              </label>
+              <label class="field">
+                <span data-i18n="presets.userPrompt">User Prompt（留空使用默认）</span>
+                <textarea id="pmUserPrompt" rows="2"></textarea>
+              </label>
+              <div id="pmReadonlyHint" class="muted hidden" style="font-size:11px;" data-i18n="presets.builtinReadonly">内置预设只读；点击「复制为自定义」可基于它创建新预设，或手动保留相同 ID 进行覆盖。</div>
+              <div class="row-gap" style="justify-content:flex-end;">
+                <button id="pmDeleteBtn" class="btn btn-danger-outline btn-sm hidden" type="button" data-i18n="presets.delete">删除预设</button>
+                <button id="pmDuplicateBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="presets.duplicate">复制为自定义</button>
+                <button id="pmSaveBtn" class="btn btn-primary btn-sm" type="button" data-i18n="presets.save">保存预设</button>
+              </div>
             </div>
-          </label>
-          <label class="field">
-            <span data-i18n="settings.defaultPreset">默认预设</span>
-            <select id="cfgDefaultPreset"></select>
-          </label>
-          <label class="field">
-            <span data-i18n="settings.maxSide">送检图最长边 px（0=原图，原文件永不修改）</span>
-            <input id="cfgMaxSide" type="number" min="0" step="64" value="1024" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.concurrency">默认并发数</span>
-            <input id="cfgConcurrency" type="number" min="1" max="16" value="1" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.temperature">Temperature</span>
-            <input id="cfgTemperature" type="number" min="0" max="2" step="0.05" value="0.2" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.maxTokens">Max Tokens</span>
-            <input id="cfgMaxTokens" type="number" min="64" max="16384" step="128" value="2048" />
-          </label>
-          <label class="field">
-            <span data-i18n="settings.timeout">超时秒数</span>
-            <input id="cfgTimeout" type="number" min="5" max="600" value="120" />
-          </label>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

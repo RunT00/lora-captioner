@@ -565,6 +565,79 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(snap["meta"]["preset_id"], "custom")
             self.assertEqual(snap["meta"]["extra_prompt"], "keep natural lighting")
 
+    def test_local_presets_crud_and_api(self) -> None:
+        from fastapi import HTTPException
+        from lora_captioner.presets import (
+            delete_local_preset,
+            list_presets_with_meta,
+            upsert_local_preset,
+        )
+        from lora_captioner.web.app import UpsertPresetBody
+
+        with tempfile.TemporaryDirectory() as tmp:
+            presets_path = Path(tmp) / "presets.local.json"
+            cfg_path = Path(tmp) / "config.local.json"
+
+            # Reject invalid ID / empty prompt
+            with self.assertRaises(ValueError):
+                upsert_local_preset({"id": "bad id!", "name": "Bad", "system_prompt": "x"}, extra_path=presets_path)
+            with self.assertRaises(ValueError):
+                upsert_local_preset({"id": "ok_id", "name": "Empty", "system_prompt": "   "}, extra_path=presets_path)
+            # Refuse deleting pure built-in
+            with self.assertRaises(ValueError):
+                delete_local_preset("krea2_character", extra_path=presets_path)
+
+            app = create_app(config_path=cfg_path, presets_path=presets_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            # Create custom preset via API
+            created = routes[(("POST",), "/api/presets")](
+                UpsertPresetBody(
+                    id="film_portrait",
+                    name="Custom · Film Portrait",
+                    model_family="krea2",
+                    category="character",
+                    description="Warm film portrait",
+                    system_prompt="Write a natural caption.",
+                )
+            )
+            self.assertEqual(created["preset"]["id"], "film_portrait")
+            self.assertTrue(presets_path.exists())
+            by_id = {p["id"]: p for p in created["presets"]}
+            self.assertEqual(by_id["film_portrait"]["source"], "custom")
+            self.assertEqual(by_id["krea2_character"]["source"], "builtin")
+
+            # Override built-in preset locally and restore on delete
+            overridden = routes[(("POST",), "/api/presets")](
+                UpsertPresetBody(
+                    id="krea2_character",
+                    name="My Krea2 Char",
+                    system_prompt="Override system prompt.",
+                )
+            )
+            by_id2 = {p["id"]: p for p in overridden["presets"]}
+            self.assertEqual(by_id2["krea2_character"]["source"], "override")
+            self.assertEqual(by_id2["krea2_character"]["name"], "My Krea2 Char")
+
+            restored = routes[(("DELETE",), "/api/presets/{preset_id}")]("krea2_character")
+            self.assertEqual(restored["outcome"], "restored_builtin")
+            by_id3 = {p["id"]: p for p in restored["presets"]}
+            self.assertEqual(by_id3["krea2_character"]["source"], "builtin")
+
+            # Delete custom preset
+            deleted = routes[(("DELETE",), "/api/presets/{preset_id}")]("film_portrait")
+            self.assertEqual(deleted["outcome"], "deleted")
+            self.assertNotIn("film_portrait", {p["id"] for p in list_presets_with_meta(presets_path)})
+
+            # Deleting missing custom preset raises 404
+            with self.assertRaises(HTTPException) as ctx_404:
+                routes[(("DELETE",), "/api/presets/{preset_id}")]("nonexistent_preset")
+            self.assertEqual(ctx_404.exception.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

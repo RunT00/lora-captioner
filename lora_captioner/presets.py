@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCAL_PRESETS_PATH = PROJECT_ROOT / "presets.local.json"
+PRESET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+DEFAULT_USER_PROMPT = (
+    "Write a concise, accurate English natural-language caption for this image following the system instructions."
+)
 
 
 @dataclass(frozen=True)
@@ -217,35 +223,135 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
 ]
 
 
+BUILTIN_PRESET_IDS: frozenset[str] = frozenset(p.id for p in BUILTIN_PRESETS)
+
+
+def _preset_from_dict(item: Dict[str, Any]) -> CaptionPreset:
+    return CaptionPreset(
+        id=str(item["id"]).strip(),
+        name=str(item.get("name") or item["id"]).strip(),
+        model_family=str(item.get("model_family") or "general").strip() or "general",
+        category=str(item.get("category") or "general").strip() or "general",
+        style=str(item.get("style") or "natural").strip() or "natural",
+        description=str(item.get("description") or "").strip(),
+        system_prompt=str(item.get("system_prompt") or "").strip(),
+        user_prompt=str(item.get("user_prompt") or "").strip() or DEFAULT_USER_PROMPT,
+    )
+
+
+def load_local_presets(extra_path: Optional[Path] = None) -> List[CaptionPreset]:
+    """Load only user-defined/override presets from presets.local.json."""
+    path = Path(extra_path) if extra_path else LOCAL_PRESETS_PATH
+    if not path.exists():
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return []
+    if not isinstance(raw, list):
+        return []
+    items: List[CaptionPreset] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict) or not str(item.get("id") or "").strip():
+            continue
+        preset = _preset_from_dict(item)
+        if preset.id in seen:
+            items = [p for p in items if p.id != preset.id]
+        seen.add(preset.id)
+        items.append(preset)
+    return items
+
+
+def save_local_presets(presets: List[CaptionPreset], extra_path: Optional[Path] = None) -> Path:
+    """Atomically write user presets to presets.local.json."""
+    path = Path(extra_path) if extra_path else LOCAL_PRESETS_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    payload = [p.to_dict() for p in presets]
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return path
+
+
+def upsert_local_preset(data: Dict[str, Any], extra_path: Optional[Path] = None) -> CaptionPreset:
+    """Validate and create/update a preset entry in presets.local.json."""
+    preset_id = str(data.get("id") or "").strip()
+    if not PRESET_ID_RE.match(preset_id):
+        raise ValueError("Preset ID 仅支持字母、数字、下划线和连字符，且须以字母或数字开头（1-64 位）。")
+    name = str(data.get("name") or "").strip()
+    if not name:
+        raise ValueError("预设名称不能为空。")
+    system_prompt = str(data.get("system_prompt") or "").strip()
+    if not system_prompt:
+        raise ValueError("System Prompt 不能为空。")
+
+    entry = _preset_from_dict({**data, "id": preset_id, "name": name, "system_prompt": system_prompt})
+    existing = load_local_presets(extra_path)
+    updated = False
+    next_list: List[CaptionPreset] = []
+    for p in existing:
+        if p.id == preset_id:
+            next_list.append(entry)
+            updated = True
+        else:
+            next_list.append(p)
+    if not updated:
+        next_list.append(entry)
+    save_local_presets(next_list, extra_path)
+    return entry
+
+
+def delete_local_preset(preset_id: str, extra_path: Optional[Path] = None) -> str:
+    """Delete a custom/override preset entry from presets.local.json.
+
+    Returns 'restored_builtin' if deleting an override of a built-in preset, or 'deleted'.
+    """
+    target = (preset_id or "").strip()
+    existing = load_local_presets(extra_path)
+    remaining = [p for p in existing if p.id != target]
+    if len(remaining) == len(existing):
+        if target in BUILTIN_PRESET_IDS:
+            raise ValueError(f"内置预设不可删除: {target}")
+        raise KeyError(f"在 presets.local.json 中未找到预设: {target}")
+    save_local_presets(remaining, extra_path)
+    return "restored_builtin" if target in BUILTIN_PRESET_IDS else "deleted"
+
+
 def load_presets(extra_path: Optional[Path] = None) -> Dict[str, CaptionPreset]:
     presets: Dict[str, CaptionPreset] = {p.id: p for p in BUILTIN_PRESETS}
-    path = Path(extra_path) if extra_path else LOCAL_PRESETS_PATH
-    if path.exists():
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, list):
-                for item in raw:
-                    if not isinstance(item, dict) or not item.get("id"):
-                        continue
-                    preset = CaptionPreset(
-                        id=str(item["id"]).strip(),
-                        name=str(item.get("name") or item["id"]).strip(),
-                        model_family=str(item.get("model_family") or "general").strip(),
-                        category=str(item.get("category") or "general").strip(),
-                        style=str(item.get("style") or "natural").strip(),
-                        description=str(item.get("description") or "").strip(),
-                        system_prompt=str(item.get("system_prompt") or "").strip(),
-                        user_prompt=str(item.get("user_prompt") or "").strip(),
-                    )
-                    presets[preset.id] = preset
-        except Exception:
-            pass
+    for preset in load_local_presets(extra_path):
+        presets[preset.id] = preset
     return presets
 
 
 def list_presets(extra_path: Optional[Path] = None) -> List[CaptionPreset]:
     return list(load_presets(extra_path).values())
+
+
+def list_presets_with_meta(extra_path: Optional[Path] = None) -> List[Dict[str, str]]:
+    local_ids = {p.id for p in load_local_presets(extra_path)}
+    out: List[Dict[str, str]] = []
+    for p in list_presets(extra_path):
+        data = p.to_dict()
+        if p.id in local_ids:
+            data["source"] = "override" if p.id in BUILTIN_PRESET_IDS else "custom"
+        else:
+            data["source"] = "builtin"
+        out.append(data)
+    return out
 
 
 def get_preset(preset_id: str, extra_path: Optional[Path] = None) -> CaptionPreset:

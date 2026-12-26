@@ -173,6 +173,8 @@
       "batch.onlyMissing": "仅运行当前筛选为“未标/异常”的图",
       "batch.cancel": "取消",
       "batch.start": "开始批量打标",
+      "batch.saveAsPreset": "存为新预设",
+      "batch.saveAsPresetTitle": "将当前 System Prompt 保存为 presets.local.json 中的自定义预设",
 
       // Tools Modal
       "tools.title": "质检与批量词条编辑",
@@ -211,6 +213,32 @@
       "settings.timeout": "超时秒数",
       "settings.close": "关闭",
       "settings.save": "保存设置",
+      "settings.tabVlm": "VLM 接口",
+      "settings.tabPresets": "自定义预设",
+      "presets.hint": "写入项目根目录 presets.local.json（已加入 .gitignore），CLI 与网页端共用。",
+      "presets.new": "+ 新建",
+      "presets.source.builtin": "内置",
+      "presets.source.custom": "自定义",
+      "presets.source.override": "已覆盖",
+      "presets.id": "Preset ID（字母/数字/_/-）",
+      "presets.idPlaceholder": "如 my_style_custom",
+      "presets.name": "显示名称",
+      "presets.namePlaceholder": "如 自定义 · 胶片人像",
+      "presets.family": "底模系列",
+      "presets.category": "类别",
+      "presets.description": "简短说明（可选）",
+      "presets.systemPrompt": "System Prompt",
+      "presets.userPrompt": "User Prompt（留空使用默认）",
+      "presets.duplicate": "复制为自定义",
+      "presets.save": "保存预设",
+      "presets.delete": "删除预设",
+      "presets.restore": "恢复内置",
+      "presets.builtinReadonly": "内置预设只读；点击「复制为自定义」可基于它创建新预设，或手动保留相同 ID 进行覆盖。",
+      "toast.presetSaved": "已保存预设「{name}」到 presets.local.json",
+      "toast.presetDeleted": "已删除自定义预设「{id}」",
+      "toast.presetRestored": "已移除本地覆盖，恢复内置预设「{id}」",
+      "confirm.deletePreset": "确定从 presets.local.json 中删除自定义预设「{name}」({id}) 吗？",
+      "confirm.restorePreset": "确定移除「{id}」的本地覆盖并恢复内置默认内容吗？",
 
       // Curation Run Modal
       "curRun.title": "VLM 质检任务 & 报告 CSV",
@@ -475,6 +503,8 @@
       "batch.onlyMissing": "Only run on currently Empty / Issue images",
       "batch.cancel": "Cancel",
       "batch.start": "Start Batch Caption",
+      "batch.saveAsPreset": "Save as Preset",
+      "batch.saveAsPresetTitle": "Save current System Prompt as a custom preset in presets.local.json",
 
       // Tools Modal
       "tools.title": "QC & Bulk Caption Edit",
@@ -513,6 +543,32 @@
       "settings.timeout": "Timeout (sec)",
       "settings.close": "Close",
       "settings.save": "Save Settings",
+      "settings.tabVlm": "VLM API",
+      "settings.tabPresets": "Custom Presets",
+      "presets.hint": "Saved to presets.local.json (gitignored) and shared by both the CLI and Web Workbench.",
+      "presets.new": "+ New",
+      "presets.source.builtin": "Built-in",
+      "presets.source.custom": "Custom",
+      "presets.source.override": "Override",
+      "presets.id": "Preset ID (letters/digits/_/-)",
+      "presets.idPlaceholder": "e.g. my_style_custom",
+      "presets.name": "Display Name",
+      "presets.namePlaceholder": "e.g. Custom · Film Portrait",
+      "presets.family": "Model Family",
+      "presets.category": "Category",
+      "presets.description": "Description (optional)",
+      "presets.systemPrompt": "System Prompt",
+      "presets.userPrompt": "User Prompt (blank uses default)",
+      "presets.duplicate": "Duplicate as Custom",
+      "presets.save": "Save Preset",
+      "presets.delete": "Delete Preset",
+      "presets.restore": "Restore Built-in",
+      "presets.builtinReadonly": "Built-in presets are read-only; click Duplicate as Custom to create a new preset based on it, or keep the same ID to override locally.",
+      "toast.presetSaved": "Saved preset \"{name}\" to presets.local.json",
+      "toast.presetDeleted": "Deleted custom preset \"{id}\"",
+      "toast.presetRestored": "Removed local override; restored built-in \"{id}\"",
+      "confirm.deletePreset": "Delete custom preset \"{name}\" ({id}) from presets.local.json?",
+      "confirm.restorePreset": "Remove local override for \"{id}\" and restore the built-in preset?",
 
       // Curation Run Modal
       "curRun.title": "VLM QC Job & Report CSV",
@@ -746,12 +802,18 @@
 
   function presetName(preset) {
     if (!preset) return "";
+    if (preset.source === "custom" || preset.source === "override") {
+      return preset.name || preset.id;
+    }
     const loc = CAPTION_PRESET_I18N[currentLang];
     return (loc && loc[preset.id] && loc[preset.id].name) || preset.name || preset.id;
   }
 
   function presetDesc(preset) {
     if (!preset) return "";
+    if (preset.source === "custom" || preset.source === "override") {
+      return preset.description || "";
+    }
     const loc = CAPTION_PRESET_I18N[currentLang];
     return (loc && loc[preset.id] && loc[preset.id].description) || preset.description || "";
   }

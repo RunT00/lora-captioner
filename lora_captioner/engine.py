@@ -72,8 +72,8 @@ class BatchSummary:
 ProgressCallback = Callable[[ItemResult, int, int], None]
 
 
-def resolve_prompts(options: CaptionOptions) -> tuple[str, str]:
-    preset = get_preset(options.preset_id)
+def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None) -> tuple[str, str]:
+    preset = get_preset(options.preset_id, extra_path=presets_path)
     system_prompt = (options.system_prompt or preset.system_prompt).strip()
     user_prompt = (options.user_prompt or preset.user_prompt).strip()
     extra = (options.extra_instructions or "").strip()
@@ -159,11 +159,12 @@ def run_batch(
     progress_cb: Optional[ProgressCallback] = None,
     cancel_event: Optional[threading.Event] = None,
     images: Optional[Sequence[Path]] = None,
+    presets_path: Optional[Path] = None,
 ) -> BatchSummary:
     """Run stateless per-image captioning over a folder (with optional concurrency and cancel)."""
     t_start = time.monotonic()
     root = Path(options.folder).expanduser().resolve()
-    system_prompt, user_prompt = resolve_prompts(options)
+    system_prompt, user_prompt = resolve_prompts(options, presets_path=presets_path)
 
     target_images = list(images) if images is not None else scan_images(root, recursive=options.recursive)
     if options.only_rel_paths is not None:
