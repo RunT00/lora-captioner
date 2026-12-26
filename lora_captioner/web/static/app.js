@@ -979,8 +979,11 @@ function setMode(mode, options = {}) {
   }
 }
 
-function applyCurationSnapshot(snap) {
+function applyCurationSnapshot(snap, options = {}) {
+  const { preserveScroll = false } = options;
   const c = state.curation;
+  const grid = $("curThumbGrid");
+  const prevScrollTop = (preserveScroll && grid) ? grid.scrollTop : 0;
   c.loaded = true;
   c.items = snap.items || [];
   c.total = snap.total || 0;
@@ -1008,9 +1011,9 @@ function applyCurationSnapshot(snap) {
   renderCurationGrid();
 
   if (c.selectedPath && c.items.some((x) => x.rel_path === c.selectedPath)) {
-    selectCurationImage(c.selectedPath);
+    selectCurationImage(c.selectedPath, { scroll: !preserveScroll });
   } else if (c.filtered.length) {
-    selectCurationImage(c.filtered[0].rel_path);
+    selectCurationImage(c.filtered[0].rel_path, { scroll: !preserveScroll });
   } else {
     c.selectedPath = null;
     $("curPreviewImg").classList.add("hidden");
@@ -1021,19 +1024,23 @@ function applyCurationSnapshot(snap) {
     $("curCaptionBox").textContent = "—";
   }
 
+  if (preserveScroll && grid) {
+    grid.scrollTop = prevScrollTop;
+  }
+
   if (snap.job && snap.job.status === "running") {
     state.activeJobKind = "curation";
     showJobBanner(snap.job);
-    startCurationJobPolling();
+    if (!state.curJobTimer) startCurationJobPolling();
   }
 }
 
-async function loadCurationState(sharpOverride = null) {
+async function loadCurationState(sharpOverride = null, options = {}) {
   if (!state.folder) return;
   try {
     const qs = sharpOverride !== null ? `?sharp_threshold=${encodeURIComponent(sharpOverride)}` : "";
     const snap = await api(`/api/curation/state${qs}`);
-    applyCurationSnapshot(snap);
+    applyCurationSnapshot(snap, options);
   } catch (err) {
     toast(err.message, "err");
   }
@@ -1280,7 +1287,8 @@ function updateCurationNavIndicator() {
   $("curNextBtn").disabled = idx < 0 || idx >= c.filtered.length - 1;
 }
 
-function selectCurationImage(relPath) {
+function selectCurationImage(relPath, options = {}) {
+  const { scroll = true } = options;
   const c = state.curation;
   const it = c.items.find((x) => x.rel_path === relPath);
   if (!it) return;
@@ -1336,8 +1344,10 @@ function selectCurationImage(relPath) {
   }
 
   updateCurationNavIndicator();
-  const activeCard = document.querySelector(`[data-cur-path="${CSS.escape(relPath)}"]`);
-  if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
+  if (scroll) {
+    const activeCard = document.querySelector(`[data-cur-path="${CSS.escape(relPath)}"]`);
+    if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function stepCurationImage(delta) {
@@ -1475,6 +1485,7 @@ async function autoPickStratifiedVal() {
 function startCurationJobPolling() {
   if (state.curJobTimer) clearInterval(state.curJobTimer);
   state.activeJobKind = "curation";
+  let lastCompleted = -1;
   state.curJobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/curation/job");
@@ -1485,11 +1496,14 @@ function startCurationJobPolling() {
         return;
       }
       if (job.status === "running") {
-        await loadCurationState();
+        if (job.completed !== lastCompleted) {
+          lastCompleted = job.completed;
+          await loadCurationState(null, { preserveScroll: true });
+        }
       } else {
         clearInterval(state.curJobTimer);
         state.curJobTimer = null;
-        await loadCurationState();
+        await loadCurationState(null, { preserveScroll: true });
         toast(
           job.status === "done"
             ? t("toast.curDone", { done: job.done, skipped: job.skipped, failed: job.failed })
