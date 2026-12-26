@@ -638,6 +638,92 @@ class CoreTests(unittest.TestCase):
                 routes[(("DELETE",), "/api/presets/{preset_id}")]("nonexistent_preset")
             self.assertEqual(ctx_404.exception.status_code, 404)
 
+    def test_lora_metadata_web_api_flow(self) -> None:
+        import struct
+        from lora_captioner.web.app import (
+            LoraGenerateMetaBody,
+            LoraInspectBody,
+            LoraSaveMetaBody,
+            LoraScanBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loras = root / "loras"
+            loras.mkdir()
+            payload = b"\x01" * (4 * 8 * 2)
+            hdr = {
+                "__metadata__": {
+                    "modelspec.architecture": "Krea-2/lora",
+                    "modelspec.hash_sha256": "0xdeadbeef",
+                    "ot_config": '{"transformer":{"model_name":"/path/to/base.safetensors"}}',
+                },
+                "blocks.0.attn.lora_A.weight": {
+                    "dtype": "BF16",
+                    "shape": [4, 8],
+                    "data_offsets": [0, len(payload)],
+                },
+            }
+            hb = json.dumps(hdr, separators=(",", ":")).encode("utf-8")
+            hb += b" " * ((-len(hb)) % 8)
+            st = loras / "sample.safetensors"
+            st.write_bytes(struct.pack("<Q", len(hb)) + hb + payload)
+
+            train_dir = root / "train"
+            train_dir.mkdir()
+            (train_dir / "a.txt").write_text("my_trig, a photo of a room.\n", encoding="utf-8")
+            (train_dir / "b.txt").write_text("my_trig, a photo of a chair.\n", encoding="utf-8")
+
+            app = create_app(config_path=root / "config.local.json")
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            scan = routes[(("POST",), "/api/lora/scan")](LoraScanBody(path=str(loras)))
+            self.assertEqual(scan["total"], 1)
+            self.assertTrue(scan["items"][0]["has_ot_config"])
+            self.assertFalse(scan["items"][0]["has_trigger"])
+
+            insp = routes[(("POST",), "/api/lora/inspect")](LoraInspectBody(path=str(st)))
+            self.assertEqual(insp["detected_ranks"], [4])
+
+            gen = routes[(("POST",), "/api/lora/generate-meta")](
+                LoraGenerateMetaBody(
+                    lora_path=str(st),
+                    dataset=str(train_dir),
+                    trainer="ai-toolkit",
+                    use_vlm=False,
+                )
+            )
+            self.assertEqual(gen["trigger_word"], "my_trig")
+            self.assertEqual(gen["caption_count"], 2)
+            self.assertFalse(gen["used_vlm"])
+
+            saved = routes[(("POST",), "/api/lora/save-meta")](
+                LoraSaveMetaBody(
+                    lora_path=str(st),
+                    updates={
+                        "modelspec.title": "My Test LoRA",
+                        "modelspec.description": "Test description.",
+                        "trigger_word": "my_trig",
+                        "modelspec.hash_sha256": "0xBAD",  # must be ignored (protected)
+                    },
+                    delete_keys=["ot_config", "modelspec.hash_sha256"],
+                )
+            )
+            self.assertTrue(saved["ok"])
+            meta = saved["metadata"]
+            self.assertEqual(meta["modelspec.title"], "My Test LoRA")
+            self.assertEqual(meta["trigger_word"], "my_trig")
+            self.assertEqual(meta["modelspec.hash_sha256"], "0xdeadbeef")
+            self.assertNotIn("ot_config", meta)
+
+            raw = st.read_bytes()
+            hl = struct.unpack("<Q", raw[:8])[0]
+            self.assertEqual(raw[8 + hl :], payload)
+
 
 if __name__ == "__main__":
     unittest.main()

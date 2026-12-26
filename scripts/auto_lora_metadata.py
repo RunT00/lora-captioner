@@ -78,11 +78,15 @@ def write_safetensors_metadata_builtin(
     lora_path: Path,
     updates: Dict[str, str],
     dry_run: bool = True,
+    delete_keys: Optional[Sequence[str]] = None,
 ) -> Dict[str, str]:
     """Atomic built-in safetensors __metadata__ updater (preserves tensor payload bytes)."""
     header, data_offset = read_safetensors_header(lora_path)
     raw_meta = header.get("__metadata__")
     metadata: Dict[str, str] = {str(k): str(v) for k, v in raw_meta.items()} if isinstance(raw_meta, dict) else {}
+    if delete_keys:
+        for k in delete_keys:
+            metadata.pop(str(k), None)
     metadata.update({k: str(v) for k, v in updates.items()})
     header["__metadata__"] = metadata
 

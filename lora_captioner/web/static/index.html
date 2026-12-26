@@ -17,6 +17,7 @@
     <div class="mode-switch" role="tablist" aria-label="工作模式" data-i18n-aria-label="mode.aria">
       <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption">打标画廊</button>
       <button id="modeCurationBtn" class="mode-btn" data-mode="curation" data-i18n="mode.curation">筛选工作台</button>
+      <button id="modeMetadataBtn" class="mode-btn" data-mode="metadata" data-i18n="mode.metadata">LoRA 元数据</button>
     </div>
 
     <div class="folder-bar">
@@ -234,6 +235,140 @@
         <button id="curDeleteBtn" class="btn btn-danger-outline" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
       </div>
       <div class="editor-hint muted" data-i18n="cur.hint">快捷键：T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放</div>
+    </aside>
+  </main>
+
+  <main id="metadataWorkspace" class="workspace metadata-workspace hidden">
+    <aside class="sidebar">
+      <div class="sidebar-controls meta-controls">
+        <div class="meta-scan-row">
+          <input id="metaScanPathInput" type="text" placeholder="粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras" data-i18n-placeholder="meta.scanPlaceholder" />
+          <button id="metaScanBtn" class="btn btn-primary btn-sm" data-i18n="meta.scan">扫描</button>
+        </div>
+        <div class="row-between">
+          <label class="inline-check">
+            <input id="metaRecursiveCheck" type="checkbox" checked />
+            <span data-i18n="topbar.recursive">子目录</span>
+          </label>
+          <span id="metaListCount" class="muted mono" style="font-size:11px;">0</span>
+        </div>
+        <div class="filter-tabs meta-filter-tabs">
+          <button class="tab active" data-meta-filter="all" data-i18n="filter.all">全部</button>
+          <button class="tab" data-meta-filter="missing_desc" data-i18n="meta.filterMissing">缺描述</button>
+          <button class="tab" data-meta-filter="has_ot_config" data-i18n="meta.filterOt">含 ot_config</button>
+        </div>
+      </div>
+      <div id="metaFileList" class="meta-file-list">
+        <div class="empty-hint" data-i18n="meta.emptyList">输入 .safetensors 文件或目录并点击扫描</div>
+      </div>
+    </aside>
+
+    <section class="meta-editor-pane">
+      <div class="meta-editor-header">
+        <div>
+          <strong id="metaCurrentName" data-i18n="meta.noneSelected">未选择 LoRA</strong>
+          <div id="metaCurrentSub" class="muted mono" style="font-size:11px;"></div>
+        </div>
+        <div class="row-gap">
+          <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm" data-i18n="meta.reload">重新读取</button>
+          <button id="metaSaveBtn" class="btn btn-primary" data-i18n="meta.save">写入 .safetensors</button>
+        </div>
+      </div>
+
+      <div class="meta-form-scroll">
+        <div class="meta-form-grid">
+          <label class="field meta-col-span-2">
+            <span data-i18n="meta.fieldTitle">标题 (modelspec.title)</span>
+            <input id="metaTitleInput" type="text" placeholder="e.g. Krea-2 LoRA" />
+          </label>
+          <label class="field">
+            <span data-i18n="meta.fieldTrigger">触发词 (trigger_word)</span>
+            <input id="metaTriggerInput" type="text" placeholder="e.g. ohwx_char" />
+          </label>
+          <label class="field">
+            <span data-i18n="meta.fieldWeight">推荐权重 (recommended_weight)</span>
+            <input id="metaWeightInput" type="text" placeholder="e.g. 0.8" />
+          </label>
+          <label class="field">
+            <span data-i18n="meta.fieldResolution">分辨率 (modelspec.resolution)</span>
+            <input id="metaResInput" type="text" placeholder="e.g. 1024x1024" />
+          </label>
+          <label class="field">
+            <span data-i18n="meta.fieldArch">架构（只读）</span>
+            <input id="metaArchReadonly" type="text" readonly />
+          </label>
+          <label class="field meta-col-span-2">
+            <span data-i18n="meta.fieldDesc">能力描述 (modelspec.description)</span>
+            <textarea id="metaDescInput" rows="4" data-i18n-placeholder="meta.descPlaceholder" placeholder="2-3 句讲清楚这个 LoRA 能生成什么（不必重复训练超参数）..."></textarea>
+          </label>
+          <label class="field meta-col-span-2">
+            <span data-i18n="meta.fieldUsage">使用提示 (modelspec.usage_hint)</span>
+            <textarea id="metaUsageInput" rows="3" data-i18n-placeholder="meta.usagePlaceholder" placeholder="触发词 + 建议搭配的具体 prompt 维度..."></textarea>
+          </label>
+        </div>
+
+        <label class="inline-check meta-ot-strip">
+          <input id="metaStripOtCheck" type="checkbox" />
+          <span data-i18n="meta.stripOt">写入时同时移除 ot_config（去除可能包含本机路径的内嵌训练配置）</span>
+          <span id="metaOtBadge" class="badge hidden" style="margin-left:auto;">ot_config</span>
+        </label>
+
+        <details class="meta-kv-details" open>
+          <summary data-i18n="meta.techFields">其余元数据与训练字段（hash 等只读字段自动保留）</summary>
+          <div id="metaExtraKvBox" class="meta-extra-kv"></div>
+        </details>
+      </div>
+    </section>
+
+    <aside class="editor meta-gen-pane">
+      <div class="editor-header">
+        <span data-i18n="meta.genHeader">自动提取 &amp; VLM 总结预览</span>
+      </div>
+      <p class="muted" style="margin:0;font-size:12px;" data-i18n="meta.genHint">生成结果仅填入中间表单供你审阅修改，不会直接写入磁盘。</p>
+
+      <div class="meta-gen-fields">
+        <label class="field">
+          <span data-i18n="meta.wsLabel">训练工作目录（可选，如 OneTrainer workspace）</span>
+          <input id="metaWorkspaceInput" type="text" placeholder="/path/to/trainer/workspace/my_run" />
+        </label>
+        <label class="field">
+          <span data-i18n="meta.dsLabel">训练集目录（可选，含 .txt 标注）</span>
+          <input id="metaDatasetInput" type="text" placeholder="/path/to/datasets/train" />
+        </label>
+        <label class="field">
+          <span data-i18n="meta.valDsLabel">验证集目录（可选）</span>
+          <input id="metaValDatasetInput" type="text" placeholder="/path/to/datasets/val" />
+        </label>
+        <label class="field">
+          <span data-i18n="meta.samplesLabel">样图目录（可选，默认 &lt;workspace&gt;/samples）</span>
+          <input id="metaSamplesInput" type="text" placeholder="/path/to/samples" />
+        </label>
+        <label class="field">
+          <span data-i18n="meta.trainerLabel">训练器标签（可选，如 kohya_ss / ai-toolkit）</span>
+          <input id="metaTrainerInput" type="text" placeholder="OneTrainer / kohya_ss / ai-toolkit" />
+        </label>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <label class="field">
+            <span data-i18n="meta.maxCaps">抽样标注数 (0=全量)</span>
+            <input id="metaMaxCapsInput" type="number" min="0" step="5" value="30" />
+          </label>
+          <label class="field">
+            <span data-i18n="meta.maxSamples">抽样样图数</span>
+            <input id="metaMaxSamplesInput" type="number" min="0" max="8" step="1" value="3" />
+          </label>
+        </div>
+        <label class="inline-check">
+          <input id="metaDisableReasoningCheck" type="checkbox" />
+          <span data-i18n="curRun.disableReasoning">禁用思考模式 (disable_reasoning)</span>
+        </label>
+      </div>
+
+      <div class="meta-gen-actions">
+        <button id="metaExtractFactsBtn" class="btn btn-ghost" data-i18n="meta.extractOnly">仅提取事实</button>
+        <button id="metaGenerateVlmBtn" class="btn btn-accent" data-i18n="meta.generateVlm">VLM 生成预览</button>
+      </div>
+
+      <div id="metaGenStatusBox" class="cur-readonly-box muted" style="font-size:12px;">—</div>
     </aside>
   </main>
 

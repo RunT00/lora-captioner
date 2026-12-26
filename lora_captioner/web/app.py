@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -64,8 +65,20 @@ from ..text_utils import (
     write_caption_atomic,
 )
 from ..vlm_client import list_models
+from scripts import auto_lora_metadata as lora_meta
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+PROTECTED_SAFETENSORS_META_KEYS = frozenset(
+    {
+        "modelspec.hash_sha256",
+        "modelspec.architecture",
+        "modelspec.sai_model_spec",
+        "modelspec.implementation",
+        "modelspec.date",
+        "ot_branch",
+        "ot_revision",
+    }
+)
 
 
 @dataclass
@@ -267,6 +280,35 @@ class UpsertPresetBody(BaseModel):
 class DeleteImageBody(BaseModel):
     rel_path: str
     delete_sidecar: bool = True
+
+
+class LoraScanBody(BaseModel):
+    path: str
+    recursive: bool = True
+
+
+class LoraInspectBody(BaseModel):
+    path: str
+
+
+class LoraGenerateMetaBody(BaseModel):
+    lora_path: str
+    workspace: str = ""
+    dataset: str = ""
+    val_dataset: str = ""
+    samples_dir: str = ""
+    trainer: str = ""
+    trigger_word: str = ""
+    use_vlm: bool = True
+    max_samples: int = 3
+    max_captions: int = 30
+    disable_reasoning: bool = False
+
+
+class LoraSaveMetaBody(BaseModel):
+    lora_path: str
+    updates: Dict[str, str] = Field(default_factory=dict)
+    delete_keys: List[str] = Field(default_factory=list)
 
 
 def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> Dict[str, Any]:
@@ -969,6 +1011,277 @@ def create_app(
             copy_mode=body.copy_mode,
             only_buckets=body.only_buckets,
         )
+
+    # ---------------- LoRA Metadata Workbench API ----------------
+
+    def _summarize_lora_file(st_path: Path) -> Dict[str, Any]:
+        info = lora_meta.inspect_safetensors(st_path)
+        meta = info["existing_meta"]
+        size_mb = round(st_path.stat().st_size / (1024 * 1024), 2)
+        return {
+            "path": str(st_path),
+            "name": st_path.name,
+            "size_mb": size_mb,
+            "architecture": meta.get("modelspec.architecture", ""),
+            "rank": info["detected_ranks"][0] if len(info["detected_ranks"]) == 1 else None,
+            "title": meta.get("modelspec.title", ""),
+            "trigger_word": meta.get("trigger_word", ""),
+            "has_trigger": bool((meta.get("trigger_word") or "").strip()),
+            "has_description": bool((meta.get("modelspec.description") or "").strip()),
+            "has_ot_config": "ot_config" in meta,
+            "tensor_count": info["tensor_count"],
+            "has_text_encoder_weights": info["has_text_encoder_weights"],
+        }
+
+    def _require_safetensors(raw_path: str) -> Path:
+        raw = (raw_path or "").strip().strip('"')
+        if not raw:
+            raise HTTPException(status_code=400, detail="请输入 .safetensors 文件路径。")
+        p = Path(raw).expanduser().resolve()
+        if not p.exists() or not p.is_file():
+            raise HTTPException(status_code=404, detail=f"文件不存在: {p}")
+        if p.suffix.lower() != ".safetensors":
+            raise HTTPException(status_code=400, detail="仅支持 .safetensors 文件。")
+        return p
+
+    @app.post("/api/lora/scan")
+    def api_lora_scan(body: LoraScanBody) -> Dict[str, Any]:
+        raw = (body.path or "").strip().strip('"')
+        if not raw:
+            raise HTTPException(status_code=400, detail="请输入 .safetensors 文件或 LoRA 目录路径。")
+        target = Path(raw).expanduser().resolve()
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"路径不存在: {target}")
+        if target.is_file():
+            if target.suffix.lower() != ".safetensors":
+                raise HTTPException(status_code=400, detail="仅支持 .safetensors 文件。")
+            files = [target]
+            root = target.parent
+        else:
+            iterator = target.rglob("*.safetensors") if body.recursive else target.glob("*.safetensors")
+            files = sorted(p for p in iterator if p.is_file())
+            root = target
+
+        items: List[Dict[str, Any]] = []
+        errors: List[Dict[str, str]] = []
+        for f in files:
+            try:
+                items.append(_summarize_lora_file(f))
+            except Exception as exc:
+                errors.append({"path": str(f), "error": str(exc)})
+        return {"root": str(root), "total": len(items), "items": items, "errors": errors}
+
+    @app.post("/api/lora/inspect")
+    def api_lora_inspect(body: LoraInspectBody) -> Dict[str, Any]:
+        st_path = _require_safetensors(body.path)
+        try:
+            info = lora_meta.inspect_safetensors(st_path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"读取 safetensors 失败: {exc}") from exc
+        meta = info["existing_meta"]
+        return {
+            "path": str(st_path),
+            "name": st_path.name,
+            "size_mb": round(st_path.stat().st_size / (1024 * 1024), 2),
+            "tensor_count": info["tensor_count"],
+            "detected_ranks": info["detected_ranks"],
+            "dtypes": info["dtypes"],
+            "has_text_encoder_weights": info["has_text_encoder_weights"],
+            "has_ot_config": "ot_config" in meta,
+            "existing_meta": meta,
+        }
+
+    @app.post("/api/lora/generate-meta")
+    def api_lora_generate_meta(body: LoraGenerateMetaBody) -> Dict[str, Any]:
+        st_path = _require_safetensors(body.lora_path)
+        st_info = lora_meta.inspect_safetensors(st_path)
+        existing = st_info["existing_meta"]
+
+        ws_raw = (body.workspace or "").strip().strip('"')
+        workspace = Path(ws_raw).expanduser().resolve() if ws_raw else None
+        if workspace is not None and not workspace.is_dir():
+            raise HTTPException(status_code=404, detail=f"工作目录不存在: {workspace}")
+
+        cfg_path = lora_meta.find_config_json(workspace, None)
+        cfg: Dict[str, Any] = {}
+        if cfg_path is not None:
+            try:
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            except Exception:
+                cfg = {}
+
+        name_step, name_epoch = lora_meta.infer_step_epoch_from_name(st_path)
+        prog = lora_meta.load_backup_progress(workspace, hint_step=name_step)
+        if name_step is not None:
+            global_step = name_step
+            epoch = name_epoch if name_epoch is not None else (
+                prog.get("epoch") if prog.get("global_step") == name_step else (int(cfg["epochs"]) if cfg.get("epochs") else None)
+            )
+        else:
+            global_step = prog.get("global_step")
+            epoch = prog.get("epoch") or (int(cfg["epochs"]) if cfg.get("epochs") else None)
+
+        cfg_train_dirs, cfg_val_dirs, stat_train, stat_val = lora_meta.collect_concepts_from_config(cfg, cfg_path)
+        ds_raw = (body.dataset or "").strip().strip('"')
+        val_raw = (body.val_dataset or "").strip().strip('"')
+        train_dirs = [Path(ds_raw).expanduser().resolve()] if ds_raw else cfg_train_dirs
+        val_dirs = [Path(val_raw).expanduser().resolve()] if val_raw else cfg_val_dirs
+
+        max_caps = int(body.max_captions)
+        train_stats = lora_meta.analyze_dataset_dirs(train_dirs, max_captions=max_caps, collect_captions=True)
+        val_stats = lora_meta.analyze_dataset_dirs(val_dirs, max_captions=0, collect_captions=False)
+
+        train_images = train_stats["image_count"] or stat_train or None
+        val_images = val_stats["image_count"] or stat_val or None
+        tw_override = (body.trigger_word or "").strip()
+        trigger_word = tw_override or train_stats["trigger_word"] or existing.get("trigger_word", "")
+
+        lora_rank = (
+            st_info["detected_ranks"][0]
+            if len(st_info["detected_ranks"]) == 1
+            else (int(cfg["lora_rank"]) if cfg.get("lora_rank") is not None else None)
+        )
+        lora_alpha_raw = cfg.get("lora_alpha")
+        lora_alpha: Any = None
+        if lora_alpha_raw is not None:
+            f = float(lora_alpha_raw)
+            lora_alpha = int(f) if f.is_integer() else f
+
+        if st_info["has_text_encoder_weights"]:
+            train_te: Optional[bool] = True
+        elif isinstance(cfg.get("text_encoder"), dict) and "train" in cfg["text_encoder"]:
+            train_te = bool(cfg["text_encoder"]["train"])
+        else:
+            train_te = None
+
+        opt_cfg = cfg.get("optimizer") if isinstance(cfg.get("optimizer"), dict) else {}
+        res_str = lora_meta.format_resolution(cfg.get("resolution"))
+        arch = existing.get("modelspec.architecture") or str(cfg.get("model_type") or "")
+        trainer_label = (body.trainer or "").strip() or ("OneTrainer" if (cfg_path is not None or workspace is not None) else None)
+
+        facts: Dict[str, Any] = {
+            "architecture": arch,
+            "trainer": trainer_label,
+            "model_type": str(cfg.get("model_type") or "") or None,
+            "run_name": str(cfg.get("run_name") or (workspace.name if workspace else "")) or None,
+            "base_model": str(cfg.get("base_model_name") or "") or None,
+            "trigger_word": trigger_word or None,
+            "lora_rank": lora_rank,
+            "lora_alpha": lora_alpha,
+            "output_dtype": str(cfg.get("output_dtype") or "") or None,
+            "resolution": res_str or None,
+            "aspect_ratio_bucketing": cfg.get("aspect_ratio_bucketing"),
+            "epochs": epoch,
+            "global_step": global_step,
+            "batch_size": cfg.get("batch_size"),
+            "gradient_accumulation_steps": cfg.get("gradient_accumulation_steps"),
+            "train_images": train_images,
+            "val_images": val_images,
+            "learning_rate": cfg.get("learning_rate"),
+            "lr_scheduler": str(cfg.get("learning_rate_scheduler") or "") or None,
+            "optimizer": str(opt_cfg.get("optimizer") or "") or None,
+            "train_text_encoder": train_te,
+            "masked_training": cfg.get("masked_training"),
+            "tensor_count": st_info["tensor_count"],
+        }
+        facts = {k: v for k, v in facts.items() if v is not None and v != ""}
+        summary = lora_meta.build_default_summary(facts)
+
+        samp_raw = (body.samples_dir or "").strip().strip('"')
+        samples_dir = Path(samp_raw).expanduser().resolve() if samp_raw else ((workspace / "samples") if workspace else None)
+        sample_images = lora_meta.pick_sample_images(samples_dir, max_samples=max(0, int(body.max_samples)))
+
+        used_vlm = False
+        if body.use_vlm:
+            if not (state.cfg.model or "").strip():
+                raise HTTPException(status_code=400, detail="请先在设置中配置 VLM 模型名（model）。")
+            try:
+                vlm_out = lora_meta.call_vlm_summary(
+                    api_url=state.cfg.api_url,
+                    api_key=state.cfg.api_key or "EMPTY",
+                    model=state.cfg.model,
+                    facts=facts,
+                    sample_captions=train_stats["sample_captions"],
+                    sample_images=sample_images,
+                    timeout_sec=state.cfg.timeout_sec,
+                    disable_reasoning=body.disable_reasoning,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"VLM 调用失败: {exc}") from exc
+            for k in ("title", "description", "usage_hint"):
+                if vlm_out.get(k):
+                    summary[k] = vlm_out[k]
+            used_vlm = True
+
+        kv_fields = [
+            "base_model",
+            "lora_rank",
+            "lora_alpha",
+            "epochs",
+            "global_step",
+            "batch_size",
+            "gradient_accumulation_steps",
+            "train_images",
+            "val_images",
+            "learning_rate",
+            "lr_scheduler",
+            "optimizer",
+            "train_text_encoder",
+            "aspect_ratio_bucketing",
+            "masked_training",
+            "output_dtype",
+        ]
+        extra_kv: Dict[str, str] = {}
+        for k in kv_fields:
+            if k not in facts:
+                continue
+            v = facts[k]
+            extra_kv[k] = ("true" if v else "false") if isinstance(v, bool) else str(v)
+
+        return {
+            "title": summary["title"],
+            "description": summary["description"],
+            "usage_hint": summary["usage_hint"],
+            "trigger_word": trigger_word,
+            "resolution": res_str,
+            "extra_kv": extra_kv,
+            "used_vlm": used_vlm,
+            "sample_count": len(sample_images),
+            "caption_count": len(train_stats["sample_captions"]),
+            "config_found": cfg_path is not None,
+        }
+
+    @app.post("/api/lora/save-meta")
+    def api_lora_save_meta(body: LoraSaveMetaBody) -> Dict[str, Any]:
+        st_path = _require_safetensors(body.lora_path)
+        clean_updates: Dict[str, str] = {}
+        for k, v in (body.updates or {}).items():
+            key = str(k).strip()
+            if not key or key in PROTECTED_SAFETENSORS_META_KEYS:
+                continue
+            clean_updates[key] = str(v)
+        clean_deletes = [
+            str(k).strip()
+            for k in (body.delete_keys or [])
+            if str(k).strip() and str(k).strip() not in PROTECTED_SAFETENSORS_META_KEYS
+        ]
+        if not clean_updates and not clean_deletes:
+            raise HTTPException(status_code=400, detail="没有需要写入或删除的元数据字段。")
+        try:
+            updated_meta = lora_meta.write_safetensors_metadata_builtin(
+                st_path,
+                clean_updates,
+                dry_run=False,
+                delete_keys=clean_deletes,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"写入 metadata 失败: {exc}") from exc
+        return {
+            "ok": True,
+            "path": str(st_path),
+            "metadata": updated_meta,
+            "summary": _summarize_lora_file(st_path),
+        }
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

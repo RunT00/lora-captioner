@@ -8,7 +8,7 @@ A local, stateless VLM dataset curation and batch captioning tool for **Krea 2**
 
 - **Pure local, no Docker volume mounts**: Reads local image folders directly, keeps source images strictly read-only during screening/captioning, and writes sidecar `.txt` files atomically (`tmp` + `os.replace`).
 - **One-image, one-request stateless calls**: Works with any OpenAI-compatible Vision API (Ollama, LM Studio, vLLM, llama.cpp, etc.) to avoid context drift and long-session timeouts.
-- **Built-in Web Curation Workbench**: Screen and triage datasets directly in the browser without OpenCV — computes EXIF-aware center-ROI sharpness, runs resumable structured VLM QC into CSV reports (each paired with its own `.selection.json` and `.meta.json` criteria), supports saved prompt templates, framing × angle matrix filtering, bulk triage, stratified `Val` sampling, Train/Val or per-bucket export (`copy` / `hardlink`), and safe image deletion (with sidecar `.txt` and CSV/selection cleanup).
+- **Built-in Web Curation & LoRA Metadata Workbench**: Screen and triage datasets directly in the browser without OpenCV (EXIF-aware sharpness, resumable VLM QC, saved criteria templates, framing × angle matrix, bulk triage, stratified `Val`, Train/Val or bucket export, safe delete), plus a **LoRA Metadata** tab to scan `.safetensors` files/folders, inspect or edit `__metadata__`, run `auto_lora_metadata` + VLM preview before saving, and optionally strip embedded `ot_config`.
 - **Bilingual Web UI (`zh-CN` / `en`)**: Toggle languages from the `EN / 中` chip next to the brand name; defaults to the browser language and persists in `localStorage`.
 - **Programmatic trigger word injection**: Validates, deduplicates, and enforces trigger words in Python (`prefix` / `placeholder` / `none` modes) instead of relying on the VLM's memory.
 - **Natural-language presets tuned for Krea 2 & MOSS-Image**:
@@ -55,9 +55,10 @@ python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 The server listens only on `127.0.0.1:7868` by default:
 1. Open **Settings** (top-right), set your OpenAI-compatible Vision API URL (e.g., `http://127.0.0.1:11434/v1`), click **Detect** to pick a vision model, and save. Use **EN / 中** next to the logo to switch the UI language.
 2. Paste your dataset directory path (or click **Browse**) and click **Open**.
-3. Switch between **Caption Gallery** and **Curation** modes from the top bar:
+3. Switch between **Caption Gallery**, **Curation**, and **LoRA Metadata** modes from the top bar:
    - **Curation**: Click **Run QC / CSV** to run resumable sharpness + structured VLM checks (with saved criteria templates and optional base CSV skipping), triage images (`T` Train · `V` Val · `S` Skip · `←/→` navigate), filter via the framing × angle matrix, pick stratified `Val` samples, then click **Export / Buckets** to export `train/` & `val/` or per-bucket review folders (and jump straight into captioning `train/`).
    - **Caption Gallery**: Click **Batch Caption**, pick a preset (e.g. `krea2_character` or `moss_character`), set your trigger word, and start. Review and tweak captions in the 3-pane editor (`Ctrl+S` save, `Ctrl+Enter` save & next, `Alt+←/→` navigate, click image to zoom).
+   - **LoRA Metadata**: Scan a `.safetensors` file or folder to inspect missing `trigger_word` / `description` or embedded `ot_config`, optionally extract facts / preview VLM summary (reusing your Web UI Settings, never writes until you click **Write .safetensors**), edit fields inline, and strip `ot_config` if desired.
 
 > **API Key handling**: `config.local.json` is gitignored. The Web UI masks saved API keys (`****`) and keeps the existing key when the input field is left blank; enter `EMPTY` to clear it.
 

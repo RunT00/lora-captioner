@@ -1,5 +1,5 @@
 const state = {
-  mode: "caption", // caption | curation
+  mode: "caption", // caption | curation | metadata
   config: null,
   presets: [],
   folder: "",
@@ -46,6 +46,14 @@ const state = {
     matrix: {},
     checkedCount: 0,
     total: 0,
+  },
+  metadata: {
+    items: [],
+    filter: "all",
+    selectedPath: "",
+    existingMeta: {},
+    pendingExtraKv: {},
+    hasOtConfig: false,
   },
 };
 
@@ -816,6 +824,8 @@ function wireEvents() {
       return;
     }
 
+    if (state.mode === "metadata") return;
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveCurrent(false);
@@ -832,6 +842,7 @@ function wireEvents() {
   });
 
   wireCurationEvents();
+  wireMetadataEvents();
 }
 
 // ---------------- Curation Workbench ----------------
@@ -840,7 +851,8 @@ const MODE_STORAGE_KEY = "lora_captioner.mode";
 
 function getSavedMode() {
   try {
-    return localStorage.getItem(MODE_STORAGE_KEY) === "curation" ? "curation" : "caption";
+    const v = localStorage.getItem(MODE_STORAGE_KEY);
+    return (v === "curation" || v === "metadata") ? v : "caption";
   } catch (_) {
     return "caption";
   }
@@ -848,7 +860,8 @@ function getSavedMode() {
 
 function saveMode(mode) {
   try {
-    localStorage.setItem(MODE_STORAGE_KEY, mode === "curation" ? "curation" : "caption");
+    const v = (mode === "curation" || mode === "metadata") ? mode : "caption";
+    localStorage.setItem(MODE_STORAGE_KEY, v);
   } catch (_) {
     // Ignore storage errors (e.g. private browsing restrictions).
   }
@@ -856,14 +869,18 @@ function saveMode(mode) {
 
 function setMode(mode, options = {}) {
   const { persist = true, load = true } = options;
-  state.mode = mode === "curation" ? "curation" : "caption";
+  state.mode = (mode === "curation" || mode === "metadata") ? mode : "caption";
   if (persist) saveMode(state.mode);
   $("modeCaptionBtn").classList.toggle("active", state.mode === "caption");
   $("modeCurationBtn").classList.toggle("active", state.mode === "curation");
+  $("modeMetadataBtn").classList.toggle("active", state.mode === "metadata");
   $("captionWorkspace").classList.toggle("hidden", state.mode !== "caption");
   $("curationWorkspace").classList.toggle("hidden", state.mode !== "curation");
+  $("metadataWorkspace").classList.toggle("hidden", state.mode !== "metadata");
   $("captionTopActions").classList.toggle("hidden", state.mode !== "caption");
   $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
+  const folderBar = document.querySelector(".folder-bar");
+  if (folderBar) folderBar.classList.toggle("hidden", state.mode === "metadata");
   if (load && state.mode === "curation" && state.folder) {
     loadCurationState();
   }
@@ -1668,6 +1685,7 @@ async function deleteCurationImage() {
 function wireCurationEvents() {
   $("modeCaptionBtn").addEventListener("click", () => setMode("caption"));
   $("modeCurationBtn").addEventListener("click", () => setMode("curation"));
+  $("modeMetadataBtn").addEventListener("click", () => setMode("metadata"));
 
   document.querySelectorAll("[data-cur-decision]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2140,6 +2158,265 @@ function rerenderForLanguage() {
   if (state.lastJob) {
     showJobBanner(state.lastJob);
   }
+  renderMetaFileList();
+  renderMetaExtraKv();
+}
+
+// ---------------- LoRA Metadata Workbench ----------------
+
+const META_PRIMARY_KEYS = new Set([
+  "modelspec.title",
+  "modelspec.description",
+  "modelspec.usage_hint",
+  "modelspec.resolution",
+  "trigger_word",
+  "recommended_weight",
+  "ot_config",
+]);
+
+function renderMetaFileList() {
+  const m = state.metadata;
+  const box = $("metaFileList");
+  if (!box) return;
+  const filtered = m.items.filter((it) => {
+    if (m.filter === "missing_desc") return !it.has_description;
+    if (m.filter === "has_ot_config") return it.has_ot_config;
+    return true;
+  });
+  $("metaListCount").textContent = `${filtered.length} / ${m.items.length}`;
+  box.innerHTML = "";
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-hint";
+    empty.textContent = m.items.length ? t("meta.noMatch") : t("meta.emptyList");
+    box.appendChild(empty);
+    return;
+  }
+  filtered.forEach((it) => {
+    const card = document.createElement("div");
+    card.className = `meta-file-card${m.selectedPath === it.path ? " selected" : ""}`;
+    const nameEl = document.createElement("div");
+    nameEl.className = "meta-file-name";
+    nameEl.textContent = it.name;
+    const pills = document.createElement("div");
+    pills.className = "meta-file-pills";
+    const mk = (txt, cls = "") => {
+      const s = document.createElement("span");
+      s.className = `meta-pill ${cls}`;
+      s.textContent = txt;
+      return s;
+    };
+    pills.appendChild(mk(`${it.size_mb} MB`));
+    if (it.rank !== null && it.rank !== undefined) pills.appendChild(mk(`r${it.rank}`));
+    pills.appendChild(mk(it.has_trigger ? "TW ✓" : "TW ✗", it.has_trigger ? "ok" : "warn"));
+    pills.appendChild(mk(it.has_description ? "Desc ✓" : "Desc ✗", it.has_description ? "ok" : "warn"));
+    if (it.has_ot_config) pills.appendChild(mk("ot_config", "warn"));
+    card.appendChild(nameEl);
+    card.appendChild(pills);
+    card.addEventListener("click", () => inspectLoraFile(it.path));
+    box.appendChild(card);
+  });
+}
+
+function renderMetaExtraKv() {
+  const box = $("metaExtraKvBox");
+  if (!box) return;
+  const merged = Object.assign({}, state.metadata.existingMeta || {}, state.metadata.pendingExtraKv || {});
+  box.innerHTML = "";
+  const entries = Object.entries(merged).filter(([k]) => !META_PRIMARY_KEYS.has(k));
+  if (!entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.style.fontSize = "11px";
+    empty.textContent = "—";
+    box.appendChild(empty);
+    return;
+  }
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  entries.forEach(([k, v]) => {
+    const div = document.createElement("div");
+    div.className = "meta-kv";
+    const ke = document.createElement("span");
+    ke.className = "k mono";
+    ke.textContent = k;
+    const ve = document.createElement("span");
+    ve.className = "v mono";
+    ve.style.wordBreak = "break-all";
+    ve.textContent = String(v);
+    div.appendChild(ke);
+    div.appendChild(ve);
+    box.appendChild(div);
+  });
+}
+
+async function scanLoraPath() {
+  const raw = $("metaScanPathInput").value.trim();
+  if (!raw) return;
+  try {
+    const res = await api("/api/lora/scan", {
+      method: "POST",
+      body: JSON.stringify({ path: raw, recursive: $("metaRecursiveCheck").checked }),
+    });
+    state.metadata.items = res.items || [];
+    renderMetaFileList();
+    toast(t("meta.toastScanned", { n: res.total }));
+    if (state.metadata.items.length === 1) {
+      await inspectLoraFile(state.metadata.items[0].path);
+    }
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function inspectLoraFile(filePath) {
+  try {
+    const res = await api("/api/lora/inspect", {
+      method: "POST",
+      body: JSON.stringify({ path: filePath }),
+    });
+    const m = state.metadata;
+    m.selectedPath = res.path;
+    m.existingMeta = res.existing_meta || {};
+    m.pendingExtraKv = {};
+    m.hasOtConfig = Boolean(res.has_ot_config);
+    $("metaCurrentName").textContent = res.name;
+    const ranks = (res.detected_ranks || []).join("/");
+    $("metaCurrentSub").textContent = `${res.size_mb} MB · ${res.tensor_count} tensors${ranks ? ` · rank ${ranks}` : ""}${res.has_text_encoder_weights ? " · TE" : ""}`;
+    $("metaTitleInput").value = m.existingMeta["modelspec.title"] || "";
+    $("metaTriggerInput").value = m.existingMeta.trigger_word || "";
+    $("metaWeightInput").value = m.existingMeta.recommended_weight || "";
+    $("metaResInput").value = m.existingMeta["modelspec.resolution"] || "";
+    $("metaArchReadonly").value = m.existingMeta["modelspec.architecture"] || "";
+    $("metaDescInput").value = m.existingMeta["modelspec.description"] || "";
+    $("metaUsageInput").value = m.existingMeta["modelspec.usage_hint"] || "";
+    $("metaStripOtCheck").checked = false;
+    $("metaOtBadge").classList.toggle("hidden", !m.hasOtConfig);
+    $("metaGenStatusBox").textContent = "—";
+    renderMetaFileList();
+    renderMetaExtraKv();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function generateLoraMeta(useVlm) {
+  const m = state.metadata;
+  if (!m.selectedPath) {
+    toast(t("meta.toastSelectFirst"), "err");
+    return;
+  }
+  const btn = useVlm ? $("metaGenerateVlmBtn") : $("metaExtractFactsBtn");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  if (useVlm) btn.textContent = t("meta.generating");
+  try {
+    const res = await api("/api/lora/generate-meta", {
+      method: "POST",
+      body: JSON.stringify({
+        lora_path: m.selectedPath,
+        workspace: $("metaWorkspaceInput").value.trim(),
+        dataset: $("metaDatasetInput").value.trim(),
+        val_dataset: $("metaValDatasetInput").value.trim(),
+        samples_dir: $("metaSamplesInput").value.trim(),
+        trainer: $("metaTrainerInput").value.trim(),
+        trigger_word: $("metaTriggerInput").value.trim(),
+        use_vlm: useVlm,
+        max_samples: parseInt($("metaMaxSamplesInput").value, 10) || 0,
+        max_captions: Number.isNaN(parseInt($("metaMaxCapsInput").value, 10)) ? 30 : parseInt($("metaMaxCapsInput").value, 10),
+        disable_reasoning: $("metaDisableReasoningCheck").checked,
+      }),
+    });
+    if (res.title) $("metaTitleInput").value = res.title;
+    if (res.description) $("metaDescInput").value = res.description;
+    if (res.usage_hint) $("metaUsageInput").value = res.usage_hint;
+    if (res.trigger_word) $("metaTriggerInput").value = res.trigger_word;
+    if (res.resolution) $("metaResInput").value = res.resolution;
+    m.pendingExtraKv = res.extra_kv || {};
+    renderMetaExtraKv();
+    $("metaGenStatusBox").textContent =
+      `config=${res.config_found ? "✓" : "—"} · captions=${res.caption_count} · samples=${res.sample_count} · VLM=${res.used_vlm ? "✓" : "—"}`;
+    toast(t("meta.toastGenerated", { caps: res.caption_count, samps: res.sample_count }));
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+async function saveLoraMeta() {
+  const m = state.metadata;
+  if (!m.selectedPath) {
+    toast(t("meta.toastSelectFirst"), "err");
+    return;
+  }
+  const stripOt = $("metaStripOtCheck").checked && m.hasOtConfig;
+  if (stripOt && !confirm(t("meta.confirmStripOt"))) return;
+
+  const updates = Object.assign({}, m.pendingExtraKv || {});
+  const setIfVal = (key, val) => {
+    const v = String(val || "").trim();
+    if (v) updates[key] = v;
+  };
+  setIfVal("modelspec.title", $("metaTitleInput").value);
+  setIfVal("trigger_word", $("metaTriggerInput").value);
+  setIfVal("recommended_weight", $("metaWeightInput").value);
+  setIfVal("modelspec.resolution", $("metaResInput").value);
+  setIfVal("modelspec.description", $("metaDescInput").value);
+  setIfVal("modelspec.usage_hint", $("metaUsageInput").value);
+
+  const btn = $("metaSaveBtn");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t("meta.saving");
+  try {
+    const res = await api("/api/lora/save-meta", {
+      method: "POST",
+      body: JSON.stringify({
+        lora_path: m.selectedPath,
+        updates,
+        delete_keys: stripOt ? ["ot_config"] : [],
+      }),
+    });
+    m.existingMeta = res.metadata || {};
+    m.pendingExtraKv = {};
+    m.hasOtConfig = "ot_config" in m.existingMeta;
+    $("metaStripOtCheck").checked = false;
+    $("metaOtBadge").classList.toggle("hidden", !m.hasOtConfig);
+    if (res.summary) {
+      const idx = m.items.findIndex((x) => x.path === m.selectedPath);
+      if (idx >= 0) m.items[idx] = res.summary;
+    }
+    renderMetaFileList();
+    renderMetaExtraKv();
+    toast(t("meta.toastSaved", { name: $("metaCurrentName").textContent }));
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+function wireMetadataEvents() {
+  $("metaScanBtn").addEventListener("click", scanLoraPath);
+  $("metaScanPathInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") scanLoraPath();
+  });
+  document.querySelectorAll(".meta-filter-tabs .tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".meta-filter-tabs .tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.metadata.filter = btn.dataset.metaFilter || "all";
+      renderMetaFileList();
+    });
+  });
+  $("metaReloadOneBtn").addEventListener("click", () => {
+    if (state.metadata.selectedPath) inspectLoraFile(state.metadata.selectedPath);
+  });
+  $("metaExtractFactsBtn").addEventListener("click", () => generateLoraMeta(false));
+  $("metaGenerateVlmBtn").addEventListener("click", () => generateLoraMeta(true));
+  $("metaSaveBtn").addEventListener("click", saveLoraMeta);
 }
 
 async function init() {
