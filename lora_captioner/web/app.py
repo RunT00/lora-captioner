@@ -21,8 +21,28 @@ from ..config import (
     load_config,
     save_config,
 )
+from ..curation import (
+    CURATION_PRESETS,
+    CurationItemResult,
+    CurationOptions,
+    FINAL_DIR,
+    REVIEW_DIR,
+    build_curation_snapshot,
+    default_curation_paths,
+    export_buckets,
+    export_selection,
+    load_curation_csv,
+    load_curation_meta,
+    load_decisions,
+    run_curation_batch,
+    save_curation_csv_atomic,
+    save_curation_meta_atomic,
+    save_decisions_atomic,
+    selection_path_for_csv,
+)
 from ..engine import CaptionOptions, ItemResult, caption_single_image, resolve_prompts, run_batch
 from ..image_utils import (
+    IMAGE_EXTENSIONS,
     caption_path_for,
     get_image_size,
     make_thumbnail_bytes,
@@ -89,11 +109,21 @@ class WorkspaceState:
         self.trigger_word: str = ""
         self.lock = threading.Lock()
         self.job: Optional[JobState] = None
+        self.curation_job: Optional[JobState] = None
+        self.curation_csv_path: Optional[Path] = None
+        self.curation_selection_path: Optional[Path] = None
+        self.curation_sharp_threshold: float = max(0.0, float(self.cfg.curation_sharp_threshold))
         if initial_folder:
             p = Path(initial_folder).expanduser().resolve()
             if p.exists() and p.is_dir():
                 self.folder = p
                 self.cfg.add_recent_folder(str(p))
+
+    def ensure_curation_paths(self, root: Path) -> tuple[Path, Path]:
+        def_csv, def_sel = default_curation_paths(root)
+        csv_p = self.curation_csv_path if self.curation_csv_path else def_csv
+        sel_p = self.curation_selection_path if self.curation_selection_path else def_sel
+        return csv_p, sel_p
 
     def require_folder(self) -> Path:
         if not self.folder or not self.folder.exists():
@@ -164,6 +194,57 @@ class ConfigUpdateBody(BaseModel):
     default_preset: Optional[str] = None
     trigger_mode: Optional[str] = None
     trigger_separator: Optional[str] = None
+    curation_preset: Optional[str] = None
+    curation_extra_prompt: Optional[str] = None
+    curation_min_side: Optional[int] = None
+    curation_sharp_threshold: Optional[float] = None
+    curation_disable_reasoning: Optional[bool] = None
+    curation_last_csv: Optional[str] = None
+    curation_saved_prompts: Optional[List[Dict[str, Any]]] = None
+
+
+class CurationStartBody(BaseModel):
+    folder: Optional[str] = None
+    recursive: Optional[bool] = None
+    csv_path: str = ""
+    base_csv_path: str = ""
+    preset_id: str = "action_pose"
+    min_side: int = 512
+    max_side: int = 1024
+    sharp_threshold: float = 25.0
+    disable_reasoning: bool = False
+    overwrite: bool = False
+    concurrency: Optional[int] = None
+    max_tokens: int = 1024
+    extra_prompt: str = ""
+    only_rel_paths: Optional[List[str]] = None
+
+
+class CurationLoadCsvBody(BaseModel):
+    csv_path: str
+    sharp_threshold: Optional[float] = None
+
+
+class CurationDecisionBody(BaseModel):
+    rel_paths: List[str]
+    decision: str = ""  # train | val | skip | ""
+
+
+class CurationExportBody(BaseModel):
+    dataset_out: str = ""
+    copy_mode: str = "copy"  # copy | hardlink
+    write_captions: bool = True
+
+
+class CurationExportBucketsBody(BaseModel):
+    out_dir: str = ""
+    copy_mode: str = "copy"  # copy | hardlink
+    only_buckets: Optional[List[str]] = None
+
+
+class DeleteImageBody(BaseModel):
+    rel_path: str
+    delete_sidecar: bool = True
 
 
 def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> Dict[str, Any]:
@@ -203,9 +284,11 @@ def create_app(
             "version": __version__,
             "config": state.cfg.to_public_dict(),
             "presets": [p.to_dict() for p in list_presets()],
+            "curation_presets": CURATION_PRESETS,
             "folder": str(state.folder) if state.folder else "",
             "recursive": state.recursive,
             "job": state.job.to_dict() if state.job else None,
+            "curation_job": state.curation_job.to_dict() if state.curation_job else None,
         }
 
     @app.get("/api/config")
@@ -258,9 +341,12 @@ def create_app(
         if not root.exists() or not root.is_dir():
             raise HTTPException(status_code=404, detail=f"目录不存在: {root}")
         images = scan_images(root, recursive=body.recursive)
+        same_folder = state.folder is not None and state.folder == root
         state.folder = root
         state.recursive = body.recursive
         state.trigger_word = body.trigger_word or ""
+        if not same_folder:
+            state.curation_csv_path, state.curation_selection_path = default_curation_paths(root)
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
         items = [_build_item_payload(root, p, state.trigger_word) for p in images]
@@ -321,6 +407,70 @@ def create_app(
             raise HTTPException(status_code=404, detail="对应图片不存在。")
         write_caption_atomic(target, body.caption)
         return _build_item_payload(root, target, body.trigger_word or state.trigger_word)
+
+    @app.post("/api/image/delete")
+    def api_delete_image(body: DeleteImageBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if (state.job and state.job.status == "running") or (
+                state.curation_job and state.curation_job.status == "running"
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="当前有正在运行的批处理任务，请先停止后再删除图片。",
+                )
+        try:
+            target = resolve_safe_path(root, body.rel_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="图片不存在。")
+        if target.suffix.lower() not in IMAGE_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="只能删除受支持的图片文件。")
+
+        rel = target.relative_to(root).as_posix()
+        rel_key = rel.replace("\\", "/").strip().lower()
+        base_key = target.name.strip().lower()
+        is_top_level = target.parent.resolve() == root.resolve()
+
+        deleted_sidecar = False
+        try:
+            target.unlink()
+            if body.delete_sidecar:
+                sidecar = caption_path_for(target)
+                if sidecar.exists() and sidecar.is_file():
+                    sidecar.unlink()
+                    deleted_sidecar = True
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"删除文件失败: {exc}") from exc
+
+        csv_cleaned = False
+        decision_cleaned = False
+        csv_p, sel_p = state.ensure_curation_paths(root)
+        if csv_p.exists():
+            csv_rows = load_curation_csv(csv_p)
+            removed = csv_rows.pop(rel_key, None) is not None
+            if is_top_level and base_key != rel_key:
+                removed = (csv_rows.pop(base_key, None) is not None) or removed
+            if removed:
+                save_curation_csv_atomic(csv_p, list(csv_rows.values()))
+                csv_cleaned = True
+        if sel_p.exists():
+            decisions = load_decisions(sel_p)
+            removed = decisions.pop(rel_key, None) is not None
+            if is_top_level and base_key != rel_key:
+                removed = (decisions.pop(base_key, None) is not None) or removed
+            if removed:
+                save_decisions_atomic(sel_p, decisions)
+                decision_cleaned = True
+
+        return {
+            "ok": True,
+            "rel_path": rel,
+            "deleted_sidecar": deleted_sidecar,
+            "csv_cleaned": csv_cleaned,
+            "decision_cleaned": decision_cleaned,
+        }
 
     @app.post("/api/caption/one")
     def api_caption_one(body: RecaptionOneBody) -> Dict[str, Any]:
@@ -495,6 +645,271 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"批量编辑失败: {exc}") from exc
         return result
+
+    # ---------------- Curation Workbench API ----------------
+
+    @app.get("/api/curation/state")
+    def api_curation_state(
+        sharp_threshold: Optional[float] = Query(default=None, ge=0.0),
+    ) -> Dict[str, Any]:
+        root = state.require_folder()
+        if sharp_threshold is not None:
+            state.curation_sharp_threshold = float(sharp_threshold)
+        csv_p, sel_p = state.ensure_curation_paths(root)
+        images = scan_images(root, recursive=state.recursive)
+        csv_rows = load_curation_csv(csv_p)
+        decisions = load_decisions(sel_p)
+        snap = build_curation_snapshot(
+            root=root,
+            images=images,
+            csv_rows=csv_rows,
+            decisions=decisions,
+            sharp_threshold=state.curation_sharp_threshold,
+        )
+        snap["folder"] = str(root)
+        snap["recursive"] = state.recursive
+        snap["csv_path"] = str(csv_p)
+        snap["selection_path"] = str(sel_p)
+        snap["meta"] = load_curation_meta(csv_p)
+        snap["default_export_dir"] = str(FINAL_DIR / root.name)
+        snap["default_review_dir"] = str(REVIEW_DIR / root.name)
+        with state.lock:
+            snap["job"] = state.curation_job.to_dict() if state.curation_job else None
+        return snap
+
+    @app.post("/api/curation/load-csv")
+    def api_curation_load_csv(body: CurationLoadCsvBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        raw = (body.csv_path or "").strip().strip('"')
+        if not raw:
+            state.curation_csv_path, state.curation_selection_path = default_curation_paths(root)
+        else:
+            p = Path(raw).expanduser().resolve()
+            if not p.exists() or not p.is_file():
+                raise HTTPException(status_code=404, detail=f"找不到 CSV 文件: {p}")
+            state.curation_csv_path = p
+            state.curation_selection_path = selection_path_for_csv(p, legacy_folder=root)
+        if body.sharp_threshold is not None:
+            state.curation_sharp_threshold = max(0.0, float(body.sharp_threshold))
+        state.cfg.curation_last_csv = str(state.curation_csv_path)
+        save_config(state.cfg, state.config_path)
+        csv_p, sel_p = state.ensure_curation_paths(root)
+        images = scan_images(root, recursive=state.recursive)
+        snap = build_curation_snapshot(
+            root=root,
+            images=images,
+            csv_rows=load_curation_csv(csv_p),
+            decisions=load_decisions(sel_p),
+            sharp_threshold=state.curation_sharp_threshold,
+        )
+        snap["folder"] = str(root)
+        snap["recursive"] = state.recursive
+        snap["csv_path"] = str(csv_p)
+        snap["selection_path"] = str(sel_p)
+        snap["meta"] = load_curation_meta(csv_p)
+        snap["default_export_dir"] = str(FINAL_DIR / root.name)
+        snap["default_review_dir"] = str(REVIEW_DIR / root.name)
+        with state.lock:
+            snap["job"] = state.curation_job.to_dict() if state.curation_job else None
+        return snap
+
+    @app.post("/api/curation/start")
+    def api_curation_start(body: CurationStartBody) -> Dict[str, Any]:
+        with state.lock:
+            if state.curation_job and state.curation_job.status == "running":
+                raise HTTPException(status_code=409, detail="当前已有筛选质检任务正在运行，请先等待完成或停止。")
+            if body.folder:
+                root = Path(body.folder).expanduser().resolve()
+                if not root.exists() or not root.is_dir():
+                    raise HTTPException(status_code=404, detail=f"目录不存在: {root}")
+                same_folder = state.folder is not None and state.folder == root
+                state.folder = root
+                if not same_folder:
+                    state.curation_csv_path, state.curation_selection_path = default_curation_paths(root)
+            else:
+                root = state.require_folder()
+
+            recursive = state.recursive if body.recursive is None else body.recursive
+            state.recursive = recursive
+            state.curation_sharp_threshold = max(0.0, float(body.sharp_threshold))
+
+            if not (state.cfg.model or "").strip():
+                raise HTTPException(status_code=400, detail="请先在设置中配置 VLM 模型名（model）。")
+
+            if (body.csv_path or "").strip():
+                csv_p = Path(body.csv_path.strip().strip('"')).expanduser().resolve()
+                state.curation_csv_path = csv_p
+                state.curation_selection_path = selection_path_for_csv(csv_p, legacy_folder=root)
+            else:
+                csv_p, sel_p = state.ensure_curation_paths(root)
+                state.curation_csv_path = csv_p
+                state.curation_selection_path = selection_path_for_csv(csv_p, legacy_folder=root)
+
+            # Persist curation preferences so extra prompt & thresholds survive reloads/restarts
+            state.cfg.curation_preset = body.preset_id or "action_pose"
+            state.cfg.curation_extra_prompt = body.extra_prompt or ""
+            state.cfg.curation_min_side = max(0, int(body.min_side))
+            state.cfg.curation_sharp_threshold = state.curation_sharp_threshold
+            state.cfg.curation_disable_reasoning = bool(body.disable_reasoning)
+            state.cfg.curation_last_csv = str(csv_p)
+            save_config(state.cfg, state.config_path)
+
+            # Bind run criteria to this CSV so reloading/rechecking stays consistent
+            save_curation_meta_atomic(
+                csv_p,
+                {
+                    "preset_id": state.cfg.curation_preset,
+                    "extra_prompt": state.cfg.curation_extra_prompt,
+                    "min_side": state.cfg.curation_min_side,
+                    "sharp_threshold": state.curation_sharp_threshold,
+                    "disable_reasoning": state.cfg.curation_disable_reasoning,
+                    "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                },
+            )
+
+            images = scan_images(root, recursive=recursive)
+            job_total = len(images)
+            if body.only_rel_paths is not None:
+                wanted = {p.replace("\\", "/").lower() for p in body.only_rel_paths}
+                images = [p for p in images if p.relative_to(root).as_posix().lower() in wanted]
+                job_total = len(images)
+
+            job = JobState(job_id=uuid.uuid4().hex[:10], folder=str(root), total=job_total)
+            if body.overwrite and body.only_rel_paths is None:
+                save_curation_csv_atomic(csv_p, [])
+            state.curation_job = job
+
+        opts = CurationOptions(
+            folder=str(root),
+            csv_path=str(csv_p),
+            recursive=recursive,
+            min_side=max(0, int(body.min_side)),
+            max_side=max(64, int(body.max_side)),
+            sharp_threshold=state.curation_sharp_threshold,
+            disable_reasoning=body.disable_reasoning,
+            overwrite=body.overwrite,
+            concurrency=body.concurrency or state.cfg.concurrency,
+            max_tokens=max(256, int(body.max_tokens)),
+            preset_id=body.preset_id or "action_pose",
+            extra_prompt=body.extra_prompt or "",
+            base_csv_path=body.base_csv_path or "",
+            only_rel_paths=body.only_rel_paths,
+        )
+        cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
+
+        def _worker() -> None:
+            def _progress(res: CurationItemResult, done_n: int, total_n: int) -> None:
+                with state.lock:
+                    job.completed = done_n
+                    job.total = total_n
+                    job.current = res.rel_path
+                    if res.status == "done":
+                        job.done += 1
+                    elif res.status in ("skipped_existing", "low_res"):
+                        job.skipped += 1
+                    elif res.status == "error":
+                        job.failed += 1
+                        job.last_error = f"{res.rel_path}: {res.error}"
+                    elif res.status == "cancelled":
+                        job.cancelled += 1
+                    job.recent_updates.append(
+                        {
+                            "rel_path": res.rel_path,
+                            "status": res.status,
+                            "error": res.error,
+                        }
+                    )
+
+            try:
+                run_curation_batch(
+                    cfg_snapshot,
+                    opts,
+                    progress_cb=_progress,
+                    cancel_event=job.cancel_event,
+                    images=images,
+                )
+                with state.lock:
+                    job.status = "cancelled" if job.cancel_event.is_set() else "done"
+                    job.finished_at = time.time()
+            except Exception as exc:
+                with state.lock:
+                    job.status = "error"
+                    job.last_error = str(exc)
+                    job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/curation/job")
+    def api_curation_job() -> Dict[str, Any]:
+        with state.lock:
+            return {"job": state.curation_job.to_dict() if state.curation_job else None}
+
+    @app.post("/api/curation/cancel")
+    def api_curation_cancel() -> Dict[str, Any]:
+        with state.lock:
+            if not state.curation_job or state.curation_job.status != "running":
+                return {"ok": False, "message": "当前没有运行中的筛选任务。"}
+            state.curation_job.cancel_event.set()
+            return {"ok": True}
+
+    @app.post("/api/curation/decision")
+    def api_curation_decision(body: CurationDecisionBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        decision = (body.decision or "").strip().lower()
+        if decision not in ("train", "val", "skip", ""):
+            raise HTTPException(status_code=400, detail=f"非法标记值: {decision}")
+        _, sel_p = state.ensure_curation_paths(root)
+        decisions = load_decisions(sel_p)
+        for rel in body.rel_paths:
+            key = rel.replace("\\", "/").strip().lower()
+            if not key:
+                continue
+            if decision:
+                decisions[key] = decision
+            else:
+                decisions.pop(key, None)
+        save_decisions_atomic(sel_p, decisions)
+        counts: Dict[str, int] = {"train": 0, "val": 0, "skip": 0}
+        for v in decisions.values():
+            if v in counts:
+                counts[v] += 1
+        return {"ok": True, "selection_path": str(sel_p), "decision_counts": counts}
+
+    @app.post("/api/curation/export")
+    def api_curation_export(body: CurationExportBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        csv_p, sel_p = state.ensure_curation_paths(root)
+        raw_out = (body.dataset_out or "").strip().strip('"')
+        out_dir = Path(raw_out) if raw_out else (FINAL_DIR / root.name)
+        images = scan_images(root, recursive=state.recursive)
+        result = export_selection(
+            root=root,
+            images=images,
+            csv_rows=load_curation_csv(csv_p),
+            decisions=load_decisions(sel_p),
+            dataset_out=out_dir,
+            copy_mode=body.copy_mode,
+            write_captions=body.write_captions,
+        )
+        return result
+
+    @app.post("/api/curation/export-buckets")
+    def api_curation_export_buckets(body: CurationExportBucketsBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        csv_p, _ = state.ensure_curation_paths(root)
+        raw_out = (body.out_dir or "").strip().strip('"')
+        out_dir = Path(raw_out) if raw_out else (REVIEW_DIR / root.name)
+        images = scan_images(root, recursive=state.recursive)
+        return export_buckets(
+            root=root,
+            images=images,
+            csv_rows=load_curation_csv(csv_p),
+            out_dir=out_dir,
+            sharp_threshold=state.curation_sharp_threshold,
+            copy_mode=body.copy_mode,
+            only_buckets=body.only_buckets,
+        )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

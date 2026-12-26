@@ -45,9 +45,14 @@ BUCKETS = [
 ]
 
 # 判断“仅边缘/角落/轻微水印”的正则（排除明显多处/居中/皮肤/裁切）
-EDGE_WM_RE = re.compile(r"\b(corner|bottom|top|faint|small|tiny)\b", re.IGNORECASE)
+EDGE_WM_RE = re.compile(
+    r"\b(?:corner|bottom|top|faint|small|tiny)\b|"
+    r"角落|边缘|底部|顶部|左上|右上|左下|右下|左侧|右侧|轻微|极小|很小|小水印|微弱|较淡|偏淡|很淡",
+    re.IGNORECASE,
+)
 BAD_NOTE_RE = re.compile(
-    r"\b(cropped|multiple|overlay|across|center|middle|skin)\b",
+    r"\b(?:cropped|multiple|overlay|across|center|middle|skin)\b|"
+    r"裁切|截断|多处|多个水印|满屏|平铺|覆盖|横跨|穿过|居中|中央|中间|正中|遮挡|皮肤上|压在皮肤|压在身体",
     re.IGNORECASE,
 )
 

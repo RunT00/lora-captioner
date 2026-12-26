@@ -59,6 +59,14 @@ class AppConfig:
     trigger_separator: str = ", "
     extra_body: Dict[str, Any] = field(default_factory=dict)
     recent_folders: List[str] = field(default_factory=list)
+    # Persisted Curation Workbench preferences
+    curation_preset: str = "action_pose"
+    curation_extra_prompt: str = ""
+    curation_min_side: int = 512
+    curation_sharp_threshold: float = 25.0
+    curation_disable_reasoning: bool = False
+    curation_last_csv: str = ""
+    curation_saved_prompts: List[Dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -99,7 +107,48 @@ class AppConfig:
             cfg.extra_body = {}
         if not isinstance(cfg.recent_folders, list):
             cfg.recent_folders = []
+        cfg.curation_preset = str(cfg.curation_preset or "action_pose").strip()
+        cfg.curation_extra_prompt = str(cfg.curation_extra_prompt or "")
+        cfg.curation_min_side = max(0, int(cfg.curation_min_side if cfg.curation_min_side is not None else 512))
+        cfg.curation_sharp_threshold = max(0.0, float(cfg.curation_sharp_threshold if cfg.curation_sharp_threshold is not None else 25.0))
+        cfg.curation_disable_reasoning = bool(cfg.curation_disable_reasoning)
+        cfg.curation_last_csv = str(cfg.curation_last_csv or "")
+        cfg.curation_saved_prompts = normalize_saved_prompts(cfg.curation_saved_prompts)
         return cfg
+
+
+def normalize_saved_prompts(raw: Any) -> List[Dict[str, str]]:
+    """Sanitize saved curation prompt templates stored in config.local.json."""
+    if not isinstance(raw, list):
+        return []
+    result: List[Dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        extra_prompt = str(item.get("extra_prompt") or "").strip()
+        preset_id = str(item.get("preset_id") or "action_pose").strip() or "action_pose"
+        if not extra_prompt:
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            name = extra_prompt.replace("\n", " ")[:16]
+        item_id = str(item.get("id") or f"tpl_{idx + 1}").strip() or f"tpl_{idx + 1}"
+        if item_id in seen_ids:
+            suffix = 2
+            while f"{item_id}_{suffix}" in seen_ids:
+                suffix += 1
+            item_id = f"{item_id}_{suffix}"
+        seen_ids.add(item_id)
+        result.append(
+            {
+                "id": item_id,
+                "name": name[:60],
+                "preset_id": preset_id,
+                "extra_prompt": extra_prompt,
+            }
+        )
+    return result
 
 
 def load_config(config_path: Optional[Path] = None) -> AppConfig:

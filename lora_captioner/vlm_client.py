@@ -6,7 +6,7 @@ import json
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .config import AppConfig, normalize_chat_completions_url, normalize_models_url
 
@@ -41,6 +41,13 @@ def extract_message_content(resp_json: Dict[str, Any]) -> str:
                 parts.append(item)
         return "\n".join(parts).strip()
     return str(content or "").strip()
+
+
+def extract_finish_reason(resp_json: Dict[str, Any]) -> str:
+    choices = resp_json.get("choices") or []
+    if not choices:
+        return ""
+    return str(choices[0].get("finish_reason") or "")
 
 
 def list_models(
@@ -78,14 +85,19 @@ def list_models(
     return sorted(set(models))
 
 
-def call_vision_caption(
+def call_vision_raw(
     cfg: AppConfig,
     data_url: str,
-    system_prompt: str,
     user_prompt: str,
+    system_prompt: str = "",
     model_override: Optional[str] = None,
-) -> str:
-    """Send a single stateless vision chat-completion request with retries."""
+    temperature_override: Optional[float] = None,
+    max_tokens_override: Optional[int] = None,
+    response_format: Optional[Dict[str, Any]] = None,
+    extra_body_overrides: Optional[Dict[str, Any]] = None,
+    retries_override: Optional[int] = None,
+) -> Tuple[str, str]:
+    """Send a single stateless vision chat-completion request; return (content, finish_reason)."""
     url = normalize_chat_completions_url(cfg.api_url)
     model = (model_override or cfg.model or "").strip()
     if not url:
@@ -93,28 +105,37 @@ def call_vision_caption(
     if not model:
         raise VLMError("未配置 VLM 模型名（model）。")
 
+    messages: List[Dict[str, Any]] = []
+    if (system_prompt or "").strip():
+        messages.append({"role": "system", "content": system_prompt.strip()})
+    messages.append(
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_prompt},
+                {"type": "image_url", "image_url": {"url": data_url}},
+            ],
+        }
+    )
+
     payload: Dict[str, Any] = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {"type": "image_url", "image_url": {"url": data_url}},
-                ],
-            },
-        ],
-        "temperature": cfg.temperature,
-        "max_tokens": cfg.max_tokens,
+        "messages": messages,
+        "temperature": cfg.temperature if temperature_override is None else temperature_override,
+        "max_tokens": cfg.max_tokens if max_tokens_override is None else max_tokens_override,
         "stream": False,
     }
+    if response_format is not None:
+        payload["response_format"] = response_format
     if cfg.extra_body:
         payload.update(cfg.extra_body)
+    if extra_body_overrides:
+        payload.update(extra_body_overrides)
 
     body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = _build_headers(cfg.api_key)
-    attempts = max(1, int(cfg.retries) + 1)
+    retries = cfg.retries if retries_override is None else retries_override
+    attempts = max(1, int(retries) + 1)
     last_error: Optional[Exception] = None
 
     for attempt in range(1, attempts + 1):
@@ -123,11 +144,10 @@ def call_vision_caption(
             with urllib.request.urlopen(req, timeout=cfg.timeout_sec) as resp:
                 raw_resp = resp.read().decode("utf-8", errors="replace")
             resp_json = json.loads(raw_resp)
-            return extract_message_content(resp_json)
+            return extract_message_content(resp_json), extract_finish_reason(resp_json)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:400]
             last_error = VLMError(f"HTTP {exc.code}: {detail}")
-            # Do not retry obvious client errors except 408/429
             if 400 <= exc.code < 500 and exc.code not in (408, 429):
                 raise last_error from exc
         except Exception as exc:
@@ -137,3 +157,21 @@ def call_vision_caption(
             time.sleep(min(4.0, 0.8 * attempt))
 
     raise VLMError(f"VLM 请求重试 {attempts} 次后仍失败: {last_error}")
+
+
+def call_vision_caption(
+    cfg: AppConfig,
+    data_url: str,
+    system_prompt: str,
+    user_prompt: str,
+    model_override: Optional[str] = None,
+) -> str:
+    """Send a single stateless vision chat-completion request with retries."""
+    content, _finish_reason = call_vision_raw(
+        cfg=cfg,
+        data_url=data_url,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        model_override=model_override,
+    )
+    return content

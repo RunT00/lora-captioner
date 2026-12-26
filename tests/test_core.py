@@ -16,6 +16,19 @@ from lora_captioner.config import (
     normalize_chat_completions_url,
     normalize_models_url,
 )
+from lora_captioner.curation import (
+    CurationOptions,
+    build_curation_snapshot,
+    classify_row,
+    compute_image_metrics,
+    export_buckets,
+    export_selection,
+    load_curation_csv,
+    load_decisions,
+    run_curation_batch,
+    save_decisions_atomic,
+    selection_path_for_csv,
+)
 from lora_captioner.engine import CaptionOptions, run_batch
 from lora_captioner.image_utils import encode_image_for_vlm, resolve_safe_path
 from lora_captioner.text_utils import (
@@ -236,6 +249,321 @@ class CoreTests(unittest.TestCase):
                     max_chars=1200,
                 )
                 self.assertEqual(qc["issue_count"], 0)
+
+    def test_curation_metrics_resume_matrix_and_export(self) -> None:
+        from PIL import ImageDraw
+
+        class _FakeQC:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def __call__(self, req, timeout: int = 120) -> _FakeHTTPResponse:
+                self.calls += 1
+                payload = json.loads(req.data.decode("utf-8"))
+                assert payload["response_format"]["type"] == "json_schema"
+                result = {
+                    "action_clear": True,
+                    "occluded_or_cropped": False,
+                    "blur_or_artifact": False,
+                    "has_watermark_or_text": False,
+                    "framing": "medium",
+                    "angle": "top_down",
+                    "note": "",
+                    "caption": "A medium top-down photograph of a subject on a wooden floor.",
+                }
+                return _FakeHTTPResponse({"choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            sub = root / "set_a"
+            sub.mkdir(parents=True)
+
+            # Flat (blurry) image vs sharp striped image
+            flat = sub / "flat.png"
+            _make_sample_image(flat, size=(800, 600), mode="RGB")
+            sharp = sub / "sharp.png"
+            img = Image.new("RGB", (800, 600), (20, 20, 20))
+            draw = ImageDraw.Draw(img)
+            for x in range(0, 800, 12):
+                draw.rectangle([x, 0, x + 5, 600], fill=(240, 240, 240))
+            img.save(sharp)
+            tiny = sub / "tiny.png"
+            _make_sample_image(tiny, size=(300, 300), mode="RGB")
+
+            _w, _h, s_flat = compute_image_metrics(flat, norm_max_side=1024)
+            _w2, _h2, s_sharp = compute_image_metrics(sharp, norm_max_side=1024)
+            self.assertGreater(s_sharp, s_flat)
+
+            # Bucket classification checks
+            self.assertEqual(
+                classify_row({"has_watermark_or_text": False, "occluded_or_cropped": False, "sharpness": 40}, 25.0),
+                "train_candidates",
+            )
+            self.assertEqual(
+                classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "small corner text", "sharpness": 40}, 25.0),
+                "edge_watermark_backup",
+            )
+            self.assertEqual(
+                classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "右下角轻微水印", "sharpness": 40}, 25.0),
+                "edge_watermark_backup",
+            )
+            self.assertEqual(
+                classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "居中横跨水印，顶部文字", "sharpness": 40}, 25.0),
+                "rejected",
+            )
+            self.assertEqual(
+                classify_row(
+                    {
+                        "has_watermark_or_text": True,
+                        "occluded_or_cropped": False,
+                        "blur_or_artifact": False,
+                        "action_clear": True,
+                        "note": "有水印文字，待补救",
+                        "sharpness": 166.55,
+                    },
+                    25.0,
+                ),
+                "clean_watermark_rescue",
+            )
+            self.assertEqual(
+                classify_row(
+                    {
+                        "has_watermark_or_text": False,
+                        "occluded_or_cropped": False,
+                        "blur_or_artifact": False,
+                        "target_match": False,
+                        "sharpness": 80.0,
+                    },
+                    25.0,
+                ),
+                "target_mismatch",
+            )
+            self.assertEqual(
+                selection_path_for_csv(Path(tmp) / "styleA.csv").name,
+                "styleA.selection.json",
+            )
+            self.assertNotEqual(
+                selection_path_for_csv(Path(tmp) / "styleA.csv"),
+                selection_path_for_csv(Path(tmp) / "styleB.csv"),
+            )
+            self.assertEqual(
+                classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "angle": "back", "sharpness": 40}, 25.0),
+                "back_watermark_candidates",
+            )
+
+            csv_path = Path(tmp) / "report.csv"
+            sel_path = Path(tmp) / "selection.json"
+            export_dir = Path(tmp) / "final"
+            cfg = AppConfig(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            opts = CurationOptions(folder=str(root), csv_path=str(csv_path), recursive=True, min_side=512, max_side=1024)
+
+            fake = _FakeQC()
+            with patch("lora_captioner.vlm_client.urllib.request.urlopen", side_effect=fake):
+                st1 = run_curation_batch(cfg, opts)
+                self.assertEqual(st1["done"], 2)
+                self.assertEqual(st1["low_res"], 1)
+                self.assertEqual(fake.calls, 2)
+
+                # Resume skips already-processed and low_res rows
+                st2 = run_curation_batch(cfg, opts)
+                self.assertEqual(st2["done"], 0)
+                self.assertEqual(st2["skipped"], 3)
+                self.assertEqual(fake.calls, 2)
+
+                # Full overwrite resets CSV up front and re-runs all targets (incl. removing stale rows)
+                csv_path.write_text(
+                    "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                    "stale_old.png,800,600,50,,true,false,false,false,medium,front,,old\n",
+                    encoding="utf-8-sig",
+                )
+                opts_ov = CurationOptions(
+                    folder=str(root),
+                    csv_path=str(csv_path),
+                    recursive=True,
+                    min_side=512,
+                    max_side=1024,
+                    overwrite=True,
+                )
+                st3 = run_curation_batch(cfg, opts_ov)
+                self.assertEqual(st3["done"], 2)
+                self.assertEqual(fake.calls, 4)
+                self.assertNotIn("stale_old.png", load_curation_csv(csv_path))
+
+            rows = load_curation_csv(csv_path)
+            save_decisions_atomic(sel_path, {"set_a/sharp.png": "train", "set_a/flat.png": "val"})
+            decisions = load_decisions(sel_path)
+            snap = build_curation_snapshot(root, [flat, sharp, tiny], rows, decisions, sharp_threshold=25.0)
+            self.assertEqual(snap["matrix"]["medium"]["top_down"], 2)
+            self.assertEqual(snap["bucket_counts"]["train_candidates"], 1)
+            self.assertEqual(snap["bucket_counts"]["check_low_sharp"], 1)
+
+            exp = export_selection(root, [flat, sharp, tiny], rows, decisions, export_dir, copy_mode="copy", write_captions=True)
+            self.assertEqual(exp["train_count"], 1)
+            self.assertEqual(exp["val_count"], 1)
+            self.assertTrue((export_dir / "train" / "sharp.png").exists())
+            self.assertTrue((export_dir / "train" / "sharp.txt").exists())
+            self.assertTrue((export_dir / "val" / "flat.png").exists())
+
+            buckets_dir = Path(tmp) / "buckets"
+            b_res = export_buckets(root, [flat, sharp, tiny], rows, buckets_dir, sharp_threshold=25.0, copy_mode="copy")
+            self.assertEqual(b_res["total_exported"], 3)
+            self.assertTrue((buckets_dir / "train_candidates" / "sharp.png").exists())
+            self.assertTrue((buckets_dir / "check_low_sharp" / "flat.png").exists())
+            self.assertTrue((buckets_dir / "skipped" / "tiny.png").exists())
+
+    def test_curation_web_api_flow(self) -> None:
+        from lora_captioner.web.app import (
+            CurationDecisionBody,
+            CurationExportBody,
+            CurationLoadCsvBody,
+            OpenFolderBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            (root / "sub").mkdir(parents=True)
+            _make_sample_image(root / "sub" / "img1.png", size=(800, 600), mode="RGB")
+            csv_path = Path(tmp) / "existing.csv"
+            csv_path.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "sub/img1.png,800,600,55.2,,true,false,false,false,full_body,top_down,,A full-body top-down shot.\n",
+                encoding="utf-8-sig",
+            )
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=True))
+            snap = routes[(("POST",), "/api/curation/load-csv")](
+                CurationLoadCsvBody(csv_path=str(csv_path), sharp_threshold=25.0)
+            )
+            self.assertEqual(snap["checked_count"], 1)
+            self.assertEqual(snap["bucket_counts"]["train_candidates"], 1)
+
+            dec = routes[(("POST",), "/api/curation/decision")](
+                CurationDecisionBody(rel_paths=["sub/img1.png"], decision="train")
+            )
+            self.assertEqual(dec["decision_counts"]["train"], 1)
+
+            out_dir = Path(tmp) / "exported"
+            exp = routes[(("POST",), "/api/curation/export")](
+                CurationExportBody(dataset_out=str(out_dir), copy_mode="copy", write_captions=True)
+            )
+            self.assertEqual(exp["train_count"], 1)
+            self.assertTrue((out_dir / "train" / "img1.png").exists())
+            self.assertTrue((out_dir / "train" / "img1.txt").exists())
+
+    def test_delete_image_endpoint(self) -> None:
+        from fastapi import HTTPException
+        from lora_captioner.web.app import (
+            CurationDecisionBody,
+            CurationLoadCsvBody,
+            DeleteImageBody,
+            OpenFolderBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            (root / "sub").mkdir(parents=True)
+            img1 = root / "sub" / "img1.png"
+            _make_sample_image(img1, size=(800, 600), mode="RGB")
+            txt1 = img1.with_suffix(".txt")
+            txt1.write_text("sample caption\n", encoding="utf-8")
+            note_file = root / "keep.txt"
+            note_file.write_text("not an image\n", encoding="utf-8")
+
+            csv_path = Path(tmp) / "existing.csv"
+            csv_path.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "sub/img1.png,800,600,55.2,,true,false,false,false,full_body,top_down,,A shot.\n",
+                encoding="utf-8-sig",
+            )
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=True))
+            routes[(("POST",), "/api/curation/load-csv")](
+                CurationLoadCsvBody(csv_path=str(csv_path), sharp_threshold=25.0)
+            )
+            routes[(("POST",), "/api/curation/decision")](
+                CurationDecisionBody(rel_paths=["sub/img1.png"], decision="train")
+            )
+
+            with self.assertRaises(HTTPException) as ctx_trav:
+                routes[(("POST",), "/api/image/delete")](DeleteImageBody(rel_path="../existing.csv"))
+            self.assertEqual(ctx_trav.exception.status_code, 403)
+
+            with self.assertRaises(HTTPException) as ctx_nonimg:
+                routes[(("POST",), "/api/image/delete")](DeleteImageBody(rel_path="keep.txt"))
+            self.assertEqual(ctx_nonimg.exception.status_code, 400)
+
+            res = routes[(("POST",), "/api/image/delete")](DeleteImageBody(rel_path="sub/img1.png"))
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["deleted_sidecar"])
+            self.assertTrue(res["csv_cleaned"])
+            self.assertTrue(res["decision_cleaned"])
+            self.assertFalse(img1.exists())
+            self.assertFalse(txt1.exists())
+            self.assertTrue(note_file.exists())
+            self.assertEqual(load_curation_csv(csv_path), {})
+
+    def test_saved_prompts_and_csv_meta(self) -> None:
+        from lora_captioner.curation import meta_path_for_csv, save_curation_meta_atomic
+        from lora_captioner.web.app import ConfigUpdateBody, CurationLoadCsvBody, OpenFolderBody
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            root.mkdir()
+            _make_sample_image(root / "a.png", size=(640, 640), mode="RGB")
+            csv_path = Path(tmp) / "report_theme.csv"
+            csv_path.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "a.png,640,640,40.0,,true,false,false,false,medium,front,,A shot.\n",
+                encoding="utf-8-sig",
+            )
+            save_curation_meta_atomic(
+                csv_path,
+                {"preset_id": "custom", "extra_prompt": "keep natural lighting", "updated_at": "2026-12-26T00:00:00"},
+            )
+            self.assertTrue(meta_path_for_csv(csv_path).exists())
+
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            saved = routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(
+                    curation_saved_prompts=[
+                        {"id": "t1", "name": "自然光", "preset_id": "custom", "extra_prompt": "natural light"},
+                        {"id": "t1", "name": "", "preset_id": "action_pose", "extra_prompt": "second prompt text"},
+                        {"id": "empty", "name": "skip", "preset_id": "custom", "extra_prompt": "   "},
+                    ]
+                )
+            )
+            self.assertEqual(len(saved["curation_saved_prompts"]), 2)
+            self.assertEqual(saved["curation_saved_prompts"][0]["id"], "t1")
+            self.assertEqual(saved["curation_saved_prompts"][1]["id"], "t1_2")
+            self.assertTrue(saved["curation_saved_prompts"][1]["name"])
+
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=False))
+            snap = routes[(("POST",), "/api/curation/load-csv")](
+                CurationLoadCsvBody(csv_path=str(csv_path))
+            )
+            self.assertEqual(snap["meta"]["preset_id"], "custom")
+            self.assertEqual(snap["meta"]["extra_prompt"], "keep natural lighting")
 
 
 if __name__ == "__main__":
