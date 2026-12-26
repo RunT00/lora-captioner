@@ -416,7 +416,7 @@ def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
         return "back_watermark_candidates"
     if wm and not occ and _EDGE_WM_RE.search(note) and not _BAD_NOTE_RE.search(note):
         return "edge_watermark_backup"
-    if wm and not occ and not blur and matched and not _BAD_NOTE_RE.search(note):
+    if wm and not occ and not blur and matched:
         return "clean_watermark_rescue"
     return "rejected"
 

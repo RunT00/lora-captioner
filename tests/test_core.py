@@ -309,6 +309,13 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(
                 classify_row({"has_watermark_or_text": True, "occluded_or_cropped": False, "note": "居中横跨水印，顶部文字", "sharpness": 40}, 25.0),
+                "clean_watermark_rescue",
+            )
+            self.assertEqual(
+                classify_row(
+                    {"has_watermark_or_text": True, "occluded_or_cropped": False, "blur_or_artifact": False, "target_match": False, "note": "居中横跨水印", "sharpness": 40},
+                    25.0,
+                ),
                 "rejected",
             )
             self.assertEqual(
