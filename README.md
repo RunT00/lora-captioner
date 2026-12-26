@@ -19,7 +19,7 @@ A local, stateless VLM dataset curation and batch captioning tool for **Krea 2**
 - **On-the-fly resize for inference**: Handles EXIF rotation and alpha compositing onto white, downscaling to `max_image_side` (default `1024`) in memory while leaving originals untouched.
 - **Resume-safe batching**: Skips existing non-empty `.txt` files (and already-checked/low-res CSV rows during curation) by default so interrupted runs resume seamlessly.
 - **QC & bulk editing**: Detects missing `.txt`, empty files, stray CJK characters, missing trigger words, leftover markup, and abnormal lengths; supports bulk find/replace (plain or regex), banned-phrase removal, and trigger prepending with dry-run previews.
-- **Standalone `scripts/` CLI helpers**: Includes an exact (SHA-256) and near-duplicate (64-bit dHash) image deduper (`dedupe_images.py`), an automatic LoRA `.safetensors` metadata writer (`auto_lora_metadata.py`, reads OneTrainer workspace/config/captions + optional local VLM sample inspection), plus legacy standalone scripts for sharpness/VLM screening (`quality_filter.py`) and offline HTML review galleries (`build_review_gallery.py`).
+- **Standalone `scripts/` CLI helpers**: Includes an exact (SHA-256) and near-duplicate (64-bit dHash) image deduper (`dedupe_images.py`), a trainer-agnostic LoRA `.safetensors` metadata writer (`auto_lora_metadata.py`, with built-in atomic writer, optional OneTrainer workspace extraction, and optional local VLM sample inspection), plus legacy standalone scripts for sharpness/VLM screening (`quality_filter.py`) and offline HTML review galleries (`build_review_gallery.py`).
 
 ## Installation
 
@@ -95,10 +95,12 @@ python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best 
 python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
 python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
 
-# Auto-write LoRA .safetensors __metadata__ from OneTrainer workspace + dataset captions (dry-run by default)
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
-# Write metadata in place (add --use-vlm to also inspect sample images + captions via config.local.json)
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
+# Auto-write LoRA .safetensors __metadata__ (trainer-agnostic, dry-run by default)
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+# Write metadata in place (add --use-vlm to inspect sample images + captions via config.local.json)
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --apply
+# Optional: pass --workspace to auto-extract config, steps/epochs, and samples from OneTrainer
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
 
 # Legacy standalone CLI screening (optional dependency: opencv-python, numpy, requests)
 pip install -e ".[filter]"
@@ -113,7 +115,7 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 ```
 
-`auto_lora_metadata.py` detects `lora_rank` and text-encoder weights from the `.safetensors` header, reads OneTrainer `config/*.json` and `backup/*/meta.json`, counts `train`/`val` images, auto-detects the majority `trigger_word` (≥ 70% of `.txt` captions), and calls OneTrainer's `set_lora_metadata.py` (auto-discovered from `--workspace`, `SET_LORA_METADATA_SCRIPT`, or `--set-meta-script`) to atomically update `__metadata__` without embedding local filesystem paths or changing tensor payload bytes (`--embed-config` is opt-in).
+`auto_lora_metadata.py` works with any trainer (e.g., kohya_ss / sd-scripts, ai-toolkit, OneTrainer): it inspects the `.safetensors` header directly (`lora_rank`, text-encoder weights), counts `train`/`val` images, auto-detects the majority `trigger_word` (≥ 70% of `.txt` captions), and optionally reads OneTrainer `config/*.json` + `backup/*/meta.json` when `--workspace` is provided (or accepts `--trainer` / `--samples` directly). It uses a built-in atomic safetensors writer by default — or delegates to OneTrainer's `set_lora_metadata.py` if present/passed via `--set-meta-script` — without embedding local filesystem paths or changing tensor payload bytes (`--embed-config` is opt-in).
 
 See [scripts/curation_guide.md](./scripts/curation_guide.md) ([中文](./scripts/curation_guide_zh.md)) for the full curation workflow guide.
 

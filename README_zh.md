@@ -19,7 +19,7 @@
 - **送检图按需缩放**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。
 - **断点续跑与原子写入**：打标默认跳过已有非空 `.txt`，筛选默认跳过已完成/低清记录，中断后重跑无缝继续。
 - **质检与批量词条编辑**：一键检查缺 `.txt`、空文件、含中日韩字符、缺触发词、残留标记与长度异常；支持批量查找替换（含正则）、去禁用词、补触发词前缀（默认先预览再写入）。
-- **独立 `scripts/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`）、LoRA `.safetensors` metadata 自动写入脚本（`auto_lora_metadata.py`，自动读取 OneTrainer 训练配置与数据集 `.txt`，可选调用本地 VLM 结合样图总结），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。
+- **独立 `scripts/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`）、通用 LoRA `.safetensors` metadata 自动写入脚本（`auto_lora_metadata.py`，内置原子写入器，兼容任意训练器；可选读取 OneTrainer 工作目录与调用本地 VLM 结合样图总结），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。
 
 ## 安装依赖
 
@@ -95,10 +95,12 @@ python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best 
 python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
 python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
 
-# 自动汇总 OneTrainer 训练配置 + 数据集 .txt 写入 LoRA .safetensors __metadata__（默认 dry-run）
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
-# 确认无误后写入（加 --use-vlm 会自动读取 config.local.json 调用本地 VLM 结合样图润色描述）
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
+# 通用写法（不绑定训练器，默认 dry-run）：直接读取 LoRA + 数据集 .txt 写入 __metadata__
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+# 写入并启用本地 VLM 结合样图润色描述（自动读取 config.local.json）
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --apply
+# 可选：若使用 OneTrainer，传入 --workspace 可自动补全训练配置、step/epoch 和 samples/
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
 
 # 旧版独立 CLI 初筛（可选依赖：opencv-python, numpy, requests）
 pip install -e ".[filter]"
@@ -113,7 +115,7 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 ```
 
-`auto_lora_metadata.py` 会直接解析 `.safetensors` header 实测 `lora_rank` 与是否含 text encoder 权重，读取 OneTrainer `config/*.json` 与 `backup/*/meta.json`（优先采用文件名里的 step/epoch），统计 `train`/`val` 张数并自动识别占比 ≥ 70% 的 `trigger_word`，最后调用 OneTrainer 的 `set_lora_metadata.py`（自动从 `--workspace`、`SET_LORA_METADATA_SCRIPT` 环境变量或 `--set-meta-script` 查找）原地原子写入 `__metadata__`。默认不写入任何本地绝对路径（`--embed-config` 需显式开启）。
+`auto_lora_metadata.py` 兼容任意训练器（如 kohya_ss / sd-scripts、ai-toolkit、OneTrainer）：会直接解析 `.safetensors` header 实测 `lora_rank` 与是否含 text encoder 权重，统计 `train`/`val` 张数并自动识别占比 ≥ 70% 的 `trigger_word`；传入 `--workspace` 时可额外自动读取 OneTrainer 的 `config/*.json` 与 `backup/*/meta.json`（也可直接用 `--trainer` / `--samples` 指定）。默认内置原子写入器直接更新 `__metadata__`（若存在或通过 `--set-meta-script` 指定了 OneTrainer 的 `set_lora_metadata.py`，则自动复用它），不修改权重 payload，且默认不写入任何本地绝对路径（`--embed-config` 需显式开启）。
 
 完整筛选流程说明见 [scripts/curation_guide_zh.md](./scripts/curation_guide_zh.md)（[English](./scripts/curation_guide.md)）。
 

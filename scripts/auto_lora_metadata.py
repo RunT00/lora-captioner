@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Automatically collect OneTrainer run facts (+ optional local VLM summary)
-and write them into a .safetensors LoRA header via OneTrainer's set_lora_metadata.py.
+"""Automatically collect LoRA training facts (+ optional local VLM summary)
+and write them into a .safetensors header (trainer-agnostic).
+
+Works standalone with any trainer (kohya_ss / sd-scripts, ai-toolkit, OneTrainer, etc.)
+using only Python stdlib (+ optional Pillow for sample image resizing). If OneTrainer's
+set_lora_metadata.py is found (or passed via --set-meta-script), it is reused; otherwise
+the built-in atomic safetensors writer is used.
 
 Dry-run by default: pass --apply to actually modify the .safetensors metadata.
 
 Examples:
-    # Preview extracted metadata (no file modification)
-    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run
+    # Generic usage (any trainer): LoRA + dataset captions (+ optional sample images / VLM)
+    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --apply
 
-    # Apply metadata directly into .safetensors using dataset captions
+    # Optional: auto-extract config, steps/epochs, and samples from a OneTrainer workspace
     python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
-
-    # Also ask a local OpenAI-compatible VLM to inspect sample images + captions
-    # (automatically reuses config.local.json if present, or pass --api-url / --model)
-    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --use-vlm --disable-reasoning --apply
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -61,6 +64,64 @@ def read_safetensors_header(path: Path) -> Tuple[Dict[str, Any], int]:
         if len(header_bytes) != header_len:
             raise ValueError(f"Invalid safetensors header (truncated): {path}")
     return json.loads(header_bytes.decode("utf-8")), 8 + header_len
+
+
+def _build_header_bytes(header: Dict[str, Any]) -> bytes:
+    encoded = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    pad = (-len(encoded)) % 8
+    if pad:
+        encoded += b" " * pad
+    return struct.pack("<Q", len(encoded)) + encoded
+
+
+def write_safetensors_metadata_builtin(
+    lora_path: Path,
+    updates: Dict[str, str],
+    dry_run: bool = True,
+) -> Dict[str, str]:
+    """Atomic built-in safetensors __metadata__ updater (preserves tensor payload bytes)."""
+    header, data_offset = read_safetensors_header(lora_path)
+    raw_meta = header.get("__metadata__")
+    metadata: Dict[str, str] = {str(k): str(v) for k, v in raw_meta.items()} if isinstance(raw_meta, dict) else {}
+    metadata.update({k: str(v) for k, v in updates.items()})
+    header["__metadata__"] = metadata
+
+    if dry_run:
+        print(json.dumps(metadata, ensure_ascii=False, indent=2))
+        return metadata
+
+    new_header_bytes = _build_header_bytes(header)
+    expected_payload_size = lora_path.stat().st_size - data_offset
+    chunk_size = 8 * 1024 * 1024
+    fd, tmp_name = tempfile.mkstemp(dir=lora_path.parent, prefix=".tmp_meta_", suffix=".safetensors")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as dst, lora_path.open("rb") as src:
+            dst.write(new_header_bytes)
+            src.seek(data_offset)
+            copied = 0
+            while True:
+                buf = src.read(chunk_size)
+                if not buf:
+                    break
+                dst.write(buf)
+                copied += len(buf)
+        if copied != expected_payload_size:
+            raise IOError(f"Payload size mismatch: copied {copied}, expected {expected_payload_size}")
+        verify_header, verify_offset = read_safetensors_header(tmp_path)
+        if verify_header.get("__metadata__") != metadata:
+            raise IOError("Verification failed: written metadata does not match expected metadata")
+        if tmp_path.stat().st_size - verify_offset != expected_payload_size:
+            raise IOError("Verification failed: payload length changed")
+        os.replace(tmp_path, lora_path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+    print(f"Updated metadata in: {lora_path}")
+    print(json.dumps(metadata, ensure_ascii=False, indent=2))
+    return metadata
 
 
 def find_set_meta_script(explicit: Optional[Path], workspace: Optional[Path]) -> Optional[Path]:
@@ -462,7 +523,8 @@ def build_default_summary(facts: Dict[str, Any]) -> Dict[str, str]:
     elif facts.get("train_text_encoder") is True:
         parts.append("text encoder trained")
 
-    desc = f"{arch} LoRA trained locally with OneTrainer"
+    trainer = facts.get("trainer") or ""
+    desc = f"{arch} LoRA trained locally with {trainer}" if trainer else f"{arch} LoRA trained locally"
     if parts:
         desc += f" ({', '.join(parts)})"
     desc += "."
@@ -480,19 +542,20 @@ def build_default_summary(facts: Dict[str, Any]) -> Dict[str, str]:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Auto-extract OneTrainer facts (+ optional local VLM summary) and write safetensors __metadata__."
+        description="Auto-extract LoRA training facts (+ optional local VLM summary) and write safetensors __metadata__."
     )
     p.add_argument("lora", type=Path, help="Path to the .safetensors LoRA file.")
-    p.add_argument("--workspace", type=Path, default=None, help="OneTrainer workspace run folder (e.g. workspace/my_run).")
+    p.add_argument("--workspace", type=Path, default=None, help="Optional OneTrainer workspace run folder (e.g. /path/to/workspace/my_run).")
     p.add_argument("--config", type=Path, default=None, help="Optional explicit OneTrainer config JSON path.")
+    p.add_argument("--trainer", default=None, help="Optional trainer label for metadata description (e.g. kohya_ss, ai-toolkit, OneTrainer).")
     p.add_argument("--dataset", type=Path, action="append", default=[], help="Train dataset folder (repeatable; overrides config concepts).")
     p.add_argument("--val-dataset", type=Path, action="append", default=[], help="Validation dataset folder (repeatable).")
-    p.add_argument("--samples", type=Path, default=None, help="Samples directory (default: <workspace>/samples).")
+    p.add_argument("--samples", type=Path, default=None, help="Optional sample images directory (defaults to <workspace>/samples when set).")
     p.add_argument(
         "--set-meta-script",
         type=Path,
         default=None,
-        help="Path to OneTrainer's set_lora_metadata.py (auto-detected from --workspace or SET_LORA_METADATA_SCRIPT env).",
+        help="Optional path to OneTrainer's set_lora_metadata.py (auto-detected if present; otherwise uses built-in writer).",
     )
     p.add_argument("--title", default=None, help="Override modelspec.title.")
     p.add_argument("--trigger-word", default=None, help="Override trigger_word.")
@@ -524,13 +587,6 @@ def main() -> int:
 
     workspace = args.workspace.expanduser().resolve() if args.workspace else None
     set_meta_script = find_set_meta_script(args.set_meta_script, workspace)
-    if set_meta_script is None:
-        print(
-            "[ERR] Could not locate OneTrainer's set_lora_metadata.py. "
-            "Pass --set-meta-script or set SET_LORA_METADATA_SCRIPT.",
-            file=sys.stderr,
-        )
-        return 1
 
     st_info = inspect_safetensors(lora_path)
     existing = st_info["existing_meta"]
@@ -585,8 +641,10 @@ def main() -> int:
     res_str = format_resolution(cfg.get("resolution"))
     arch = existing.get("modelspec.architecture") or str(cfg.get("model_type") or "")
 
+    trainer_label = args.trainer or ("OneTrainer" if (cfg_path is not None or workspace is not None) else None)
     facts: Dict[str, Any] = {
         "architecture": arch,
+        "trainer": trainer_label,
         "model_type": str(cfg.get("model_type") or "") or None,
         "run_name": str(cfg.get("run_name") or (workspace.name if workspace else "")) or None,
         "base_model": str(cfg.get("base_model_name") or "") or None,
@@ -683,14 +741,42 @@ def main() -> int:
         cmd += ["--set", f"{key}={val_str}"]
 
     mode = "APPLY" if args.apply else "DRY-RUN"
+    writer_label = str(set_meta_script) if set_meta_script is not None else "built-in atomic writer"
     print(f"[INFO] Mode: {mode}")
-    print(f"[INFO] Writer: {set_meta_script}")
+    print(f"[INFO] Writer: {writer_label}")
     print(f"[INFO] Config: {cfg_path if cfg_path else '(none)'}")
     print(f"[INFO] Train dirs: {len(train_dirs)} | Val dirs: {len(val_dirs)} | Samples found: {len(sample_images)}")
-    res = subprocess.run(cmd, check=False)
-    if not args.apply and res.returncode == 0:
+    if set_meta_script is not None:
+        res = subprocess.run(cmd, check=False)
+        rc = res.returncode
+    else:
+        updates: Dict[str, str] = {
+            "modelspec.title": summary["title"],
+            "modelspec.description": summary["description"],
+            "modelspec.usage_hint": summary["usage_hint"],
+        }
+        if res_str:
+            updates["modelspec.resolution"] = res_str
+        if trigger_word:
+            updates["trigger_word"] = trigger_word
+        if args.recommended_weight is not None:
+            updates["recommended_weight"] = str(args.recommended_weight)
+        if args.author is not None:
+            updates["modelspec.author"] = str(args.author)
+        if args.license is not None:
+            updates["modelspec.license"] = str(args.license)
+        if args.embed_config and cfg_path is not None:
+            updates["ot_config"] = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
+        for key in kv_fields:
+            if key not in facts:
+                continue
+            val = facts[key]
+            updates[key] = ("true" if val else "false") if isinstance(val, bool) else str(val)
+        write_safetensors_metadata_builtin(lora_path, updates, dry_run=not args.apply)
+        rc = 0
+    if not args.apply and rc == 0:
         print("\n[INFO] Dry-run only. Re-run with --apply to write metadata into the .safetensors file.")
-    return res.returncode
+    return rc
 
 
 if __name__ == "__main__":
