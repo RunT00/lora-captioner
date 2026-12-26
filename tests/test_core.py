@@ -657,6 +657,7 @@ class CoreTests(unittest.TestCase):
                     "modelspec.architecture": "Krea-2/lora",
                     "modelspec.hash_sha256": "0xdeadbeef",
                     "ot_config": '{"transformer":{"model_name":"/path/to/base.safetensors"}}',
+                    "ss_datasets": '[{"subsets":[{"image_dir":"/home/user/data"}]}]',
                 },
                 "blocks.0.attn.lora_A.weight": {
                     "dtype": "BF16",
@@ -683,7 +684,8 @@ class CoreTests(unittest.TestCase):
 
             scan = routes[(("POST",), "/api/lora/scan")](LoraScanBody(path=str(loras)))
             self.assertEqual(scan["total"], 1)
-            self.assertTrue(scan["items"][0]["has_ot_config"])
+            self.assertTrue(scan["items"][0]["has_embedded_config"])
+            self.assertEqual(sorted(scan["items"][0]["embedded_config_keys"]), ["ot_config", "ss_datasets"])
             self.assertFalse(scan["items"][0]["has_trigger"])
 
             insp = routes[(("POST",), "/api/lora/inspect")](LoraInspectBody(path=str(st)))
@@ -710,7 +712,7 @@ class CoreTests(unittest.TestCase):
                         "trigger_word": "my_trig",
                         "modelspec.hash_sha256": "0xBAD",  # must be ignored (protected)
                     },
-                    delete_keys=["ot_config", "modelspec.hash_sha256"],
+                    delete_keys=["ot_config", "ss_datasets", "modelspec.hash_sha256"],
                 )
             )
             self.assertTrue(saved["ok"])
@@ -719,6 +721,7 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(meta["trigger_word"], "my_trig")
             self.assertEqual(meta["modelspec.hash_sha256"], "0xdeadbeef")
             self.assertNotIn("ot_config", meta)
+            self.assertNotIn("ss_datasets", meta)
 
             raw = st.read_bytes()
             hl = struct.unpack("<Q", raw[:8])[0]

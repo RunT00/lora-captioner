@@ -335,7 +335,7 @@
       "meta.scanPlaceholder": "粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras",
       "meta.scan": "扫描",
       "meta.filterMissing": "缺描述",
-      "meta.filterOt": "含 ot_config",
+      "meta.filterConfig": "含内嵌配置",
       "meta.emptyList": "输入 .safetensors 文件或目录并点击扫描",
       "meta.noMatch": "当前筛选无匹配 LoRA",
       "meta.noneSelected": "未选择 LoRA",
@@ -351,7 +351,7 @@
       "meta.descPlaceholder": "2-3 句讲清楚这个 LoRA 能生成什么（不必重复训练超参数）...",
       "meta.fieldUsage": "使用提示 (modelspec.usage_hint)",
       "meta.usagePlaceholder": "触发词 + 建议搭配的具体 prompt 维度...",
-      "meta.stripOt": "写入时同时移除 ot_config（去除可能包含本机路径的内嵌训练配置）",
+      "meta.stripConfig": "写入时同时移除内嵌训练配置（去除可能包含本机路径的字段）",
       "meta.techFields": "其余元数据与训练字段（hash 等只读字段自动保留）",
       "meta.genHeader": "自动提取 & VLM 总结预览",
       "meta.genHint": "生成结果仅填入中间表单供你审阅修改，不会直接写入磁盘。",
@@ -369,7 +369,7 @@
       "meta.toastGenerated": "已生成预览（未写盘）：{caps} 条标注 · {samps} 张样图",
       "meta.toastSaved": "已写入 metadata：{name}",
       "meta.toastSelectFirst": "请先选择左侧一个 .safetensors 文件",
-      "meta.confirmStripOt": "确定写入 metadata 并同时永久移除内嵌的 ot_config 吗？（权重和 hash 不会改变）",
+      "meta.confirmStripConfig": "确定写入 metadata 并同时永久移除以下字段吗？（权重和 hash 不会改变）\n\n{keys}",
     },
 
     en: {
@@ -704,7 +704,7 @@
       "meta.scanPlaceholder": "Paste .safetensors file or LoRA folder, e.g. /path/to/loras",
       "meta.scan": "Scan",
       "meta.filterMissing": "No Desc",
-      "meta.filterOt": "Has ot_config",
+      "meta.filterConfig": "Has Config",
       "meta.emptyList": "Enter a .safetensors file or folder and click Scan",
       "meta.noMatch": "No matching LoRA files",
       "meta.noneSelected": "No LoRA selected",
@@ -720,7 +720,7 @@
       "meta.descPlaceholder": "2-3 sentences explaining what this LoRA generates (no need to repeat hyperparameters)...",
       "meta.fieldUsage": "Usage hint (modelspec.usage_hint)",
       "meta.usagePlaceholder": "Trigger word + concrete prompt dimensions to specify...",
-      "meta.stripOt": "Also remove ot_config on write (strips embedded training config that may hold local paths)",
+      "meta.stripConfig": "Also remove embedded training config (strips fields that may hold local paths)",
       "meta.techFields": "Other metadata & training fields (hash & read-only fields preserved)",
       "meta.genHeader": "Auto-Extract & VLM Summary",
       "meta.genHint": "Results only populate the form for review; nothing is written to disk until you click Write.",
@@ -738,7 +738,7 @@
       "meta.toastGenerated": "Preview ready (not saved): {caps} caption(s) · {samps} sample(s)",
       "meta.toastSaved": "Saved metadata to {name}",
       "meta.toastSelectFirst": "Select a .safetensors file on the left first",
-      "meta.confirmStripOt": "Write metadata and permanently remove embedded ot_config? (weights & hash remain unchanged)",
+      "meta.confirmStripConfig": "Write metadata and permanently remove these fields? (weights & hash remain unchanged)\n\n{keys}",
     },
   };
 

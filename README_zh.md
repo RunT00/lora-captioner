@@ -8,7 +8,7 @@
 
 - **纯本地、无 Docker 挂载**：直接读取本地图片文件夹，筛选/打标期间原图严格只读，仅原子写入同名 `.txt`（临时文件 + `os.replace`）。
 - **一图一请求无状态调用**：支持 Ollama / LM Studio / vLLM / llama.cpp 等所有 OpenAI 兼容 Vision API，避免上下文污染、串标与长对话超时。
-- **内置网页筛选 & LoRA 元数据工作台**：在浏览器中免 OpenCV 完成锐度/VLM 质检、模板保存、景别 × 角度矩阵筛选、分层抽 `Val`、Train/Val 与分桶导出、安全删图；并内置 **LoRA 元数据** 标签页，可扫描 `.safetensors` 文件/目录、查看与编辑 `__metadata__`、复用网页设置调用 VLM 生成预览（确认后才写盘），以及一键移除内嵌 `ot_config`。
+- **内置网页筛选 & LoRA 元数据工作台**：在浏览器中免 OpenCV 完成锐度/VLM 质检、模板保存、景别 × 角度矩阵筛选、分层抽 `Val`、Train/Val 与分桶导出、安全删图；并内置 **LoRA 元数据** 标签页，可扫描 `.safetensors` 文件/目录、查看与编辑 `__metadata__`、复用网页设置调用 VLM 生成预览（确认后才写盘），以及一键移除内嵌训练配置 / 含本机路径字段。
 - **中 / 英双语界面 (`zh-CN` / `en`)**：点击左上角品牌名旁的 `EN / 中` 标签一键切换，默认跟随浏览器语言并保存在 `localStorage`。
 - **Trigger Word 硬拼接**：由 Python 统一校验去重并在开头强制插入（支持 `prefix` / `placeholder` / `none` 模式），不靠模型“记住”触发词。
 - **针对 Krea 2 与 MOSS-Image 调优的自然语言预设**：
@@ -58,7 +58,7 @@ python -m lora_captioner serve "/path/to/my_lora_dataset" --open
 3. 在顶部切换 **打标画廊** / **筛选工作台** / **LoRA 元数据**：
    - **筛选工作台**：点击 **开始质检 / CSV** 跑锐度 + VLM 结构化质检（支持保存标准模板、底表 CSV 跳过硬伤图），用快捷键逐张标记（`T` Train · `V` Val · `S` Skip · `←/→` 切图），支持景别 × 角度矩阵筛选与分层抽 `Val`，最后点 **导出数据集 / 分桶** 生成 `train/` 与 `val/`（或按分桶导出文件夹）并一键切回打标。
    - **打标画廊**：点击 **批量打标**，选预设（如 `Krea 2 · 人物 / 角色` 或 `MOSS-Image · 人物 / 角色`）、填 Trigger Word，开始运行。在三栏编辑器中逐张复核修改（`Ctrl+S` 保存，`Ctrl+Enter` 保存并下一张，`Alt+←/→` 切图，点击图片缩放）。
-   - **LoRA 元数据**：扫描单个 `.safetensors` 或整个 LoRA 目录（直观标出缺 `trigger_word` / `description` 与含 `ot_config` 的文件），可仅提取事实或调用 VLM 生成预览（直接复用网页端设置，审阅修改后点 **写入 .safetensors** 才落盘），并支持勾选移除 `ot_config`。
+   - **LoRA 元数据**：扫描单个 `.safetensors` 或整个 LoRA 目录（直观标出缺 `trigger_word` / `description` 与含内嵌训练配置/本机路径的文件），可仅提取事实或调用 VLM 生成预览（直接复用网页端设置，审阅修改后点 **写入 .safetensors** 才落盘），并支持勾选移除检出的内嵌配置字段。
 
 > **API Key 保护**：`config.local.json` 已加入 `.gitignore`。Web UI 会对已保存的 API Key 脱敏显示（`****`）；留空保存会保留原 Key，填入 `EMPTY` 可清除。
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import uuid
@@ -79,6 +80,39 @@ PROTECTED_SAFETENSORS_META_KEYS = frozenset(
         "ot_revision",
     }
 )
+EMBEDDED_CONFIG_META_KEYS = frozenset(
+    {
+        "ot_config",
+        "ss_datasets",
+        "ss_dataset_dirs",
+        "ss_reg_dataset_dirs",
+        "ss_sd_model_name",
+        "ss_vae_name",
+        "training_config",
+        "ai_toolkit_config",
+        "config",
+    }
+)
+_ABS_PATH_VALUE_RE = re.compile(
+    r"(?:[A-Za-z]:\\|[A-Za-z]:/[^/\s\"']|/(?:Users|home|root|mnt|media)/)",
+    re.IGNORECASE,
+)
+
+
+def _find_embedded_config_keys(meta: Dict[str, str]) -> List[str]:
+    hits: List[str] = []
+    for k, v in meta.items():
+        if k in PROTECTED_SAFETENSORS_META_KEYS:
+            continue
+        if k in EMBEDDED_CONFIG_META_KEYS:
+            hits.append(k)
+            continue
+        s = str(v or "").strip()
+        if s.startswith(("http://", "https://")) and " " not in s and "{" not in s:
+            continue
+        if _ABS_PATH_VALUE_RE.search(s):
+            hits.append(k)
+    return sorted(hits)
 
 
 @dataclass
@@ -1018,6 +1052,7 @@ def create_app(
         info = lora_meta.inspect_safetensors(st_path)
         meta = info["existing_meta"]
         size_mb = round(st_path.stat().st_size / (1024 * 1024), 2)
+        embedded_keys = _find_embedded_config_keys(meta)
         return {
             "path": str(st_path),
             "name": st_path.name,
@@ -1028,7 +1063,8 @@ def create_app(
             "trigger_word": meta.get("trigger_word", ""),
             "has_trigger": bool((meta.get("trigger_word") or "").strip()),
             "has_description": bool((meta.get("modelspec.description") or "").strip()),
-            "has_ot_config": "ot_config" in meta,
+            "embedded_config_keys": embedded_keys,
+            "has_embedded_config": bool(embedded_keys),
             "tensor_count": info["tensor_count"],
             "has_text_encoder_weights": info["has_text_encoder_weights"],
         }
@@ -1079,6 +1115,7 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"读取 safetensors 失败: {exc}") from exc
         meta = info["existing_meta"]
+        embedded_keys = _find_embedded_config_keys(meta)
         return {
             "path": str(st_path),
             "name": st_path.name,
@@ -1087,7 +1124,8 @@ def create_app(
             "detected_ranks": info["detected_ranks"],
             "dtypes": info["dtypes"],
             "has_text_encoder_weights": info["has_text_encoder_weights"],
-            "has_ot_config": "ot_config" in meta,
+            "embedded_config_keys": embedded_keys,
+            "has_embedded_config": bool(embedded_keys),
             "existing_meta": meta,
         }
 

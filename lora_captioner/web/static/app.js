@@ -53,7 +53,7 @@ const state = {
     selectedPath: "",
     existingMeta: {},
     pendingExtraKv: {},
-    hasOtConfig: false,
+    embeddedConfigKeys: [],
   },
 };
 
@@ -2180,7 +2180,7 @@ function renderMetaFileList() {
   if (!box) return;
   const filtered = m.items.filter((it) => {
     if (m.filter === "missing_desc") return !it.has_description;
-    if (m.filter === "has_ot_config") return it.has_ot_config;
+    if (m.filter === "has_config") return it.has_embedded_config;
     return true;
   });
   $("metaListCount").textContent = `${filtered.length} / ${m.items.length}`;
@@ -2210,7 +2210,11 @@ function renderMetaFileList() {
     if (it.rank !== null && it.rank !== undefined) pills.appendChild(mk(`r${it.rank}`));
     pills.appendChild(mk(it.has_trigger ? "TW ✓" : "TW ✗", it.has_trigger ? "ok" : "warn"));
     pills.appendChild(mk(it.has_description ? "Desc ✓" : "Desc ✗", it.has_description ? "ok" : "warn"));
-    if (it.has_ot_config) pills.appendChild(mk("ot_config", "warn"));
+    if (it.has_embedded_config) {
+      const cfgPill = mk("config", "warn");
+      cfgPill.title = (it.embedded_config_keys || []).join(", ");
+      pills.appendChild(cfgPill);
+    }
     card.appendChild(nameEl);
     card.appendChild(pills);
     card.addEventListener("click", () => inspectLoraFile(it.path));
@@ -2223,7 +2227,8 @@ function renderMetaExtraKv() {
   if (!box) return;
   const merged = Object.assign({}, state.metadata.existingMeta || {}, state.metadata.pendingExtraKv || {});
   box.innerHTML = "";
-  const entries = Object.entries(merged).filter(([k]) => !META_PRIMARY_KEYS.has(k));
+  const hiddenKeys = new Set(state.metadata.embeddedConfigKeys || []);
+  const entries = Object.entries(merged).filter(([k]) => !META_PRIMARY_KEYS.has(k) && !hiddenKeys.has(k));
   if (!entries.length) {
     const empty = document.createElement("div");
     empty.className = "muted";
@@ -2278,7 +2283,7 @@ async function inspectLoraFile(filePath) {
     m.selectedPath = res.path;
     m.existingMeta = res.existing_meta || {};
     m.pendingExtraKv = {};
-    m.hasOtConfig = Boolean(res.has_ot_config);
+    m.embeddedConfigKeys = res.embedded_config_keys || [];
     $("metaCurrentName").textContent = res.name;
     const ranks = (res.detected_ranks || []).join("/");
     $("metaCurrentSub").textContent = `${res.size_mb} MB · ${res.tensor_count} tensors${ranks ? ` · rank ${ranks}` : ""}${res.has_text_encoder_weights ? " · TE" : ""}`;
@@ -2289,8 +2294,11 @@ async function inspectLoraFile(filePath) {
     $("metaArchReadonly").value = m.existingMeta["modelspec.architecture"] || "";
     $("metaDescInput").value = m.existingMeta["modelspec.description"] || "";
     $("metaUsageInput").value = m.existingMeta["modelspec.usage_hint"] || "";
-    $("metaStripOtCheck").checked = false;
-    $("metaOtBadge").classList.toggle("hidden", !m.hasOtConfig);
+    $("metaStripConfigCheck").checked = false;
+    $("metaStripConfigCheck").disabled = m.embeddedConfigKeys.length === 0;
+    const badge = $("metaConfigBadge");
+    badge.textContent = m.embeddedConfigKeys.join(", ");
+    badge.classList.toggle("hidden", m.embeddedConfigKeys.length === 0);
     $("metaGenStatusBox").textContent = "—";
     renderMetaFileList();
     renderMetaExtraKv();
@@ -2350,8 +2358,8 @@ async function saveLoraMeta() {
     toast(t("meta.toastSelectFirst"), "err");
     return;
   }
-  const stripOt = $("metaStripOtCheck").checked && m.hasOtConfig;
-  if (stripOt && !confirm(t("meta.confirmStripOt"))) return;
+  const stripKeys = ($("metaStripConfigCheck").checked && m.embeddedConfigKeys.length) ? m.embeddedConfigKeys.slice() : [];
+  if (stripKeys.length && !confirm(t("meta.confirmStripConfig", { keys: stripKeys.join(", ") }))) return;
 
   const updates = Object.assign({}, m.pendingExtraKv || {});
   const setIfVal = (key, val) => {
@@ -2375,14 +2383,17 @@ async function saveLoraMeta() {
       body: JSON.stringify({
         lora_path: m.selectedPath,
         updates,
-        delete_keys: stripOt ? ["ot_config"] : [],
+        delete_keys: stripKeys,
       }),
     });
     m.existingMeta = res.metadata || {};
     m.pendingExtraKv = {};
-    m.hasOtConfig = "ot_config" in m.existingMeta;
-    $("metaStripOtCheck").checked = false;
-    $("metaOtBadge").classList.toggle("hidden", !m.hasOtConfig);
+    m.embeddedConfigKeys = (res.summary && res.summary.embedded_config_keys) || [];
+    $("metaStripConfigCheck").checked = false;
+    $("metaStripConfigCheck").disabled = m.embeddedConfigKeys.length === 0;
+    const badge = $("metaConfigBadge");
+    badge.textContent = m.embeddedConfigKeys.join(", ");
+    badge.classList.toggle("hidden", m.embeddedConfigKeys.length === 0);
     if (res.summary) {
       const idx = m.items.findIndex((x) => x.path === m.selectedPath);
       if (idx >= 0) m.items[idx] = res.summary;

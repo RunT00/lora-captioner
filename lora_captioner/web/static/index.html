@@ -255,7 +255,7 @@
         <div class="filter-tabs meta-filter-tabs">
           <button class="tab active" data-meta-filter="all" data-i18n="filter.all">全部</button>
           <button class="tab" data-meta-filter="missing_desc" data-i18n="meta.filterMissing">缺描述</button>
-          <button class="tab" data-meta-filter="has_ot_config" data-i18n="meta.filterOt">含 ot_config</button>
+          <button class="tab" data-meta-filter="has_config" data-i18n="meta.filterConfig">含内嵌配置</button>
         </div>
       </div>
       <div id="metaFileList" class="meta-file-list">
@@ -308,9 +308,9 @@
         </div>
 
         <label class="inline-check meta-ot-strip">
-          <input id="metaStripOtCheck" type="checkbox" />
-          <span data-i18n="meta.stripOt">写入时同时移除 ot_config（去除可能包含本机路径的内嵌训练配置）</span>
-          <span id="metaOtBadge" class="badge hidden" style="margin-left:auto;">ot_config</span>
+          <input id="metaStripConfigCheck" type="checkbox" />
+          <span data-i18n="meta.stripConfig">写入时同时移除内嵌训练配置（去除可能包含本机路径的字段）</span>
+          <span id="metaConfigBadge" class="badge hidden" style="margin-left:auto;"></span>
         </label>
 
         <details class="meta-kv-details" open>
