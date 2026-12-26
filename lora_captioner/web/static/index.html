@@ -11,6 +11,7 @@
     <div class="brand">
       <span class="brand-dot"></span>
       <span>LoRA Captioner</span>
+      <button id="langToggleBtn" class="lang-btn" title="切换界面语言 (中文 / English)" data-i18n-title="topbar.langTitle">EN</button>
     </div>
 
     <div class="mode-switch" role="tablist" aria-label="工作模式" data-i18n-aria-label="mode.aria">
@@ -29,6 +30,8 @@
       <button id="openFolderBtn" class="btn btn-primary" data-i18n="topbar.open">打开</button>
     </div>
 
+    <span class="topbar-divider" aria-hidden="true"></span>
+
     <div class="top-actions">
       <span id="captionTopActions" class="top-action-group">
         <button id="openBatchModalBtn" class="btn btn-accent" data-i18n="topbar.batchCaption">批量打标</button>
@@ -36,9 +39,8 @@
       </span>
       <span id="curationTopActions" class="top-action-group hidden">
         <button id="openCurationRunBtn" class="btn btn-accent" data-i18n="topbar.curationRun">开始质检 / CSV</button>
-        <button id="openCurationExportBtn" class="btn btn-primary" data-i18n="topbar.curationExport">导出数据集 / 分桶</button>
+        <button id="openCurationExportBtn" class="btn btn-ghost" data-i18n="topbar.curationExport">导出数据集 / 分桶</button>
       </span>
-      <button id="langToggleBtn" class="btn btn-ghost lang-btn" title="切换界面语言 (中文 / English)" data-i18n-title="topbar.langTitle">EN</button>
       <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings">设置</button>
     </div>
   </header>
@@ -107,18 +109,20 @@
       <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
       <div class="editor-actions">
-        <div class="row-gap">
+        <div class="editor-primary-row">
           <button id="revertBtn" class="btn btn-ghost" data-i18n="editor.revert">撤销</button>
           <button id="saveBtn" class="btn btn-primary" data-i18n="editor.save">保存</button>
           <button id="saveNextBtn" class="btn btn-accent" data-i18n="editor.saveNext">保存并下一张</button>
-          <button id="deleteImgBtn" class="btn btn-danger" style="margin-left:auto;" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
         </div>
         <div class="recaption-box">
           <select id="quickPresetSelect"></select>
           <button id="recaptionOneBtn" class="btn btn-ghost" data-i18n="editor.recaptionOne">VLM 重打当前图</button>
         </div>
       </div>
-      <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint">快捷键：Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图</div>
+      <div class="editor-footer-row">
+        <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint">快捷键：Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图</div>
+        <button id="deleteImgBtn" class="btn btn-danger-outline btn-sm" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
+      </div>
     </aside>
   </main>
 
@@ -227,7 +231,7 @@
       <div class="cur-actions-bottom">
         <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne">重新质检当前图</button>
         <button id="curRefreshBtn" class="btn btn-ghost" data-i18n="cur.refresh">刷新列表</button>
-        <button id="curDeleteBtn" class="btn btn-danger" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
+        <button id="curDeleteBtn" class="btn btn-danger-outline" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
       </div>
       <div class="editor-hint muted" data-i18n="cur.hint">快捷键：T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放</div>
     </aside>

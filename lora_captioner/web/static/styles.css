@@ -55,6 +55,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-accent { background: var(--accent); color: #05221f; font-weight: 600; }
 .btn-accent:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
 .btn-danger { background: var(--danger); color: #fff; }
+.btn-danger-outline {
+  background: transparent;
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+.btn-danger-outline:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: var(--danger);
+  color: #fecaca;
+}
 .btn-ghost { background: var(--panel-2); border-color: var(--border); }
 .btn-ghost:hover:not(:disabled) { background: #26303d; }
 
@@ -80,11 +90,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 
 /* Topbar */
 .topbar {
-  height: 52px;
-  padding: 0 14px;
+  min-height: 52px;
+  padding: 6px 14px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -95,6 +105,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   gap: 8px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .brand-dot {
   width: 9px;
@@ -102,21 +113,38 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   border-radius: 50%;
   background: var(--accent);
 }
+.topbar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  flex-shrink: 0;
+}
 .folder-bar {
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 6px;
+  min-width: 180px;
 }
-.folder-bar input[type="text"] { flex: 1; min-width: 140px; }
+.folder-bar input[type="text"] { flex: 1; min-width: 110px; }
 .top-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+.top-actions .btn, .folder-bar .btn { white-space: nowrap; }
 .lang-btn {
-  padding: 5px 8px;
+  padding: 2px 7px;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
   white-space: nowrap;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  background: #0d1116;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.lang-btn:hover {
+  color: var(--text);
+  border-color: var(--primary);
+  background: var(--panel-2);
 }
 
 /* Job Banner */
@@ -321,11 +349,25 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   padding: 10px;
 }
 .editor-actions { display: flex; flex-direction: column; gap: 8px; }
+.editor-primary-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 8px;
+}
+.editor-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  border-top: 1px solid rgba(43, 52, 66, 0.55);
+}
+.editor-footer-row .btn-sm { flex-shrink: 0; }
 .row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row-gap > button { flex: 0 0 auto; }
 .recaption-box { display: flex; gap: 6px; }
 .recaption-box select { flex: 1; min-width: 0; }
-.editor-hint { font-size: 11px; }
+.editor-hint { font-size: 11px; line-height: 1.35; }
 
 /* Modals */
 .modal {
@@ -644,6 +686,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
+}
+
+@media (max-width: 1240px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; padding: 8px 12px; }
+  .topbar-divider { display: none; }
+  .folder-bar { order: 3; flex: 1 1 100%; min-width: 0; }
+  .top-actions { margin-left: auto; }
 }
 
 @media (max-width: 1120px) {
