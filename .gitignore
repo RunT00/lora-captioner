@@ -28,10 +28,10 @@ review_output/
 selection.json
 curation_report*.csv
 review_gallery.html
-curation/*/
-curation/*.csv
-curation/*.html
-curation/*.json
+scripts/*/
+scripts/*.csv
+scripts/*.html
+scripts/*.json
 
 # OS files
 Thumbs.db

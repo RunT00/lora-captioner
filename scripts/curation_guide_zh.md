@@ -81,26 +81,26 @@
 先安装可选依赖（`pip install -e ".[filter]"`，仅独立脚本 `quality_filter.py` 需要；网页工作台内置的筛选模式仅需 `Pillow` + 标准库），然后通过参数运行：
 
 ```powershell
-python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
+python scripts/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
 ```
 
 如使用带思考模式的服务端，可追加 `--disable-reasoning`。也支持通过环境变量 `VLM_API_URL`、`VLM_API_KEY`、`VLM_MODEL` 传参。
 
 ### 2. 按 CSV 分类并生成离线 HTML 点选台
-使用 **`curation/build_review_gallery.py`**：
+使用 **`scripts/build_review_gallery.py`**：
 
 ```powershell
 # 最简默认用法（读 ./datasets/reports/curation_report.csv 和 ./datasets/raw，输出到 ./datasets/review）
-python curation/build_review_gallery.py
+python scripts/build_review_gallery.py
 
 # 显式指定路径
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
 # 省磁盘空间（硬链接 + 不复制 rejected 图片，HTML 直接引用原图）
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
 
 # 临时调整锐度门槛（例如将 train_candidates 阈值提到 30）
-python curation/build_review_gallery.py --sharp-threshold 30
+python scripts/build_review_gallery.py --sharp-threshold 30
 ```
 
 跑完后双击打开 `datasets\review\review_gallery.html` 进行人工点选：
@@ -112,7 +112,7 @@ python curation/build_review_gallery.py --sharp-threshold 30
 自动创建 `train/` 与 `val/` 文件夹，并默认生成同名 `.txt` 标注文件（可直接导入 OneTrainer / ai-toolkit / kohya_ss，也可用本仓库主工具 `lora-captioner` 继续批量重打与质检）：
 
 ```powershell
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 ```
 
 * 若 `selection.json` 仍在下载目录，将 `./selection.json` 替换为 `"$HOME\Downloads\selection.json"`。

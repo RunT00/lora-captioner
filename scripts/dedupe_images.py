@@ -6,13 +6,13 @@ Dry-run by default: source images are never modified unless --move-to or --delet
 
 Examples:
     # Preview exact + near-duplicate clusters and write a CSV report
-    python curation/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
+    python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
 
     # Move duplicates (keeping the best copy per cluster) to a quarantine folder
-    python curation/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
+    python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
 
     # Only exact byte duplicates (SHA-256)
-    python curation/dedupe_images.py --images ./datasets/raw --exact-only --move-to ./datasets/raw/_dupes_exact
+    python scripts/dedupe_images.py --images ./datasets/raw --exact-only --move-to ./datasets/raw/_dupes_exact
 """
 
 from __future__ import annotations

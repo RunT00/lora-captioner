@@ -7,11 +7,11 @@
 
 常用命令：
   1) 分类并生成预览页（默认读取 ./datasets/reports/curation_report.csv 和 ./datasets/raw）：
-     python curation/build_review_gallery.py
-     python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+     python scripts/build_review_gallery.py
+     python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
   2) 人工在 HTML 页面点选并导出 selection.json 后，生成最终训练目录（含 .txt caption）：
-     python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
+     python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 """
 
 from __future__ import annotations

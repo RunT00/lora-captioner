@@ -81,7 +81,7 @@ All commands below assume the repository root directory, using the gitignored `d
 Install optional dependencies first (`pip install -e ".[filter]"` — only needed for standalone `quality_filter.py`; the Web Gallery's Curation mode only uses `Pillow` + stdlib):
 
 ```bash
-python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
+python scripts/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
 ```
 
 Append `--disable-reasoning` for thinking-capable servers. You can also pass `VLM_API_URL`, `VLM_API_KEY`, and `VLM_MODEL` via environment variables.
@@ -89,16 +89,16 @@ Append `--disable-reasoning` for thinking-capable servers. You can also pass `VL
 ### 2. Bucket Candidates & Generate Offline Review Gallery
 ```bash
 # Default paths (./datasets/reports/curation_report.csv, ./datasets/raw -> ./datasets/review)
-python curation/build_review_gallery.py
+python scripts/build_review_gallery.py
 
 # Explicit paths
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
 # Save disk space (hardlinks + skip copying rejected images)
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
 
 # Adjust sharpness threshold
-python curation/build_review_gallery.py --sharp-threshold 30
+python scripts/build_review_gallery.py --sharp-threshold 30
 ```
 
 Open `datasets/review/review_gallery.html` in a browser:
@@ -110,7 +110,7 @@ Open `datasets/review/review_gallery.html` in a browser:
 Creates `train/` and `val/` folders with sidecar `.txt` captions (ready for OneTrainer / ai-toolkit / kohya_ss, or further batch captioning with `lora-captioner`):
 
 ```bash
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 ```
 
 * Add `--no-captions` if you want to skip writing the preliminary `.txt` files and caption everything fresh with `lora-captioner`.

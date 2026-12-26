@@ -1,4 +1,4 @@
-"""Unit tests for curation/dedupe_images.py."""
+"""Unit tests for scripts/dedupe_images.py."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from curation import dedupe_images
+from scripts import dedupe_images
 
 
 class _FakeTTY(io.StringIO):

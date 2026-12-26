@@ -19,7 +19,7 @@
 - **送检图按需缩放**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。
 - **断点续跑与原子写入**：打标默认跳过已有非空 `.txt`，筛选默认跳过已完成/低清记录，中断后重跑无缝继续。
 - **质检与批量词条编辑**：一键检查缺 `.txt`、空文件、含中日韩字符、缺触发词、残留标记与长度异常；支持批量查找替换（含正则）、去禁用词、补触发词前缀（默认先预览再写入）。
-- **独立 `curation/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`，仅需 Pillow + 标准库，默认 dry-run），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。
+- **独立 `scripts/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`）、LoRA `.safetensors` metadata 自动写入脚本（`auto_lora_metadata.py`，自动读取 OneTrainer 训练配置与数据集 `.txt`，可选调用本地 VLM 结合样图总结），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。
 
 ## 安装依赖
 
@@ -31,7 +31,7 @@ pip install -r requirements.txt
 
 ```powershell
 pip install -e ".[web]"      # CLI + 本地 Web 画廊
-pip install -e ".[filter]"   # 可选 curation/ 依赖
+pip install -e ".[filter]"   # 可选 scripts/quality_filter.py 依赖
 ```
 
 > 仅使用 CLI 时只需 `Pillow`；使用本地 Web 画廊需要 `fastapi`、`uvicorn`、`pydantic`。
@@ -86,29 +86,36 @@ python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, bes
 python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, best quality" --prepend-trigger ohwx_char --apply
 ```
 
-### 3. 独立数据集脚本 (`curation/`)
+### 3. 独立工具脚本 (`scripts/`)
 
-> 说明：网页工作台内置的「筛选工作台」（`lora_captioner/curation.py`）和去重脚本 `curation/dedupe_images.py` 仅需 `Pillow` + 标准库；只有单独运行旧版脚本 `curation/quality_filter.py` 时才需要安装下面的可选依赖。
+> 说明：网页工作台内置的「筛选工作台」（`lora_captioner/curation.py`）、`scripts/dedupe_images.py` 与 `scripts/auto_lora_metadata.py` 仅需 `Pillow` + 标准库；只有单独运行旧版脚本 `scripts/quality_filter.py` 时才需要安装下面的可选依赖。
 
 ```powershell
 # 精确 (SHA-256) + 近似 (64-bit dHash) 去重（默认 dry-run 预览，不改动文件）
-python curation/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
-python curation/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
+python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/reports/dedupe_report.csv
+python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
+
+# 自动汇总 OneTrainer 训练配置 + 数据集 .txt 写入 LoRA .safetensors __metadata__（默认 dry-run）
+python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+# 确认无误后写入（加 --use-vlm 会自动读取 config.local.json 调用本地 VLM 结合样图润色描述）
+python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
 # 旧版独立 CLI 初筛（可选依赖：opencv-python, numpy, requests）
 pip install -e ".[filter]"
 
 # 1. 计算锐度指标 + 调用 VLM 结构化质检 -> datasets/reports/curation_report.csv
-python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
+python scripts/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
 
 # 2. 按 CSV 分类并生成离线 HTML 点选页 -> datasets/review/review_gallery.html
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
 # 3. 导出 train/val 目录与 .txt 标注 -> datasets/final/
-python curation/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
+python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 ```
 
-完整筛选流程说明见 [curation/curation_guide_zh.md](./curation/curation_guide_zh.md)（[English](./curation/curation_guide.md)）。
+`auto_lora_metadata.py` 会直接解析 `.safetensors` header 实测 `lora_rank` 与是否含 text encoder 权重，读取 OneTrainer `config/*.json` 与 `backup/*/meta.json`（优先采用文件名里的 step/epoch），统计 `train`/`val` 张数并自动识别占比 ≥ 70% 的 `trigger_word`，最后调用 OneTrainer 的 `set_lora_metadata.py`（自动从 `--workspace`、`SET_LORA_METADATA_SCRIPT` 环境变量或 `--set-meta-script` 查找）原地原子写入 `__metadata__`。默认不写入任何本地绝对路径（`--embed-config` 需显式开启）。
+
+完整筛选流程说明见 [scripts/curation_guide_zh.md](./scripts/curation_guide_zh.md)（[English](./scripts/curation_guide.md)）。
 
 ## 自定义预设
 
@@ -129,7 +136,7 @@ lora_captioner/
 ├── curation.py      # 内置锐度/VLM 质检引擎、分桶、标记、CSV/meta 读写与导出
 ├── cli.py           # CLI 入口
 └── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 工作台（含 i18n.js 中英双语）
-curation/            # 独立去重脚本（dedupe_images.py）与旧版初筛/离线 HTML 点选脚本
+scripts/             # 独立去重脚本（dedupe_images.py）、LoRA metadata 自动写入（auto_lora_metadata.py）与旧版初筛/点选脚本
 datasets/            # 本地数据工作目录，已加入 .gitignore（raw/, reports/, review/, final/）
 tests/               # 单元测试与端到端 API 测试（无需联网或监听端口）
 ```
