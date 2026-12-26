@@ -22,10 +22,11 @@ import csv
 import hashlib
 import shutil
 import sys
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, TextIO, Tuple
 
 from PIL import Image, ImageOps
 
@@ -147,49 +148,186 @@ def scan_images(
     return files
 
 
+def _format_duration(seconds: float) -> str:
+    secs = max(0, int(round(seconds)))
+    hours, rem = divmod(secs, 3600)
+    mins, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours:d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _format_count(value: float) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 100_000:
+        return f"{value / 1_000:.1f}K"
+    return f"{int(round(value))}"
+
+
+def _supports_unicode_blocks(stream: TextIO) -> bool:
+    encoding = getattr(stream, "encoding", None) or ""
+    if not encoding:
+        return False
+    try:
+        "█░".encode(encoding)
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
+class _ProgressBar:
+    """Lightweight stdlib-only progress bar (inline on TTY, milestone lines otherwise)."""
+
+    def __init__(
+        self,
+        total: int,
+        desc: str,
+        unit: str = "it",
+        enabled: bool = True,
+        stream: Optional[TextIO] = None,
+        bar_width: int = 24,
+        min_interval: float = 0.1,
+    ) -> None:
+        self.total = max(0, int(total))
+        self.desc = desc
+        self.unit = unit
+        self.stream: TextIO = stream if stream is not None else sys.stderr
+        self.enabled = bool(enabled) and self.total > 0
+        self.is_tty = bool(self.enabled and hasattr(self.stream, "isatty") and self.stream.isatty())
+        self.bar_width = max(10, bar_width)
+        self.min_interval = min_interval
+        self.current = 0
+        self._start = time.monotonic()
+        self._last_render = 0.0
+        self._last_len = 0
+        self._last_milestone = -1
+        self._closed = False
+        if self.is_tty and _supports_unicode_blocks(self.stream):
+            self._fill_char, self._empty_char = "█", "░"
+        else:
+            self._fill_char, self._empty_char = "#", "-"
+        if self.enabled and self.is_tty:
+            self._render(force=True)
+
+    def update(self, step: int = 1) -> None:
+        if not self.enabled or self._closed or step <= 0:
+            return
+        self.current = min(self.total, self.current + step)
+        now = time.monotonic()
+        if self.is_tty:
+            if self.current >= self.total or (now - self._last_render) >= self.min_interval:
+                self._render(force=True)
+        else:
+            pct_step = (self.current * 10) // self.total
+            if self.current >= self.total or pct_step > self._last_milestone:
+                self._last_milestone = pct_step
+                self._render_plain(now)
+
+    def close(self) -> None:
+        if not self.enabled or self._closed:
+            return
+        self._closed = True
+        if self.is_tty:
+            self._render(force=True)
+            self.stream.write("\n")
+            self.stream.flush()
+        elif self.current < self.total or self._last_milestone < 10:
+            self._render_plain(time.monotonic())
+
+    def _stats(self, now: float) -> Tuple[float, float, str]:
+        elapsed = max(1e-6, now - self._start)
+        frac = min(1.0, self.current / self.total)
+        rate = self.current / elapsed
+        if self.current >= self.total:
+            timing = _format_duration(elapsed)
+        elif rate > 0:
+            timing = f"ETA {_format_duration((self.total - self.current) / rate)}"
+        else:
+            timing = "ETA --:--"
+        return frac, rate, timing
+
+    def _format_rate(self, rate: float) -> str:
+        if rate >= 100:
+            return f"{_format_count(rate)} {self.unit}/s"
+        return f"{rate:.1f} {self.unit}/s"
+
+    def _render(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and (now - self._last_render) < self.min_interval:
+            return
+        self._last_render = now
+        frac, rate, timing = self._stats(now)
+        filled = int(round(self.bar_width * frac))
+        bar = self._fill_char * filled + self._empty_char * (self.bar_width - filled)
+        count_str = f"{_format_count(self.current)}/{_format_count(self.total)}"
+        line = f"{self.desc} [{bar}] {frac * 100:5.1f}% ({count_str}) | {self._format_rate(rate)} | {timing}"
+        term_width = shutil.get_terminal_size((100, 20)).columns
+        if len(line) >= term_width and term_width > 20:
+            line = line[: term_width - 1]
+        pad = " " * max(0, self._last_len - len(line))
+        self._last_len = len(line)
+        self.stream.write(f"\r{line}{pad}")
+        self.stream.flush()
+
+    def _render_plain(self, now: float) -> None:
+        frac, rate, timing = self._stats(now)
+        count_str = f"{_format_count(self.current)}/{_format_count(self.total)}"
+        self.stream.write(
+            f"{self.desc}: {frac * 100:5.1f}% ({count_str}) | {self._format_rate(rate)} | {timing}\n"
+        )
+        self.stream.flush()
+
+
 def analyze_images(
     root: Path,
     files: Sequence[Path],
     exact_only: bool = False,
+    show_progress: bool = False,
 ) -> List[ImageInfo]:
     infos: List[ImageInfo] = []
-    for p in files:
-        rel = p.relative_to(root).as_posix()
-        size_bytes = p.stat().st_size
-        sha = _compute_sha256(p)
-        width = 0
-        height = 0
-        dhash: Optional[int] = None
-        sharpness = 0.0
-        err = ""
-        if not exact_only:
-            try:
-                with Image.open(p) as im:
-                    im = ImageOps.exif_transpose(im)
-                    width, height = im.size
-                    dhash, sharpness = _compute_dhash_and_sharpness(im)
-            except Exception as exc:
-                err = str(exc)
-        else:
-            try:
-                with Image.open(p) as im:
-                    im = ImageOps.exif_transpose(im)
-                    width, height = im.size
-            except Exception as exc:
-                err = str(exc)
-        infos.append(
-            ImageInfo(
-                path=p,
-                rel_path=rel,
-                size_bytes=size_bytes,
-                sha256=sha,
-                width=width,
-                height=height,
-                dhash=dhash,
-                sharpness=sharpness,
-                error=err,
+    bar = _ProgressBar(len(files), desc="Analyzing", unit="img", enabled=show_progress)
+    try:
+        for p in files:
+            rel = p.relative_to(root).as_posix()
+            size_bytes = p.stat().st_size
+            sha = _compute_sha256(p)
+            width = 0
+            height = 0
+            dhash: Optional[int] = None
+            sharpness = 0.0
+            err = ""
+            if not exact_only:
+                try:
+                    with Image.open(p) as im:
+                        im = ImageOps.exif_transpose(im)
+                        width, height = im.size
+                        dhash, sharpness = _compute_dhash_and_sharpness(im)
+                except Exception as exc:
+                    err = str(exc)
+            else:
+                try:
+                    with Image.open(p) as im:
+                        im = ImageOps.exif_transpose(im)
+                        width, height = im.size
+                except Exception as exc:
+                    err = str(exc)
+            infos.append(
+                ImageInfo(
+                    path=p,
+                    rel_path=rel,
+                    size_bytes=size_bytes,
+                    sha256=sha,
+                    width=width,
+                    height=height,
+                    dhash=dhash,
+                    sharpness=sharpness,
+                    error=err,
+                )
             )
-        )
+            bar.update(1)
+    finally:
+        bar.close()
     return infos
 
 
@@ -198,6 +336,7 @@ def cluster_duplicates(
     exact_only: bool = False,
     threshold: int = 6,
     max_aspect_diff: float = 0.25,
+    show_progress: bool = False,
 ) -> Tuple[List[List[int]], Dict[Tuple[int, int], Tuple[str, int]]]:
     """Return duplicate clusters (size >= 2) and pair match metadata."""
     n = len(infos)
@@ -218,25 +357,37 @@ def cluster_duplicates(
     # 2. Perceptual dHash matches (only between different SHA-256 representatives)
     if not exact_only and threshold >= 0:
         reps: List[int] = [g[0] for g in by_sha.values() if infos[g[0]].dhash is not None]
-        for i in range(len(reps)):
-            ia = reps[i]
-            a = infos[ia]
-            ha = a.dhash
-            assert ha is not None
-            for j in range(i + 1, len(reps)):
-                ib = reps[j]
-                b = infos[ib]
-                hb = b.dhash
-                assert hb is not None
-                dist = (ha ^ hb).bit_count()
-                if dist > threshold:
-                    continue
-                if max_aspect_diff > 0 and a.aspect > 0 and b.aspect > 0:
-                    ratio_diff = abs(a.aspect - b.aspect) / max(a.aspect, b.aspect)
-                    if ratio_diff > max_aspect_diff:
+        num_reps = len(reps)
+        total_pairs = num_reps * (num_reps - 1) // 2
+        bar = _ProgressBar(
+            total_pairs,
+            desc="Matching",
+            unit="pair",
+            enabled=show_progress and total_pairs >= 10_000,
+        )
+        try:
+            for i in range(num_reps):
+                ia = reps[i]
+                a = infos[ia]
+                ha = a.dhash
+                assert ha is not None
+                for j in range(i + 1, num_reps):
+                    ib = reps[j]
+                    b = infos[ib]
+                    hb = b.dhash
+                    assert hb is not None
+                    dist = (ha ^ hb).bit_count()
+                    if dist > threshold:
                         continue
-                uf.union(ia, ib)
-                pair_reason[(min(ia, ib), max(ia, ib))] = ("near_dhash", dist)
+                    if max_aspect_diff > 0 and a.aspect > 0 and b.aspect > 0:
+                        ratio_diff = abs(a.aspect - b.aspect) / max(a.aspect, b.aspect)
+                        if ratio_diff > max_aspect_diff:
+                            continue
+                    uf.union(ia, ib)
+                    pair_reason[(min(ia, ib), max(ia, ib))] = ("near_dhash", dist)
+                bar.update(num_reps - 1 - i)
+        finally:
+            bar.close()
 
     groups: Dict[int, List[int]] = defaultdict(list)
     for idx in range(n):
@@ -367,6 +518,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also move/delete matching .txt caption sidecars when moving/deleting duplicates",
     )
+    parser.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="Disable progress bar output",
+    )
     return parser
 
 
@@ -383,8 +539,9 @@ def main() -> int:
         return 1
 
     files = scan_images(root, recursive=args.recursive, exclude_dir=move_to)
-    print(f"Scanning {len(files)} images in {root} ...")
-    infos = analyze_images(root, files, exact_only=args.exact_only)
+    print(f"Scanning {len(files)} images in {root} ...", flush=True)
+    show_progress = not args.no_progress
+    infos = analyze_images(root, files, exact_only=args.exact_only, show_progress=show_progress)
 
     decode_errors = [i for i in infos if i.error]
     if decode_errors:
@@ -397,6 +554,7 @@ def main() -> int:
         exact_only=args.exact_only,
         threshold=args.threshold,
         max_aspect_diff=args.max_aspect_diff,
+        show_progress=show_progress,
     )
 
     mode = "MOVE" if move_to else ("DELETE" if args.delete else "DRY-RUN")
