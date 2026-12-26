@@ -78,7 +78,7 @@ These are trainer-agnostic sanity checks for modern DiT / Flow-Matching and SDXL
 All commands below assume the repository root directory, using the gitignored `datasets/` workspace (`datasets/raw`, `datasets/reports`, `datasets/review`, `datasets/final`).
 
 ### 1. Run Sharpness Screening & VLM QC (CSV)
-Install optional dependencies first (`pip install -r requirements-filter.txt`):
+Install optional dependencies first (`pip install -e ".[filter]"` — only needed for standalone `quality_filter.py`; the Web Gallery's Curation mode only uses `Pillow` + stdlib):
 
 ```bash
 python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b

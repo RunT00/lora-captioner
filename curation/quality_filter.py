@@ -2,7 +2,7 @@
 """Pre-screen LoRA candidate images by resolution/sharpness and VLM structured QC.
 
 Requires optional dependencies: opencv-python, numpy, requests.
-Install via: pip install -r requirements-filter.txt  (or: pip install ".[filter]")
+Install via: pip install -e ".[filter]"  (or: pip install ".[filter]")
 """
 
 from __future__ import annotations

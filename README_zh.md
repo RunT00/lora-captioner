@@ -85,8 +85,10 @@ python -m lora_captioner replace "D:\datasets\char01" --remove "masterpiece, bes
 
 ### 3. 可选：数据集初筛与人工点选 (`curation/`)
 
+> 说明：网页工作台内置的「筛选工作台」（`lora_captioner/curation.py`）和去重脚本 `curation/dedupe_images.py` 仅需 `Pillow` + 标准库；只有单独运行旧版脚本 `curation/quality_filter.py` 时才需要安装下面的可选依赖。
+
 ```powershell
-pip install -r requirements-filter.txt
+pip install -e ".[filter]"
 
 # 1. 计算锐度指标 + 调用 VLM 结构化质检 -> datasets/reports/curation_report.csv
 python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b

@@ -78,7 +78,7 @@
 以下默认在仓库根目录执行，数据统一放在已被 `.gitignore` 忽略的 `datasets/` 工作目录（`datasets/raw`、`datasets/reports`、`datasets/review`、`datasets/final`）。
 
 ### 1. 运行初筛与 VLM 质检（生成 CSV）
-先安装可选依赖（`pip install -r requirements-filter.txt`），然后通过参数运行：
+先安装可选依赖（`pip install -e ".[filter]"`，仅独立脚本 `quality_filter.py` 需要；网页工作台内置的筛选模式仅需 `Pillow` + 标准库），然后通过参数运行：
 
 ```powershell
 python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b

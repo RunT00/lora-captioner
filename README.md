@@ -85,8 +85,10 @@ python -m lora_captioner replace "/path/to/dataset" --remove "masterpiece, best 
 
 ### 3. Optional Dataset Pre-Screening (`curation/`)
 
+> Note: The built-in **Curation** mode in the Web Gallery (`lora_captioner/curation.py`) and `curation/dedupe_images.py` only require `Pillow` + stdlib. Only the standalone `curation/quality_filter.py` script needs the optional `filter` extra below.
+
 ```bash
-pip install -r requirements-filter.txt
+pip install -e ".[filter]"
 
 # 1. Compute sharpness metrics + run VLM structured QC -> datasets/reports/curation_report.csv
 python curation/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
