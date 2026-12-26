@@ -96,9 +96,9 @@ python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/repo
 python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
 
 # 自动汇总 OneTrainer 训练配置 + 数据集 .txt 写入 LoRA .safetensors __metadata__（默认 dry-run）
-python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
 # 确认无误后写入（加 --use-vlm 会自动读取 config.local.json 调用本地 VLM 结合样图润色描述）
-python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
 # 旧版独立 CLI 初筛（可选依赖：opencv-python, numpy, requests）
 pip install -e ".[filter]"

@@ -6,14 +6,14 @@ Dry-run by default: pass --apply to actually modify the .safetensors metadata.
 
 Examples:
     # Preview extracted metadata (no file modification)
-    python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run
+    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run
 
     # Apply metadata directly into .safetensors using dataset captions
-    python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
+    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --apply
 
     # Also ask a local OpenAI-compatible VLM to inspect sample images + captions
     # (automatically reuses config.local.json if present, or pass --api-url / --model)
-    python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --use-vlm --disable-reasoning --apply
+    python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --use-vlm --disable-reasoning --apply
 """
 
 from __future__ import annotations

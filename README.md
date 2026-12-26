@@ -96,9 +96,9 @@ python scripts/dedupe_images.py --images ./datasets/raw --report ./datasets/repo
 python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw/_dupes
 
 # Auto-write LoRA .safetensors __metadata__ from OneTrainer workspace + dataset captions (dry-run by default)
-python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
 # Write metadata in place (add --use-vlm to also inspect sample images + captions via config.local.json)
-python scripts/auto_lora_metadata.py ./models/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/OneTrainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
 # Legacy standalone CLI screening (optional dependency: opencv-python, numpy, requests)
 pip install -e ".[filter]"
