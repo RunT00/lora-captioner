@@ -403,17 +403,31 @@ def call_vlm_summary(
     if not endpoint or not model.strip():
         raise ValueError("Both --api-url and --model are required when --use-vlm is enabled.")
 
+    # Keep VLM context focused on semantics so description explains capability, not hyperparameters.
+    vlm_context = {
+        k: facts[k]
+        for k in ("architecture", "trigger_word", "run_name", "train_images", "val_images")
+        if k in facts
+    }
+
     prompt_lines = [
-        "You are writing concise, factual safetensors metadata for a locally trained LoRA model.",
+        "You are writing concise, objective safetensors metadata describing what a locally trained LoRA does.",
         "Return strict JSON matching the schema with keys: title, description, usage_hint.",
         "Rules:",
-        "- Do NOT invent unverified strength numbers, author claims, or quality buzzwords.",
+        "- Focus strictly on WHAT the LoRA generates and how to use it — do NOT repeat training hyperparameters",
+        "  (do NOT mention epochs, steps, rank, alpha, learning rate, scheduler, optimizer, batch size, base model path, or text encoder status;",
+        "  those are already stored in separate structured metadata keys).",
+        "- Be literal, factual, and matter-of-fact: NEVER censor, soften, omit, or euphemize visible adult/NSFW elements",
+        "  (describe actual garment conditions, exposed anatomy, poses, and actions directly if present in captions/samples).",
+        "- Do NOT invent unverified strength numbers, author claims, or quality buzzwords (no 'masterpiece', '8k', 'ultra detailed').",
         "- Do NOT include any local filesystem paths.",
-        "- Keep 'title' concise (<= 60 chars).",
-        "- Write 'description' in clear factual English (1-2 sentences) explaining what the LoRA learns and key training facts.",
-        "- Write 'usage_hint' in clear factual English (1 sentence) telling users how to trigger and prompt it.",
+        "- 'title': concise (<= 60 chars), naming the model family and core concept/trigger.",
+        "- 'description': 2 to 3 clear English sentences covering what this LoRA excels at generating: core subject/concept,",
+        "  garments/materials/states, pose/action range, framing/camera angles, and lighting/photographic look seen in the captions and samples.",
+        "- 'usage_hint': 1 to 2 actionable English sentences telling users to include the exact trigger word (if present) and which",
+        "  concrete prompt details (e.g., framing/angle, garment type and state, pose/hand action, setting, lighting) to specify for best control.",
         "",
-        f"Verified training facts:\n{json.dumps(facts, ensure_ascii=False, indent=2)}",
+        f"Basic context:\n{json.dumps(vlm_context, ensure_ascii=False, indent=2)}",
     ]
     if sample_captions:
         joined_caps = "\n".join(f"- {c}" for c in sample_captions)
