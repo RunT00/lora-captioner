@@ -32,6 +32,25 @@ REPORTS_DIR = PROJECT_ROOT / "datasets" / "reports"
 REVIEW_DIR = PROJECT_ROOT / "datasets" / "review"
 FINAL_DIR = PROJECT_ROOT / "datasets" / "final"
 
+# Serializes in-process CSV/meta/decisions reads vs atomic replaces on Windows.
+_CSV_IO_LOCK = threading.RLock()
+
+
+def _atomic_replace(tmp: Path, dst: Path, retries: int = 10, base_delay: float = 0.05) -> None:
+    """Replace dst with tmp, retrying transient Windows sharing/AV PermissionErrors."""
+    for attempt in range(retries):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if attempt >= retries - 1:
+                raise
+            time.sleep(base_delay * (attempt + 1))
+
+
+def _temp_sibling(dst: Path) -> Path:
+    return dst.with_name(f".{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+
 BUCKETS: List[Tuple[str, str]] = [
     ("train_candidates", "Train Candidates (clean, uncropped, sharp, matches target)"),
     ("watermark_review", "Watermark Review (otherwise clean; inspect for cleanup/crop)"),
@@ -290,14 +309,15 @@ def save_curation_meta_atomic(csv_path: Path, meta: Dict[str, Any]) -> Path:
     """Atomically write run parameters alongside a CSV report."""
     meta_p = meta_path_for_csv(csv_path)
     meta_p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = meta_p.with_name(f".{meta_p.name}.{os.getpid()}.tmp")
+    tmp = _temp_sibling(meta_p)
     try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, meta_p)
+        with _CSV_IO_LOCK:
+            with tmp.open("w", encoding="utf-8", newline="\n") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            _atomic_replace(tmp, meta_p)
     finally:
         if tmp.exists():
             try:
@@ -411,28 +431,30 @@ def load_curation_csv(csv_path: Path) -> Dict[str, Dict[str, Any]]:
     if not csv_path or not csv_path.exists():
         return {}
     rows: Dict[str, Dict[str, Any]] = {}
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        for r in reader:
-            fname = str(r.get("file") or "").strip()
-            if not fname:
-                continue
-            rows[_normalize_row_key(fname)] = dict(r)
+    with _CSV_IO_LOCK:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for r in reader:
+                fname = str(r.get("file") or "").strip()
+                if not fname:
+                    continue
+                rows[_normalize_row_key(fname)] = dict(r)
     return rows
 
 
 def save_curation_csv_atomic(csv_path: Path, rows: Sequence[Dict[str, Any]]) -> Path:
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = csv_path.with_name(f".{csv_path.name}.{os.getpid()}.tmp")
+    tmp = _temp_sibling(csv_path)
     try:
-        with tmp.open("w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=CSV_FIELDNAMES, extrasaction="ignore")
-            writer.writeheader()
-            for r in rows:
-                writer.writerow(r)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, csv_path)
+        with _CSV_IO_LOCK:
+            with tmp.open("w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=CSV_FIELDNAMES, extrasaction="ignore")
+                writer.writeheader()
+                for r in rows:
+                    writer.writerow(r)
+                f.flush()
+                os.fsync(f.fileno())
+            _atomic_replace(tmp, csv_path)
     finally:
         if tmp.exists():
             try:
@@ -470,14 +492,15 @@ def load_decisions(selection_path: Path) -> Dict[str, str]:
 def save_decisions_atomic(selection_path: Path, decisions: Dict[str, str]) -> Path:
     selection_path.parent.mkdir(parents=True, exist_ok=True)
     cleaned = {k: v for k, v in sorted(decisions.items()) if v in ("train", "val", "skip")}
-    tmp = selection_path.with_name(f".{selection_path.name}.{os.getpid()}.tmp")
+    tmp = _temp_sibling(selection_path)
     try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as f:
-            json.dump(cleaned, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, selection_path)
+        with _CSV_IO_LOCK:
+            with tmp.open("w", encoding="utf-8", newline="\n") as f:
+                json.dump(cleaned, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            _atomic_replace(tmp, selection_path)
     finally:
         if tmp.exists():
             try:
@@ -890,8 +913,15 @@ def run_curation_batch(
                 pool.submit(inspect_single_image_qc, root, img_path, cfg, options, cancel_event)
                 for img_path in to_process
             ]
-            for fut in as_completed(futs):
-                _record(fut.result())
+            try:
+                for fut in as_completed(futs):
+                    _record(fut.result())
+            except Exception:
+                if cancel_event is not None:
+                    cancel_event.set()
+                for fut in futs:
+                    fut.cancel()
+                raise
 
     stats["elapsed_sec"] = round(time.monotonic() - t_start, 2)
     stats["csv_path"] = str(csv_path)

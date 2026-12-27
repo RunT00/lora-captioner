@@ -1315,6 +1315,27 @@ class CoreTests(unittest.TestCase):
                 _best_subdir_match(root, _match_tokens("other_v2"), raw_query="other_v2")
             )
 
+    def test_save_curation_csv_atomic_retries_permission_error(self) -> None:
+        import os as _os
+        from lora_captioner.curation import save_curation_csv_atomic
+
+        real_replace = _os.replace
+        calls = {"n": 0}
+
+        def flaky_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(5, "Access is denied")
+            return real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "report.csv"
+            with patch("lora_captioner.curation.os.replace", side_effect=flaky_replace):
+                save_curation_csv_atomic(csv_path, [{"file": "demo.jpg", "w": 1024, "h": 1024, "sharpness": 50.0}])
+            self.assertEqual(calls["n"], 3)
+            rows = load_curation_csv(csv_path)
+            self.assertIn("demo.jpg", rows)
+
 
 if __name__ == "__main__":
     unittest.main()

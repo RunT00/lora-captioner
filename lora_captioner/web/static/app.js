@@ -827,17 +827,20 @@ function showJobBanner(job, kind = "") {
     ? t(`job.status.${job.status}`)
     : job.status;
 
-  const pct = job.total > 0 ? Math.min(100, Math.max(0, Math.round((job.completed / job.total) * 100))) : 0;
+  const rawPct = job.total > 0 ? Math.min(100, Math.max(0, (job.completed / job.total) * 100)) : 0;
+  const pct = Math.round(rawPct);
+  const barPct = job.completed > 0 ? Math.max(1, rawPct) : 0;
   const bar = $("jobProgressBar");
   if (switchedJob) {
     bar.style.transition = "none";
-    bar.style.width = `${pct}%`;
+    bar.style.width = `${barPct}%`;
     void bar.offsetWidth;
     bar.style.transition = "";
   } else {
-    bar.style.width = `${pct}%`;
+    bar.style.width = `${barPct}%`;
   }
-  $("jobProgressText").textContent = `${job.completed} / ${job.total} (${pct}%)`;
+  const pctLabel = rawPct > 0 && rawPct < 1 ? rawPct.toFixed(1) : String(pct);
+  $("jobProgressText").textContent = `${job.completed} / ${job.total} (${pctLabel}%)`;
   $("jobStatsText").textContent = t("job.stats", {
     done: job.done,
     skipped: job.skipped,
