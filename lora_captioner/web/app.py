@@ -411,6 +411,12 @@ class LoraScanBody(BaseModel):
     recursive: bool = True
 
 
+class LoraRefreshBody(BaseModel):
+    paths: List[str] = Field(default_factory=list)
+    scan_paths: List[str] = Field(default_factory=list)
+    recursive: bool = True
+
+
 class LoraInspectBody(BaseModel):
     path: str
 
@@ -1363,6 +1369,77 @@ def create_app(
             except Exception as exc:
                 errors.append({"path": str(f), "error": str(exc)})
         return {"root": str(root), "total": len(items), "items": items, "errors": errors}
+
+    @app.post("/api/lora/refresh")
+    def api_lora_refresh(body: LoraRefreshBody) -> Dict[str, Any]:
+        def _norm_key(p: Path | str) -> str:
+            return str(p).replace("\\", "/").lower()
+
+        items: List[Dict[str, Any]] = []
+        errors: List[Dict[str, str]] = []
+        removed_paths: List[str] = []
+        added_paths: List[str] = []
+        seen: set[str] = set()
+
+        for raw in body.paths or []:
+            s = (raw or "").strip().strip('"')
+            if not s:
+                continue
+            try:
+                p = Path(s).expanduser().resolve()
+            except Exception:
+                removed_paths.append(s)
+                continue
+            key = _norm_key(p)
+            if key in seen:
+                continue
+            if not p.is_file() or p.suffix.lower() != ".safetensors":
+                removed_paths.append(str(p))
+                continue
+            seen.add(key)
+            try:
+                items.append(_summarize_lora_file(p))
+            except Exception as exc:
+                errors.append({"path": str(p), "error": str(exc)})
+
+        scan_seen: set[str] = set()
+        for raw in body.scan_paths or []:
+            s = (raw or "").strip().strip('"')
+            if not s:
+                continue
+            try:
+                target = Path(s).expanduser().resolve()
+            except Exception:
+                continue
+            skey = _norm_key(target)
+            if skey in scan_seen or not target.exists():
+                continue
+            scan_seen.add(skey)
+            if target.is_file():
+                candidates = [target] if target.suffix.lower() == ".safetensors" else []
+            else:
+                iterator = target.rglob("*.safetensors") if body.recursive else target.glob("*.safetensors")
+                candidates = sorted(p for p in iterator if p.is_file())
+            for f in candidates:
+                key = _norm_key(f)
+                if key in seen:
+                    continue
+                seen.add(key)
+                try:
+                    items.append(_summarize_lora_file(f))
+                    added_paths.append(str(f))
+                except Exception as exc:
+                    errors.append({"path": str(f), "error": str(exc)})
+
+        return {
+            "total": len(items),
+            "items": items,
+            "added_count": len(added_paths),
+            "removed_count": len(removed_paths),
+            "added_paths": added_paths,
+            "removed_paths": removed_paths,
+            "errors": errors,
+        }
 
     @app.post("/api/lora/inspect")
     def api_lora_inspect(body: LoraInspectBody) -> Dict[str, Any]:

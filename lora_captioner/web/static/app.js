@@ -52,6 +52,7 @@ const state = {
     items: [],
     filter: "all",
     search: "",
+    scanRoots: [],
     selectedPath: "",
     existingMeta: {},
     pendingExtraKv: {},
@@ -1069,6 +1070,7 @@ function setMode(mode, options = {}) {
   $("metadataWorkspace").classList.toggle("hidden", state.mode !== "metadata");
   $("captionTopActions").classList.toggle("hidden", state.mode !== "caption");
   $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
+  $("metadataTopActions").classList.toggle("hidden", state.mode !== "metadata");
   const folderBar = document.querySelector(".folder-bar");
   if (folderBar) folderBar.classList.toggle("hidden", state.mode === "metadata");
   const topbarDivider = document.querySelector(".topbar-divider");
@@ -2518,32 +2520,98 @@ function renderMetaFileList() {
   });
 }
 
+function clearSelectedLora() {
+  const m = state.metadata;
+  m.selectedPath = "";
+  m.existingMeta = {};
+  m.pendingExtraKv = {};
+  m.embeddedConfigKeys = [];
+  $("metaCurrentName").textContent = t("meta.noneSelected");
+  $("metaCurrentSub").textContent = "";
+  $("metaTitleInput").value = "";
+  $("metaTriggerInput").value = "";
+  $("metaWeightInput").value = "";
+  $("metaResInput").value = "";
+  $("metaArchReadonly").value = "";
+  $("metaDescInput").value = "";
+  $("metaUsageInput").value = "";
+  $("metaStripConfigCheck").checked = false;
+  $("metaStripConfigCheck").disabled = true;
+  $("metaConfigBadge").classList.add("hidden");
+  $("metaGenStatusBox").textContent = "—";
+  renderMetaExtraKv();
+}
+
+function recordMetaScanRoot(rawPath) {
+  const v = String(rawPath || "").trim();
+  if (!v) return;
+  const list = Array.isArray(state.metadata.scanRoots) ? state.metadata.scanRoots : [];
+  const norm = normalizeLoraKey(v);
+  state.metadata.scanRoots = [v, ...list.filter((x) => normalizeLoraKey(x) !== norm)].slice(0, 20);
+}
+
 function removeLoraFromList(filePath) {
   const m = state.metadata;
   m.items = m.items.filter((x) => x.path !== filePath);
+  const removedKey = normalizeLoraKey(filePath);
+  if (Array.isArray(m.scanRoots)) {
+    m.scanRoots = m.scanRoots.filter((r) => normalizeLoraKey(r) !== removedKey);
+  }
   if (m.selectedPath === filePath) {
-    m.selectedPath = "";
-    m.existingMeta = {};
-    m.pendingExtraKv = {};
-    m.embeddedConfigKeys = [];
-    $("metaCurrentName").textContent = t("meta.noneSelected");
-    $("metaCurrentSub").textContent = "";
-    $("metaTitleInput").value = "";
-    $("metaTriggerInput").value = "";
-    $("metaWeightInput").value = "";
-    $("metaResInput").value = "";
-    $("metaArchReadonly").value = "";
-    $("metaDescInput").value = "";
-    $("metaUsageInput").value = "";
-    $("metaStripConfigCheck").checked = false;
-    $("metaStripConfigCheck").disabled = true;
-    $("metaConfigBadge").classList.add("hidden");
-    $("metaGenStatusBox").textContent = "—";
-    renderMetaExtraKv();
+    clearSelectedLora();
   }
   saveMetadataList();
   saveMetadataPrefs();
   renderMetaFileList();
+}
+
+async function refreshLoraList() {
+  const m = state.metadata;
+  const inputPath = $("metaScanPathInput").value.trim();
+  const scanPaths = [];
+  const seen = new Set();
+  [...(Array.isArray(m.scanRoots) ? m.scanRoots : []), inputPath].forEach((p) => {
+    const v = String(p || "").trim();
+    if (!v) return;
+    const k = normalizeLoraKey(v);
+    if (seen.has(k)) return;
+    seen.add(k);
+    scanPaths.push(v);
+  });
+  if (!m.items.length && !scanPaths.length) {
+    toast(t("meta.toastNoScanPath"), "err");
+    return;
+  }
+  const btn = $("metaRefreshBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/lora/refresh", {
+      method: "POST",
+      body: JSON.stringify({
+        paths: m.items.map((x) => x.path),
+        scan_paths: scanPaths,
+        recursive: $("metaRecursiveCheck").checked,
+      }),
+    });
+    m.items = res.items || [];
+    if (inputPath) recordMetaScanRoot(inputPath);
+    const normSel = normalizeLoraKey(m.selectedPath);
+    if (m.selectedPath && !m.items.some((x) => normalizeLoraKey(x.path) === normSel)) {
+      clearSelectedLora();
+    }
+    saveMetadataList();
+    saveMetadataPrefs();
+    renderMetaFileList();
+    toast(t("meta.toastRefreshed", {
+      total: res.total || 0,
+      added: res.added_count || 0,
+      removed: res.removed_count || 0,
+    }));
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderMetaExtraKv() {
@@ -2601,6 +2669,7 @@ async function scanLoraPath() {
       byKey.set(k, it);
     });
     state.metadata.items = order.map((k) => byKey.get(k));
+    recordMetaScanRoot(raw);
     recordMetaHistory("scanPath", raw);
     saveMetadataList();
     renderMetaFileList();
@@ -2863,6 +2932,7 @@ function saveMetadataPrefs() {
       selectedPath: curPath || "",
       perLora: state.metadata.perLora || {},
       history: state.metadata.history || {},
+      scanRoots: Array.isArray(state.metadata.scanRoots) ? state.metadata.scanRoots : [],
     };
     localStorage.setItem(META_PREFS_STORAGE_KEY, JSON.stringify(prefs));
   } catch (_) {
@@ -2891,6 +2961,9 @@ function loadMetadataPrefs() {
     if (typeof prefs.disableReasoning === "boolean") $("metaDisableReasoningCheck").checked = prefs.disableReasoning;
     state.metadata.perLora = (prefs.perLora && typeof prefs.perLora === "object") ? prefs.perLora : {};
     state.metadata.history = (prefs.history && typeof prefs.history === "object") ? prefs.history : {};
+    state.metadata.scanRoots = Array.isArray(prefs.scanRoots)
+      ? prefs.scanRoots.filter((x) => typeof x === "string" && x.trim())
+      : [];
     renderMetaDatalists();
     return typeof prefs.selectedPath === "string" ? prefs.selectedPath : "";
   } catch (_) {
@@ -3030,6 +3103,7 @@ function wireMetadataEvents() {
     generateLoraMeta(true);
   });
   $("metaSaveBtn").addEventListener("click", saveLoraMeta);
+  $("metaRefreshBtn").addEventListener("click", refreshLoraList);
 }
 
 async function init() {
