@@ -444,6 +444,28 @@ def _unique_dest(dst: Path) -> Path:
         i += 1
 
 
+def move_duplicate_file(
+    src: Path,
+    rel_path: str,
+    move_to: Path,
+    include_sidecar: bool = False,
+) -> Tuple[Path, bool]:
+    """Move a duplicate image into move_to preserving rel_path and avoiding collisions.
+
+    Returns (destination_path, sidecar_moved).
+    """
+    dst = _unique_dest(move_to / rel_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(src), str(dst))
+    sidecar_moved = False
+    if include_sidecar:
+        sidecar = src.with_suffix(".txt")
+        if sidecar.exists():
+            shutil.move(str(sidecar), str(dst.with_suffix(".txt")))
+            sidecar_moved = True
+    return dst, sidecar_moved
+
+
 def write_report(
     report_path: Path,
     rows: Sequence[Dict[str, object]],
@@ -603,14 +625,13 @@ def main() -> int:
 
             action_label = "dry_run_dup"
             if move_to is not None:
-                dst = _unique_dest(move_to / member.rel_path)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(member.path), str(dst))
+                dst, _ = move_duplicate_file(
+                    member.path,
+                    member.rel_path,
+                    move_to,
+                    include_sidecar=bool(args.include_sidecar),
+                )
                 action_label = f"moved:{dst.relative_to(move_to).as_posix()}"
-                if args.include_sidecar:
-                    sidecar = member.path.with_suffix(".txt")
-                    if sidecar.exists():
-                        shutil.move(str(sidecar), str(dst.with_suffix(".txt")))
             elif args.delete:
                 member.path.unlink()
                 action_label = "deleted"

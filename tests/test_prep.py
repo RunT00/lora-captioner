@@ -12,17 +12,21 @@ from PIL import Image, ImageDraw
 
 from lora_captioner.prep import (
     PrepExportOptions,
+    PrepMoveDupesOptions,
     PrepSampleOptions,
     PrepScanOptions,
     analyze_images,
     apply_sampling_rules,
     build_prep_snapshot,
     export_prep_selection,
+    move_prep_duplicates,
+    prune_moved_items,
 )
 from lora_captioner.web.app import (
     OpenFolderBody,
     PrepDecisionBody,
     PrepExportBody,
+    PrepMoveDupesBody,
     PrepSampleBody,
     PrepScanBody,
     create_app,
@@ -167,6 +171,41 @@ class PrepCoreTests(unittest.TestCase):
             )
             self.assertEqual(conflict["status"], "conflict")
 
+    def test_move_duplicates_reuses_script_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            src_root = base / "src"
+            dupes_dir = base / "dupes"
+            p1 = src_root / "a" / "01.jpg"
+            p2 = src_root / "b" / "01_copy.jpg"
+            _make_patterned_image(p1, (640, 480), variant=0)
+            p2.parent.mkdir(parents=True, exist_ok=True)
+            p2.write_bytes(p1.read_bytes())
+            p2.with_suffix(".txt").write_text("demo caption", encoding="utf-8")
+
+            items, _ = analyze_images(src_root, [p1, p2], PrepScanOptions(exact_only=True))
+            with self.assertRaises(ValueError):
+                move_prep_duplicates(src_root, items, PrepMoveDupesOptions(move_to=str(src_root)))
+
+            res = move_prep_duplicates(
+                src_root,
+                items,
+                PrepMoveDupesOptions(move_to=str(dupes_dir), exact_only=True, include_sidecar=True),
+            )
+            self.assertEqual(res["moved_count"], 1)
+            self.assertEqual(res["exact_count"], 1)
+            self.assertEqual(res["sidecar_count"], 1)
+            self.assertFalse(p2.exists())
+            self.assertTrue(p1.exists())
+            self.assertTrue((dupes_dir / "b" / "01_copy.jpg").exists())
+            self.assertTrue((dupes_dir / "b" / "01_copy.txt").exists())
+            self.assertTrue((dupes_dir / "dedupe_move_report.csv").exists())
+
+            remaining = prune_moved_items(items, res["moved_rel_paths"])
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(remaining[0].cluster_id, "")
+            self.assertEqual(remaining[0].dup_kind, "unique")
+
 
 class PrepApiTests(unittest.TestCase):
     def test_prep_endpoints_end_to_end(self) -> None:
@@ -237,6 +276,25 @@ class PrepApiTests(unittest.TestCase):
             )
             self.assertEqual(exp["status"], "ok")
             self.assertTrue((out_dir / "prep_manifest.csv").exists())
+
+            # Test moving duplicates via /api/prep/move-dupes (re-promote primary not needed; add a dup copy)
+            extra_dup = ds / "c" / "02_dup.jpg"
+            extra_dup.parent.mkdir(parents=True, exist_ok=True)
+            extra_dup.write_bytes(p3.read_bytes())
+            routes[(("POST",), "/api/prep/scan")](PrepScanBody(exact_only=True))
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                jr = routes[(("GET",), "/api/prep/job")]()["job"]
+                if jr and jr["status"] != "running":
+                    break
+                time.sleep(0.05)
+            dupes_out = base / "demo_dupes"
+            mv = routes[(("POST",), "/api/prep/move-dupes")](
+                PrepMoveDupesBody(move_to=str(dupes_out), exact_only=True, include_sidecar=True)
+            )
+            self.assertEqual(mv["status"], "ok")
+            self.assertGreaterEqual(mv["moved_count"], 1)
+            self.assertTrue((dupes_out / "dedupe_move_report.csv").exists())
 
 
 if __name__ == "__main__":

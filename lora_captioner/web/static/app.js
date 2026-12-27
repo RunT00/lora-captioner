@@ -32,6 +32,7 @@ const state = {
     excludedDirs: [],
     dirQuotas: {},
     defaultExportDir: "",
+    defaultDupesDir: "",
     lastExportDir: "",
     faceRefPaths: [],
     faceBackend: null,
@@ -3980,6 +3981,7 @@ function applyPrepSnapshot(snap) {
   p.clusters = snap.clusters || [];
   p.counts = snap.counts || {};
   p.defaultExportDir = snap.default_export_dir || "";
+  p.defaultDupesDir = snap.default_dupes_dir || "";
   p.faceRefPaths = Array.isArray(snap.face_ref_paths) ? snap.face_ref_paths : [];
   if (snap.face_backend) p.faceBackend = snap.face_backend;
   if (snap.scan_options) {
@@ -4006,6 +4008,9 @@ function applyPrepSnapshot(snap) {
   }
   if (!$("prepExportDirInput").value.trim() && p.defaultExportDir) {
     $("prepExportDirInput").value = p.defaultExportDir;
+  }
+  if (!$("prepMoveDupesDirInput").value.trim() && p.defaultDupesDir) {
+    $("prepMoveDupesDirInput").value = p.defaultDupesDir;
   }
   if (p.filter === "clusters") {
     if (!p.selectedClusterId || !p.clusters.some((c) => c.cluster_id === p.selectedClusterId)) {
@@ -4588,6 +4593,48 @@ async function updatePrepFaceReference(relPaths, mode) {
   }
 }
 
+async function runPrepMoveDupes() {
+  if (!state.prep.scanned) {
+    toast(t("prep.emptySummary"), "err");
+    return;
+  }
+  const exactOnly = $("prepMoveExactOnlyCheck").checked;
+  const count = state.prep.items.filter(
+    (it) => !it.error && it.status === "dup" && it.manual_override !== "keep" && (!exactOnly || it.dup_kind === "exact")
+  ).length;
+  if (count <= 0) {
+    toast(t("prep.moveDupesNone"), "err");
+    return;
+  }
+  const moveTo = $("prepMoveDupesDirInput").value.trim() || state.prep.defaultDupesDir;
+  if (!moveTo) return;
+  if (!window.confirm(t("prep.confirmMoveDupes", { n: count, dir: moveTo }))) return;
+  try {
+    const res = await api("/api/prep/move-dupes", {
+      method: "POST",
+      body: JSON.stringify({
+        move_to: moveTo,
+        exact_only: exactOnly,
+        include_sidecar: $("prepMoveSidecarCheck").checked,
+        write_report: true,
+      }),
+    });
+    if (res.snapshot) applyPrepSnapshot(res.snapshot);
+    const box = $("prepMoveDupesResult");
+    box.textContent = t("prep.moveDupesResultText", {
+      n: res.moved_count || 0,
+      ex: res.exact_count || 0,
+      nr: res.near_count || 0,
+      sc: res.sidecar_count || 0,
+      dir: res.move_to || moveTo,
+    });
+    box.classList.remove("hidden");
+    toast(t("prep.toastMoveDupesDone", { n: res.moved_count || 0 }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
 function wirePrepEvents() {
   $("modePrepBtn").addEventListener("click", () => setMode("prep"));
   $("prepTopScanBtn").addEventListener("click", startPrepScan);
@@ -4597,6 +4644,15 @@ function wirePrepEvents() {
   $("prepClearFaceRefBtn").addEventListener("click", () => updatePrepFaceReference([], "clear"));
   $("prepApplySampleBtn").addEventListener("click", applyPrepSampling);
   $("prepExportBtn").addEventListener("click", () => runPrepExport(false));
+  $("prepMoveDupesBtn").addEventListener("click", runPrepMoveDupes);
+  $("prepPickMoveDupesDirBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/pick-folder", { method: "POST" });
+      if (res && res.folder) $("prepMoveDupesDirInput").value = res.folder;
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
 
   $("prepPickExportDirBtn").addEventListener("click", async () => {
     try {

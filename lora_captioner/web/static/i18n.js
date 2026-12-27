@@ -556,6 +556,16 @@
       "prep.confirmOverwrite": "导出目录已有 {count} 项文件/文件夹，确认清空并覆盖吗？",
       "prep.exportResultText": "成功导出 {n} 张（{mb} MB）→ {dir}",
       "prep.openFolderFirst": "请先在顶部打开一个图片文件夹",
+      "prep.secMoveDupes": "5. 移动重复样本（复用 dedupe_images.py）",
+      "prep.moveDupesNote": "将当前标记为重复的原图剪切移动到隔离目录（保留相对路径与同名防撞，并生成 dedupe_move_report.csv）。操作前会二次确认。",
+      "prep.moveDupesDir": "隔离目录",
+      "prep.moveExactOnly": "仅精确重复",
+      "prep.moveSidecar": "同步移动 .txt",
+      "prep.moveDupesBtn": "移动重复样本到新文件夹",
+      "prep.moveDupesNone": "当前没有符合条件的重复样本可移动",
+      "prep.confirmMoveDupes": "确定将 {n} 张重复原图移动到以下隔离目录吗？（原文件会从源目录移走，并写入 dedupe_move_report.csv）\n\n{dir}",
+      "prep.moveDupesResultText": "已移动 {n} 张（精确 {ex} / 近似 {nr}，sidecar {sc}）→ {dir}",
+      "prep.toastMoveDupesDone": "已将 {n} 张重复样本移至隔离目录",
     },
 
     en: {
@@ -1111,6 +1121,16 @@
       "prep.confirmOverwrite": "Output directory already contains {count} entries. Clear and overwrite?",
       "prep.exportResultText": "Exported {n} images ({mb} MB) → {dir}",
       "prep.openFolderFirst": "Please open an image folder in the top bar first",
+      "prep.secMoveDupes": "5. Move Duplicates (reuses dedupe_images.py)",
+      "prep.moveDupesNote": "Moves duplicate originals into a quarantine folder while preserving relative paths, avoiding filename collisions, and writing dedupe_move_report.csv. Prompts for confirmation.",
+      "prep.moveDupesDir": "Quarantine folder",
+      "prep.moveExactOnly": "Exact only",
+      "prep.moveSidecar": "Move sidecar .txt",
+      "prep.moveDupesBtn": "Move Duplicates to Folder",
+      "prep.moveDupesNone": "No duplicates match the current criteria",
+      "prep.confirmMoveDupes": "Move {n} duplicate original file(s) out of the source folder into:\n\n{dir}\n\nA report (dedupe_move_report.csv) will be written there.",
+      "prep.moveDupesResultText": "Moved {n} (exact {ex} / near {nr}, sidecar {sc}) → {dir}",
+      "prep.toastMoveDupesDone": "Moved {n} duplicates to quarantine folder",
     },
   };
 

@@ -77,12 +77,15 @@ from ..face_filter import DEFAULT_FACE_MODEL, probe_face_backend, run_face_scan
 from ..prep import (
     PrepExportOptions,
     PrepItem,
+    PrepMoveDupesOptions,
     PrepSampleOptions,
     PrepScanOptions,
     analyze_images,
     apply_sampling_rules,
     build_prep_snapshot,
     export_prep_selection,
+    move_prep_duplicates,
+    prune_moved_items,
     recompute_face_similarities,
 )
 
@@ -462,6 +465,13 @@ class PrepExportBody(BaseModel):
     naming: str = "group_seq"  # group_seq | preserve
     write_manifest: bool = True
     overwrite: bool = False
+
+
+class PrepMoveDupesBody(BaseModel):
+    move_to: str = ""
+    exact_only: bool = False
+    include_sidecar: bool = True
+    write_report: bool = True
 
 
 class UpsertPresetBody(BaseModel):
@@ -1072,6 +1082,7 @@ def create_app(
             face_ref_paths=ref_paths,
         )
         snap["default_export_dir"] = str(PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep")
+        snap["default_dupes_dir"] = str(root.parent / f"{root.name}_dupes")
         snap["job"] = job_dict
         snap["face_job"] = face_job_dict
         return snap
@@ -1292,6 +1303,37 @@ def create_app(
             return export_prep_selection(root, items_snapshot, opts)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/prep/move-dupes")
+    def api_prep_move_dupes(body: PrepMoveDupesBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run the dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            items_snapshot = list(state.prep_items)
+        dest = (body.move_to or "").strip() or str(root.parent / f"{root.name}_dupes")
+        opts = PrepMoveDupesOptions(
+            move_to=dest,
+            exact_only=bool(body.exact_only),
+            include_sidecar=bool(body.include_sidecar),
+            write_report=bool(body.write_report),
+        )
+        try:
+            result = move_prep_duplicates(root, items_snapshot, opts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        with state.lock:
+            if state.prep_folder == root and result.get("moved_rel_paths"):
+                state.prep_items = prune_moved_items(state.prep_items, result["moved_rel_paths"])
+                apply_sampling_rules(state.prep_items, state.prep_sample_options)
+        snap = _prep_snapshot_response(root)
+        return {**result, "snapshot": snap}
 
     @app.get("/api/prep/face/status")
     def api_prep_face_status(model_name: str = Query(default=DEFAULT_FACE_MODEL)) -> Dict[str, Any]:

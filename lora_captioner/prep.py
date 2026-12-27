@@ -997,3 +997,160 @@ def export_prep_selection(
         "naming": naming,
         "manifest_path": manifest_path,
     }
+
+
+@dataclass
+class PrepMoveDupesOptions:
+    move_to: str
+    exact_only: bool = False
+    include_sidecar: bool = True
+    write_report: bool = True
+
+
+def _load_dedupe_script():
+    """Reuse helpers from scripts/dedupe_images.py without duplicating move/report logic."""
+    try:
+        from scripts import dedupe_images as mod  # type: ignore
+
+        return mod
+    except ImportError:
+        import importlib.util
+
+        script_path = Path(__file__).resolve().parent.parent / "scripts" / "dedupe_images.py"
+        if not script_path.exists():
+            raise RuntimeError(
+                tr(
+                    f"Missing helper script: {script_path}",
+                    f"找不到复用脚本: {script_path}",
+                )
+            )
+        spec = importlib.util.spec_from_file_location("lora_captioner_dedupe_images", script_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(tr("Failed to load dedupe_images.py", "加载 dedupe_images.py 失败"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+def move_prep_duplicates(
+    root: Path,
+    items: Sequence[PrepItem],
+    options: PrepMoveDupesOptions,
+) -> Dict[str, Any]:
+    """Move detected duplicate originals into a quarantine directory using scripts/dedupe_images.py helpers."""
+    raw_dest = (options.move_to or "").strip().strip('"')
+    if not raw_dest:
+        raise ValueError(tr("Quarantine folder path is required.", "请填写重复样本隔离目录。"))
+    move_to = Path(raw_dest).expanduser().resolve()
+    root_resolved = root.expanduser().resolve()
+    if move_to == root_resolved:
+        raise ValueError(
+            tr(
+                "Quarantine folder cannot be the same as the source folder.",
+                "隔离目录不能与源图片目录相同。",
+            )
+        )
+
+    dupes = [
+        it
+        for it in items
+        if not it.error
+        and it.status == "dup"
+        and it.manual_override != "keep"
+        and (not options.exact_only or it.dup_kind == "exact")
+    ]
+    if not dupes:
+        raise ValueError(
+            tr(
+                "No duplicate images match the current move criteria.",
+                "当前没有符合条件的重复样本可移动。",
+            )
+        )
+
+    dedupe_mod = _load_dedupe_script()
+    primaries: Dict[str, PrepItem] = {
+        it.cluster_id: it for it in items if it.cluster_id and it.is_cluster_primary
+    }
+
+    move_to.mkdir(parents=True, exist_ok=True)
+    moved_rels: List[str] = []
+    report_rows: List[Dict[str, object]] = []
+    exact_count = 0
+    near_count = 0
+    sidecar_count = 0
+    skipped_count = 0
+
+    for it in dupes:
+        src = resolve_safe_path(root_resolved, it.rel_path)
+        if not src.exists():
+            skipped_count += 1
+            continue
+        dst, sidecar_moved = dedupe_mod.move_duplicate_file(
+            src=src,
+            rel_path=it.rel_path,
+            move_to=move_to,
+            include_sidecar=bool(options.include_sidecar),
+        )
+        moved_rels.append(it.rel_path)
+        if sidecar_moved:
+            sidecar_count += 1
+        if it.dup_kind == "exact":
+            exact_count += 1
+            match_type = "exact_sha256"
+            dist = 0
+        else:
+            near_count += 1
+            match_type = "near_dhash"
+            dist = int(it.hamming_to_keep)
+        keeper = primaries.get(it.cluster_id)
+        report_rows.append(
+            {
+                "cluster_id": it.cluster_id,
+                "action": f"moved:{dst.relative_to(move_to).as_posix()}",
+                "match_type": match_type,
+                "dhash_dist": dist,
+                "file": it.rel_path,
+                "w": it.width,
+                "h": it.height,
+                "size_kb": round(it.size_bytes / 1024, 1),
+                "sharpness": it.sharpness,
+                "sha256": (it.sha256 or "")[:16],
+                "kept_file": keeper.rel_path if keeper else "",
+            }
+        )
+
+    report_path = ""
+    if options.write_report and report_rows:
+        r_path = move_to / "dedupe_move_report.csv"
+        dedupe_mod.write_report(r_path, report_rows)
+        report_path = str(r_path)
+
+    return {
+        "status": "ok",
+        "move_to": str(move_to),
+        "moved_count": len(moved_rels),
+        "exact_count": exact_count,
+        "near_count": near_count,
+        "sidecar_count": sidecar_count,
+        "skipped_count": skipped_count,
+        "report_path": report_path,
+        "moved_rel_paths": moved_rels,
+    }
+
+
+def prune_moved_items(items: List[PrepItem], moved_rel_paths: Sequence[str]) -> List[PrepItem]:
+    """Remove moved items and dissolve single-member clusters so UI counts stay accurate."""
+    moved_set = set(moved_rel_paths)
+    remaining = [it for it in items if it.rel_path not in moved_set]
+    by_cluster: Dict[str, List[PrepItem]] = defaultdict(list)
+    for it in remaining:
+        if it.cluster_id:
+            by_cluster[it.cluster_id].append(it)
+    for members in by_cluster.values():
+        if len(members) <= 1:
+            for m in members:
+                m.cluster_id = ""
+                m.dup_kind = "unique"
+                m.hamming_to_keep = 0
+                m.is_cluster_primary = False
+    return remaining

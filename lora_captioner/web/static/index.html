@@ -257,6 +257,24 @@
             <button id="prepOpenForCaptionBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCaption">打开去打标画廊</button>
           </div>
         </section>
+
+        <section class="prep-card">
+          <div class="prep-card-title" data-i18n="prep.secMoveDupes">5. 移动重复样本（复用 dedupe_images.py）</div>
+          <p class="muted prep-note" data-i18n="prep.moveDupesNote">将当前标记为重复的原图剪切移动到隔离目录（保留相对路径与同名防撞，并生成 dedupe_move_report.csv）。操作前会二次确认。</p>
+          <label class="field">
+            <span data-i18n="prep.moveDupesDir">隔离目录</span>
+            <div class="row-gap">
+              <input id="prepMoveDupesDirInput" class="flex-1" type="text" placeholder="/path/to/demo_dataset_dupes" />
+              <button id="prepPickMoveDupesDirBtn" class="btn btn-ghost btn-sm" data-i18n="topbar.browse">浏览</button>
+            </div>
+          </label>
+          <div class="row-gap">
+            <label class="inline-check"><input id="prepMoveExactOnlyCheck" type="checkbox" /><span data-i18n="prep.moveExactOnly">仅精确重复</span></label>
+            <label class="inline-check"><input id="prepMoveSidecarCheck" type="checkbox" checked /><span data-i18n="prep.moveSidecar">同步移动 .txt</span></label>
+          </div>
+          <button id="prepMoveDupesBtn" class="btn btn-danger-outline" style="width:100%;" data-i18n="prep.moveDupesBtn">移动重复样本到新文件夹</button>
+          <div id="prepMoveDupesResult" class="cur-export-result hidden"></div>
+        </section>
       </div>
     </aside>
   </main>
