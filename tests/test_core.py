@@ -946,17 +946,44 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(raw[8 + hl :], payload)
 
             # Auto-match workspace & dataset train/val by LoRA stem + trigger word
-            from lora_captioner.web.app import LoraAutoMatchBody, LoraRefreshBody
+            from lora_captioner.web.app import LoraAutoMatchBody, LoraCheckPathsBody, LoraRefreshBody
             ws_root = root / "workspace"
             ds_root = root / "datasets_final"
             ws_match = ws_root / "my_trig_run"
             (ws_match / "config").mkdir(parents=True)
+            (ws_match / "config" / "run.json").write_text("{}", encoding="utf-8")
             (ws_match / "samples").mkdir(parents=True)
+            _make_sample_image(ws_match / "samples" / "s1.png", size=(64, 64), mode="RGB")
             (ws_root / "other_unrelated").mkdir(parents=True)
             ds_match = ds_root / "my_trig"
             (ds_match / "train").mkdir(parents=True)
             (ds_match / "val").mkdir(parents=True)
             (ds_root / "other_ds").mkdir(parents=True)
+            _make_sample_image(train_dir / "a.png", size=(64, 64), mode="RGB")
+
+            checked = routes[(("POST",), "/api/lora/check-paths")](
+                LoraCheckPathsBody(
+                    workspace=str(ws_match),
+                    dataset=str(train_dir),
+                    val_dataset=str(root / "does_not_exist"),
+                    samples_dir=str(ws_match / "samples"),
+                    workspace_root=str(ws_root),
+                    datasets_root=str(ds_match / "val"),  # exists but empty (no subdirs)
+                )
+            )
+            self.assertEqual(checked["workspace"]["state"], "ok")
+            self.assertEqual(checked["workspace"]["config_name"], "run.json")
+            self.assertTrue(checked["workspace"]["has_samples"])
+            self.assertEqual(checked["dataset"]["state"], "ok")
+            self.assertEqual(checked["dataset"]["image_count"], 1)
+            self.assertEqual(checked["dataset"]["caption_count"], 2)
+            self.assertEqual(checked["val_dataset"]["state"], "missing")
+            self.assertEqual(checked["samples_dir"]["state"], "ok")
+            self.assertEqual(checked["samples_dir"]["sample_count"], 1)
+            self.assertEqual(checked["workspace_root"]["state"], "ok")
+            self.assertEqual(checked["workspace_root"]["subdir_count"], 2)
+            self.assertEqual(checked["datasets_root"]["state"], "warn")
+            self.assertEqual(checked["datasets_root"]["subdir_count"], 0)
 
             matched = routes[(("POST",), "/api/lora/auto-match")](
                 LoraAutoMatchBody(

@@ -57,6 +57,9 @@ const state = {
     existingMeta: {},
     pendingExtraKv: {},
     embeddedConfigKeys: [],
+    lastPathChecks: null,
+    pathCheckSeq: 0,
+    pathCheckTimer: null,
   },
 };
 
@@ -2443,6 +2446,8 @@ function rerenderForLanguage() {
   }
   renderMetaFileList();
   renderMetaExtraKv();
+  updateMetaSaveStatus();
+  if (state.metadata.lastPathChecks) renderMetaPathChecks(state.metadata.lastPathChecks);
 }
 
 // ---------------- LoRA Metadata Workbench ----------------
@@ -2540,6 +2545,148 @@ function clearSelectedLora() {
   $("metaConfigBadge").classList.add("hidden");
   $("metaGenStatusBox").textContent = "—";
   renderMetaExtraKv();
+  updateMetaSaveStatus();
+}
+
+const META_EDITABLE_FIELD_MAP = [
+  ["metaTitleInput", "modelspec.title"],
+  ["metaTriggerInput", "trigger_word"],
+  ["metaWeightInput", "recommended_weight"],
+  ["metaResInput", "modelspec.resolution"],
+  ["metaDescInput", "modelspec.description"],
+  ["metaUsageInput", "modelspec.usage_hint"],
+];
+
+function isMetaDirty() {
+  const m = state.metadata;
+  if (!m.selectedPath) return false;
+  if ($("metaStripConfigCheck").checked && m.embeddedConfigKeys.length > 0) return true;
+  const ex = m.existingMeta || {};
+  for (const [elId, key] of META_EDITABLE_FIELD_MAP) {
+    const el = $(elId);
+    const curVal = el ? String(el.value || "").trim() : "";
+    const oldVal = String(ex[key] || "").trim();
+    if (curVal !== oldVal) return true;
+  }
+  const pending = m.pendingExtraKv || {};
+  for (const [k, v] of Object.entries(pending)) {
+    if (String(v ?? "") !== String(ex[k] ?? "")) return true;
+  }
+  return false;
+}
+
+function updateMetaSaveStatus() {
+  const badge = $("metaSaveStatusBadge");
+  if (!badge) return;
+  if (!state.metadata.selectedPath) {
+    badge.classList.add("hidden");
+    badge.classList.remove("saved", "dirty");
+    badge.textContent = "";
+    return;
+  }
+  const dirty = isMetaDirty();
+  badge.classList.remove("hidden", "saved", "dirty");
+  badge.classList.add(dirty ? "dirty" : "saved");
+  badge.textContent = t(dirty ? "meta.statusUnsaved" : "meta.statusSaved");
+}
+
+const META_PATH_CHECK_UI = [
+  { key: "workspace", inputId: "metaWorkspaceInput", statusId: "metaWorkspaceStatus", kind: "workspace" },
+  { key: "dataset", inputId: "metaDatasetInput", statusId: "metaDatasetStatus", kind: "dataset" },
+  { key: "val_dataset", inputId: "metaValDatasetInput", statusId: "metaValDatasetStatus", kind: "dataset" },
+  { key: "samples_dir", inputId: "metaSamplesInput", statusId: "metaSamplesStatus", kind: "samples" },
+  { key: "workspace_root", inputId: "metaWorkspaceRootInput", statusId: "metaWorkspaceRootStatus", kind: "root" },
+  { key: "datasets_root", inputId: "metaDatasetsRootInput", statusId: "metaDatasetsRootStatus", kind: "root" },
+];
+
+function renderMetaPathChecks(checks) {
+  if (!checks || typeof checks !== "object") return;
+  state.metadata.lastPathChecks = checks;
+  META_PATH_CHECK_UI.forEach(({ key, inputId, statusId, kind }) => {
+    const info = checks[key] || { state: "empty" };
+    const input = $(inputId);
+    const el = $(statusId);
+    if (!el) return;
+    el.classList.remove("ok", "warn", "missing");
+    if (input) input.classList.toggle("meta-path-missing", info.state === "missing");
+    if (!info.state || info.state === "empty") {
+      el.classList.add("hidden");
+      el.textContent = "";
+      return;
+    }
+    el.classList.remove("hidden", "ok", "warn", "missing");
+    el.classList.add(info.state);
+    if (info.state === "missing") {
+      el.textContent = t("meta.pathMissing");
+      return;
+    }
+    if (kind === "workspace") {
+      if (info.state === "ok") {
+        const samplesTail = info.has_samples ? " · samples/" : "";
+        el.textContent = t("meta.pathWsOk", { config: `config/${info.config_name || "config.json"}`, samples: samplesTail });
+      } else {
+        el.textContent = t("meta.pathWsWarn");
+      }
+    } else if (kind === "dataset") {
+      el.textContent = info.state === "ok"
+        ? t("meta.pathDsOk", { imgs: info.image_count || 0, caps: info.caption_count || 0 })
+        : t("meta.pathDsWarn");
+    } else if (kind === "samples") {
+      el.textContent = info.state === "ok"
+        ? t("meta.pathSamplesOk", { n: info.sample_count || 0 })
+        : t("meta.pathSamplesWarn");
+    } else {
+      el.textContent = info.state === "ok"
+        ? t("meta.pathRootOk", { n: info.subdir_count || 0 })
+        : t("meta.pathRootWarn");
+    }
+  });
+}
+
+async function runMetaPathCheck() {
+  const m = state.metadata;
+  const seq = (m.pathCheckSeq || 0) + 1;
+  m.pathCheckSeq = seq;
+  const payload = {
+    workspace: $("metaWorkspaceInput").value.trim(),
+    dataset: $("metaDatasetInput").value.trim(),
+    val_dataset: $("metaValDatasetInput").value.trim(),
+    samples_dir: $("metaSamplesInput").value.trim(),
+    workspace_root: $("metaWorkspaceRootInput").value.trim(),
+    datasets_root: $("metaDatasetsRootInput").value.trim(),
+  };
+  if (Object.values(payload).every((v) => !v)) {
+    const empty = {};
+    META_PATH_CHECK_UI.forEach(({ key }) => { empty[key] = { state: "empty" }; });
+    renderMetaPathChecks(empty);
+    return;
+  }
+  try {
+    const res = await api("/api/lora/check-paths", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (seq !== m.pathCheckSeq) return;
+    renderMetaPathChecks(res);
+  } catch {
+    // Keep last known UI state on transient errors.
+  }
+}
+
+function scheduleMetaPathCheck(immediate = false) {
+  const m = state.metadata;
+  if (m.pathCheckTimer) {
+    clearTimeout(m.pathCheckTimer);
+    m.pathCheckTimer = null;
+  }
+  if (immediate) {
+    runMetaPathCheck();
+    return;
+  }
+  m.pathCheckTimer = setTimeout(() => {
+    m.pathCheckTimer = null;
+    runMetaPathCheck();
+  }, 250);
 }
 
 function recordMetaScanRoot(rawPath) {
@@ -2732,6 +2879,8 @@ async function inspectLoraFile(filePath, options = {}) {
     saveMetadataPrefs();
     renderMetaFileList();
     renderMetaExtraKv();
+    updateMetaSaveStatus();
+    scheduleMetaPathCheck(true);
   } catch (err) {
     if (!silent) toast(err.message, "err");
   }
@@ -2772,6 +2921,7 @@ async function generateLoraMeta(useVlm) {
     if (res.resolution) $("metaResInput").value = res.resolution;
     m.pendingExtraKv = res.extra_kv || {};
     renderMetaExtraKv();
+    updateMetaSaveStatus();
     $("metaGenStatusBox").textContent =
       `config=${res.config_found ? "✓" : "—"} · captions=${res.caption_count} · samples=${res.sample_count} · VLM=${res.used_vlm ? "✓" : "—"}`;
     toast(t("meta.toastGenerated", { caps: res.caption_count, samps: res.sample_count }));
@@ -2832,6 +2982,7 @@ async function saveLoraMeta() {
     saveMetadataList();
     renderMetaFileList();
     renderMetaExtraKv();
+    updateMetaSaveStatus();
     toast(t("meta.toastSaved", { name: $("metaCurrentName").textContent }));
   } catch (err) {
     toast(err.message, "err");
@@ -2978,6 +3129,9 @@ async function pickFolderInto(inputId, historyKey = "") {
       $(inputId).value = res.folder;
       if (historyKey) recordMetaHistory(historyKey, res.folder);
       else saveMetadataPrefs();
+      if (META_PATH_CHECK_UI.some((x) => x.inputId === inputId)) {
+        scheduleMetaPathCheck(true);
+      }
     }
   } catch (err) {
     toast(err.message, "err");
@@ -3011,6 +3165,7 @@ async function runLoraAutoMatch(silentWhenEmpty = false) {
     if (res.val_dataset) { $("metaValDatasetInput").value = res.val_dataset; matched.push("val"); }
     if (res.samples_dir) { $("metaSamplesInput").value = res.samples_dir; matched.push("samples"); }
     saveMetadataPrefs();
+    scheduleMetaPathCheck(true);
     if (matched.length) toast(t("meta.toastMatched", { fields: matched.join(" / ") }));
     else if (!silentWhenEmpty) toast(t("meta.toastNoMatch"), "err");
   } catch (err) {
@@ -3024,7 +3179,20 @@ function wireMetadataEvents() {
   renderMetaFileList();
   if (lastSelected && state.metadata.items.some((x) => x.path === lastSelected)) {
     inspectLoraFile(lastSelected, { silent: true });
+  } else {
+    scheduleMetaPathCheck(true);
   }
+  META_EDITABLE_FIELD_MAP.forEach(([id]) => {
+    const el = $(id);
+    if (el) el.addEventListener("input", updateMetaSaveStatus);
+  });
+  $("metaStripConfigCheck").addEventListener("change", updateMetaSaveStatus);
+  META_PATH_CHECK_UI.forEach(({ inputId }) => {
+    const el = $(inputId);
+    if (!el) return;
+    el.addEventListener("input", () => scheduleMetaPathCheck(false));
+    el.addEventListener("change", () => scheduleMetaPathCheck(true));
+  });
   [
     "metaScanPathInput",
     "metaWorkspaceRootInput",

@@ -448,6 +448,15 @@ class LoraAutoMatchBody(BaseModel):
     datasets_root: str = ""
 
 
+class LoraCheckPathsBody(BaseModel):
+    workspace: str = ""
+    dataset: str = ""
+    val_dataset: str = ""
+    samples_dir: str = ""
+    workspace_root: str = ""
+    datasets_root: str = ""
+
+
 def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
@@ -1727,6 +1736,121 @@ def create_app(
             "val_dataset": matched_val,
             "samples_dir": matched_samples,
             "tokens": sorted(query_tokens),
+        }
+
+    @app.post("/api/lora/check-paths")
+    def api_lora_check_paths(body: LoraCheckPathsBody) -> Dict[str, Any]:
+        def _resolve_dir(raw: str) -> tuple[str, Optional[Path]]:
+            s = (raw or "").strip().strip('"')
+            if not s:
+                return "", None
+            try:
+                p = Path(s).expanduser().resolve()
+            except Exception:
+                return s, None
+            return str(p), p if p.is_dir() else None
+
+        def _check_workspace(raw: str) -> Dict[str, Any]:
+            if not (raw or "").strip().strip('"'):
+                return {"state": "empty", "exists": False, "path": ""}
+            path_str, p = _resolve_dir(raw)
+            if p is None:
+                return {"state": "missing", "exists": False, "path": path_str}
+            cfg_path = lora_meta.find_config_json(p, None)
+            has_config = cfg_path is not None
+            has_samples = (p / "samples").is_dir()
+            has_backup = (p / "backup").is_dir()
+            return {
+                "state": "ok" if has_config else "warn",
+                "exists": True,
+                "path": path_str,
+                "has_config": has_config,
+                "config_name": cfg_path.name if cfg_path is not None else "",
+                "has_samples": has_samples,
+                "has_backup": has_backup,
+            }
+
+        def _check_dataset(raw: str) -> Dict[str, Any]:
+            if not (raw or "").strip().strip('"'):
+                return {"state": "empty", "exists": False, "path": ""}
+            path_str, p = _resolve_dir(raw)
+            if p is None:
+                return {"state": "missing", "exists": False, "path": path_str}
+            img_cnt = 0
+            cap_cnt = 0
+            try:
+                for entry in p.iterdir():
+                    if not entry.is_file():
+                        continue
+                    ext = entry.suffix.lower()
+                    if ext in lora_meta.IMAGE_EXTS:
+                        img_cnt += 1
+                    elif ext == ".txt":
+                        cap_cnt += 1
+            except OSError:
+                return {"state": "missing", "exists": False, "path": path_str}
+            return {
+                "state": "ok" if (img_cnt > 0 or cap_cnt > 0) else "warn",
+                "exists": True,
+                "path": path_str,
+                "image_count": img_cnt,
+                "caption_count": cap_cnt,
+            }
+
+        def _check_samples(raw: str) -> Dict[str, Any]:
+            if not (raw or "").strip().strip('"'):
+                return {"state": "empty", "exists": False, "path": ""}
+            path_str, p = _resolve_dir(raw)
+            if p is None:
+                return {"state": "missing", "exists": False, "path": path_str}
+            sample_cnt = 0
+            try:
+                subdirs = [d for d in p.iterdir() if d.is_dir()]
+                if subdirs:
+                    for d in subdirs:
+                        try:
+                            sample_cnt += sum(
+                                1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in lora_meta.IMAGE_EXTS
+                            )
+                        except OSError:
+                            continue
+                else:
+                    sample_cnt = sum(
+                        1 for f in p.iterdir() if f.is_file() and f.suffix.lower() in lora_meta.IMAGE_EXTS
+                    )
+            except OSError:
+                return {"state": "missing", "exists": False, "path": path_str}
+            return {
+                "state": "ok" if sample_cnt > 0 else "warn",
+                "exists": True,
+                "path": path_str,
+                "sample_count": sample_cnt,
+            }
+
+        def _check_root(raw: str) -> Dict[str, Any]:
+            if not (raw or "").strip().strip('"'):
+                return {"state": "empty", "exists": False, "path": ""}
+            path_str, p = _resolve_dir(raw)
+            if p is None:
+                return {"state": "missing", "exists": False, "path": path_str}
+            try:
+                subdir_cnt = sum(1 for d in p.iterdir() if d.is_dir())
+            except OSError:
+                return {"state": "missing", "exists": False, "path": path_str}
+            return {
+                "state": "ok" if subdir_cnt > 0 else "warn",
+                "exists": True,
+                "path": path_str,
+                "subdir_count": subdir_cnt,
+            }
+
+        return {
+            "workspace": _check_workspace(body.workspace),
+            "dataset": _check_dataset(body.dataset),
+            "val_dataset": _check_dataset(body.val_dataset),
+            "samples_dir": _check_samples(body.samples_dir),
+            "workspace_root": _check_root(body.workspace_root),
+            "datasets_root": _check_root(body.datasets_root),
         }
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

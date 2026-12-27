@@ -277,6 +277,7 @@
           <div id="metaCurrentSub" class="muted mono" style="font-size:11px;"></div>
         </div>
         <div class="row-gap">
+          <span id="metaSaveStatusBadge" class="meta-save-status hidden"></span>
           <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm" data-i18n="meta.reload">重新读取</button>
           <button id="metaSaveBtn" class="btn btn-primary" data-i18n="meta.save">写入 .safetensors</button>
         </div>
@@ -343,6 +344,7 @@
                 <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
                 <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
               </div>
+              <small id="metaWorkspaceRootStatus" class="meta-path-status hidden"></small>
             </label>
             <label class="field">
               <span data-i18n="meta.dsRootLabel">数据集根目录</span>
@@ -350,6 +352,7 @@
                 <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
                 <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
               </div>
+              <small id="metaDatasetsRootStatus" class="meta-path-status hidden"></small>
             </label>
             <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch">按根目录自动匹配当前模型</button>
           </div>
@@ -362,6 +365,7 @@
             <datalist id="metaWorkspaceHistory"></datalist>
             <button id="metaWsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
           </div>
+          <small id="metaWorkspaceStatus" class="meta-path-status hidden"></small>
         </label>
         <label class="field">
           <span data-i18n="meta.dsLabel">训练集目录（可选，含 .txt 标注）</span>
@@ -370,6 +374,7 @@
             <datalist id="metaDatasetHistory"></datalist>
             <button id="metaDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
           </div>
+          <small id="metaDatasetStatus" class="meta-path-status hidden"></small>
         </label>
         <label class="field">
           <span data-i18n="meta.valDsLabel">验证集目录（可选）</span>
@@ -378,6 +383,7 @@
             <datalist id="metaValDatasetHistory"></datalist>
             <button id="metaValDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
           </div>
+          <small id="metaValDatasetStatus" class="meta-path-status hidden"></small>
         </label>
         <label class="field">
           <span data-i18n="meta.samplesLabel">样图目录（可选，默认 &lt;workspace&gt;/samples）</span>
@@ -386,6 +392,7 @@
             <datalist id="metaSamplesHistory"></datalist>
             <button id="metaSamplesBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
           </div>
+          <small id="metaSamplesStatus" class="meta-path-status hidden"></small>
         </label>
         <label class="field">
           <span data-i18n="meta.trainerLabel">训练器标签（可选，如 kohya_ss / ai-toolkit）</span>
