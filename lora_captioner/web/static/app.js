@@ -2393,9 +2393,32 @@ function wireCurationEvents() {
   $("curBtnVal").addEventListener("click", () => setCurationDecision("val"));
   $("curBtnSkip").addEventListener("click", () => setCurationDecision("skip"));
   $("curBtnClear").addEventListener("click", () => setCurationDecision(""));
-  $("curSharpApplyBtn").addEventListener("click", () => {
-    const thr = parseFloat($("curSharpInput").value);
-    loadCurationState(Number.isFinite(thr) ? thr : 25);
+  const applySharpThreshold = async () => {
+    if (!state.folder) { toast(t("toast.openFolderFirst"), "err"); return; }
+    const parsed = parseFloat($("curSharpInput").value);
+    const thr = Number.isFinite(parsed) && parsed >= 0 ? parsed : 25;
+    const btn = $("curSharpApplyBtn");
+    btn.disabled = true;
+    try {
+      await loadCurationState(thr);
+      $("curRunSharpThreshold").value = thr;
+      curationRunPrefs.save();
+      const bc = state.curation.bucketCounts || {};
+      toast(t("toast.curRebucketed", {
+        thr: state.curation.sharpThreshold,
+        cand: bc.train_candidates || 0,
+        needs: bc.needs_review || 0,
+      }));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("curSharpApplyBtn").addEventListener("click", applySharpThreshold);
+  $("curSharpInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      applySharpThreshold();
+    }
   });
   $("curRefreshBtn").addEventListener("click", () => loadCurationState());
   $("curDeleteBtn").addEventListener("click", () => deleteCurationImage());
