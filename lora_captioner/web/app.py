@@ -1032,14 +1032,7 @@ def create_app(
             base_csv_path=body.base_csv_path or "",
             only_rel_paths=body.only_rel_paths,
         )
-        cfg_dict = state.cfg.to_dict()
-        if body.max_image_side is not None:
-            cfg_dict["max_image_side"] = max(0, int(body.max_image_side))
-        if body.temperature is not None:
-            cfg_dict["temperature"] = max(0.0, min(2.0, float(body.temperature)))
-        if body.max_tokens is not None:
-            cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
-        cfg_snapshot = AppConfig.from_dict(cfg_dict)
+        cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
 
         def _worker() -> None:
             def _progress(res: CurationItemResult, done_n: int, total_n: int) -> None:

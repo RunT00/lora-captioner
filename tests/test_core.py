@@ -504,6 +504,76 @@ class CoreTests(unittest.TestCase):
             self.assertTrue((out_dir / "train" / "img1.png").exists())
             self.assertTrue((out_dir / "train" / "img1.txt").exists())
 
+    def test_curation_start_endpoint(self) -> None:
+        import time as _time
+
+        from lora_captioner.web.app import (
+            ConfigUpdateBody,
+            CurationStartBody,
+            OpenFolderBody,
+        )
+
+        class _FakeQC:
+            def __call__(self, req, timeout: int = 120) -> _FakeHTTPResponse:
+                result = {
+                    "action_clear": True,
+                    "target_match": True,
+                    "target_score": 5,
+                    "match_reason": "Clear match",
+                    "occluded_or_cropped": False,
+                    "blur_or_artifact": False,
+                    "has_watermark_or_text": False,
+                    "framing": "medium",
+                    "angle": "front",
+                    "note": "",
+                    "caption": "A medium front-angle photograph.",
+                }
+                return _FakeHTTPResponse(
+                    {"choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}]}
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "raw"
+            root.mkdir(parents=True)
+            _make_sample_image(root / "img1.png", size=(800, 600), mode="RGB")
+            csv_path = Path(tmp) / "run.csv"
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=False))
+
+            with patch("lora_captioner.vlm_client.urllib.request.urlopen", side_effect=_FakeQC()):
+                routes[(("POST",), "/api/curation/start")](
+                    CurationStartBody(
+                        csv_path=str(csv_path),
+                        min_side=512,
+                        max_side=0,
+                        sharp_threshold=25.0,
+                        max_tokens=1024,
+                        overwrite=True,
+                    )
+                )
+                cur = None
+                for _ in range(50):
+                    cur = routes[(("GET",), "/api/curation/job")]()["job"]
+                    if cur and cur["status"] != "running":
+                        break
+                    _time.sleep(0.05)
+
+            self.assertIsNotNone(cur)
+            self.assertEqual(cur["status"], "done")
+            self.assertEqual(cur["done"], 1)
+            self.assertEqual(cur["failed"], 0)
+            self.assertTrue(csv_path.exists())
+
     def test_delete_image_endpoint(self) -> None:
         from fastapi import HTTPException
         from lora_captioner.web.app import (
