@@ -480,11 +480,20 @@
           <button id="metaScanBtn" class="btn btn-primary btn-sm" data-i18n="meta.scan">扫描</button>
         </div>
         <div class="row-between">
-          <label class="inline-check">
-            <input id="metaRecursiveCheck" type="checkbox" checked />
-            <span data-i18n="topbar.recursive">子目录</span>
-          </label>
-          <span id="metaListCount" class="muted mono" style="font-size:11px;">0</span>
+          <div class="row-gap" style="gap:10px;">
+            <label class="inline-check">
+              <input id="metaRecursiveCheck" type="checkbox" checked />
+              <span data-i18n="topbar.recursive">子目录</span>
+            </label>
+            <label class="inline-check" title="勾选后保留旧列表并把新扫描结果置顶合并" data-i18n-title="meta.appendTitle">
+              <input id="metaAppendCheck" type="checkbox" />
+              <span data-i18n="meta.append">追加</span>
+            </label>
+          </div>
+          <div class="row-gap" style="gap:6px; align-items:center;">
+            <span id="metaListCount" class="muted mono" style="font-size:11px;">0</span>
+            <button id="metaClearListBtn" class="btn btn-ghost btn-sm" type="button" style="padding:1px 6px; font-size:11px;" title="仅清空左侧列表（不删除磁盘文件）" data-i18n="meta.clearList" data-i18n-title="meta.clearListTitle">清空</button>
+          </div>
         </div>
         <div class="filter-tabs meta-filter-tabs">
           <button class="tab active" data-meta-filter="all" data-i18n="filter.all">全部</button>

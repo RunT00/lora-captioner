@@ -3094,37 +3094,73 @@ function renderMetaExtraKv() {
 async function scanLoraPath() {
   const raw = $("metaScanPathInput").value.trim();
   if (!raw) return;
+  const btn = $("metaScanBtn");
+  if (btn) btn.disabled = true;
+  const appendMode = Boolean($("metaAppendCheck") && $("metaAppendCheck").checked);
   try {
     const res = await api("/api/lora/scan", {
       method: "POST",
       body: JSON.stringify({ path: raw, recursive: $("metaRecursiveCheck").checked }),
     });
     const incoming = res.items || [];
-    const byKey = new Map();
-    const order = [];
     const norm = (p) => String(p || "").replace(/\\/g, "/").toLowerCase();
-    state.metadata.items.forEach((it) => {
-      const k = norm(it.path);
-      byKey.set(k, it);
-      order.push(k);
-    });
-    incoming.forEach((it) => {
-      const k = norm(it.path);
-      if (!byKey.has(k)) order.push(k);
-      byKey.set(k, it);
-    });
-    state.metadata.items = order.map((k) => byKey.get(k));
-    recordMetaScanRoot(raw);
+    if (appendMode) {
+      // Prepend newly scanned items so they are immediately visible at the top
+      const byKey = new Map();
+      const order = [];
+      incoming.forEach((it) => {
+        const k = norm(it.path);
+        if (!byKey.has(k)) order.push(k);
+        byKey.set(k, it);
+      });
+      state.metadata.items.forEach((it) => {
+        const k = norm(it.path);
+        if (!byKey.has(k)) {
+          order.push(k);
+          byKey.set(k, it);
+        }
+      });
+      state.metadata.items = order.map((k) => byKey.get(k));
+      recordMetaScanRoot(raw);
+    } else {
+      state.metadata.items = incoming;
+      state.metadata.scanRoots = [raw];
+      const normSel = normalizeLoraKey(state.metadata.selectedPath);
+      if (state.metadata.selectedPath && !incoming.some((it) => normalizeLoraKey(it.path) === normSel)) {
+        clearSelectedLora();
+      }
+    }
     recordMetaHistory("scanPath", raw);
     saveMetadataList();
+    saveMetadataPrefs();
     renderMetaFileList();
-    toast(t("meta.toastScanned", { n: res.total }));
+    const listBox = $("metaFileList");
+    if (listBox) listBox.scrollTop = 0;
+    const errCount = Array.isArray(res.errors) ? res.errors.length : 0;
+    toast(
+      errCount > 0
+        ? t("meta.toastScannedWithErr", { n: res.total, err: errCount })
+        : t("meta.toastScanned", { n: res.total }),
+      errCount > 0 ? "err" : "ok"
+    );
     if (incoming.length === 1) {
       await inspectLoraFile(incoming[0].path);
     }
   } catch (err) {
     toast(err.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
+}
+
+function clearMetaList() {
+  state.metadata.items = [];
+  state.metadata.scanRoots = [];
+  clearSelectedLora();
+  saveMetadataList();
+  saveMetadataPrefs();
+  renderMetaFileList();
+  toast(t("meta.toastCleared"));
 }
 
 async function inspectLoraFile(filePath, options = {}) {
@@ -3624,7 +3660,7 @@ function loadMetadataPrefs() {
   }
 }
 
-async function pickFolderInto(inputId, historyKey = "") {
+async function pickFolderInto(inputId, historyKey = "", onSelected = null) {
   try {
     const res = await api("/api/pick-folder", { method: "POST" });
     if (res.folder) {
@@ -3633,6 +3669,9 @@ async function pickFolderInto(inputId, historyKey = "") {
       else saveMetadataPrefs();
       if (META_PATH_CHECK_UI.some((x) => x.inputId === inputId)) {
         scheduleMetaPathCheck(true);
+      }
+      if (typeof onSelected === "function") {
+        await onSelected(res.folder);
       }
     }
   } catch (err) {
@@ -3757,7 +3796,8 @@ function wireMetadataEvents() {
     const el = $(id);
     if (el) el.addEventListener("change", saveMetadataPrefs);
   });
-  $("metaScanBrowseBtn").addEventListener("click", () => pickFolderInto("metaScanPathInput", "scanPath"));
+  $("metaScanBrowseBtn").addEventListener("click", () => pickFolderInto("metaScanPathInput", "scanPath", () => scanLoraPath()));
+  $("metaClearListBtn").addEventListener("click", clearMetaList);
   $("metaWsRootBrowseBtn").addEventListener("click", () => pickFolderInto("metaWorkspaceRootInput"));
   $("metaDsRootBrowseBtn").addEventListener("click", () => pickFolderInto("metaDatasetsRootInput"));
   $("metaWsBrowseBtn").addEventListener("click", () => pickFolderInto("metaWorkspaceInput", "workspace"));
