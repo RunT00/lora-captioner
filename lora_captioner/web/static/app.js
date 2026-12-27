@@ -774,7 +774,8 @@ async function saveSettings() {
       body: JSON.stringify(payload),
     });
     state.config = updated;
-    closeModal("settingsModal");
+    $("cfgApiKey").value = "";
+    $("cfgApiKey").placeholder = updated.has_api_key ? t("settings.apiKeySaved") : "EMPTY";
     toast(t("toast.settingsSaved"));
   } catch (err) {
     toast(err.message, "err");
@@ -3463,7 +3464,7 @@ function wireMetadataEvents() {
   $("saveMetaSettingsBtn").addEventListener("click", () => {
     saveMetadataPrefs();
     updateMetaActiveCfgHint();
-    closeModal("metaSettingsModal");
+    scheduleMetaPathCheck(true);
     toast(t("meta.toastSettingsSaved"));
   });
   $("metaResetSettingsBtn").addEventListener("click", () => {
