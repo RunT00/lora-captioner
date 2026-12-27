@@ -822,7 +822,7 @@ class CoreTests(unittest.TestCase):
                 },
                 "blocks.0.attn.lora_A.weight": {
                     "dtype": "BF16",
-                    "shape": [4, 8],
+                    "shape": [64, 12],
                     "data_offsets": [0, len(payload)],
                 },
             }
@@ -850,7 +850,7 @@ class CoreTests(unittest.TestCase):
             self.assertFalse(scan["items"][0]["has_trigger"])
 
             insp = routes[(("POST",), "/api/lora/inspect")](LoraInspectBody(path=str(st)))
-            self.assertEqual(insp["detected_ranks"], [4])
+            self.assertEqual(insp["detected_ranks"], [64])
 
             gen = routes[(("POST",), "/api/lora/generate-meta")](
                 LoraGenerateMetaBody(
@@ -946,7 +946,7 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(raw[8 + hl :], payload)
 
             # Auto-match workspace & dataset train/val by LoRA stem + trigger word
-            from lora_captioner.web.app import LoraAutoMatchBody
+            from lora_captioner.web.app import LoraAutoMatchBody, LoraRefreshBody
             ws_root = root / "workspace"
             ds_root = root / "datasets_final"
             ws_match = ws_root / "my_trig_run"
@@ -969,6 +969,23 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(matched["samples_dir"], str((ws_match / "samples").resolve()))
             self.assertEqual(matched["dataset"], str((ds_match / "train").resolve()))
             self.assertEqual(matched["val_dataset"], str((ds_match / "val").resolve()))
+
+            # Refresh removes missing entries and picks up newly added .safetensors files
+            added_st = loras / "added.safetensors"
+            added_st.write_bytes(struct.pack("<Q", len(hb)) + hb + payload)
+            missing_st = loras / "gone.safetensors"
+            refreshed = routes[(("POST",), "/api/lora/refresh")](
+                LoraRefreshBody(
+                    paths=[str(st), str(missing_st)],
+                    scan_paths=[str(loras)],
+                    recursive=True,
+                )
+            )
+            self.assertEqual(refreshed["total"], 2)
+            self.assertEqual(refreshed["removed_count"], 1)
+            self.assertEqual(refreshed["added_count"], 1)
+            refreshed_names = [it["name"] for it in refreshed["items"]]
+            self.assertEqual(refreshed_names, ["sample.safetensors", "added.safetensors"])
 
     def test_curation_report_naming_cjk_and_increment(self) -> None:
         from lora_captioner.curation import default_curation_paths, folder_slug, next_curation_csv_path

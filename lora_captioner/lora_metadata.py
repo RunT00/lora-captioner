@@ -174,7 +174,9 @@ def inspect_safetensors(lora_path: Path) -> Dict[str, Any]:
             dtypes[dt] += 1
         shape = info.get("shape") or []
         if ("lora_A" in k or "lora_down" in k) and len(shape) >= 2:
-            ranks.add(int(min(shape[0], shape[1])))
+            # PyTorch Linear/Conv lora_A / lora_down shapes are always [rank, in_features, ...];
+            # in_features can be smaller than rank (e.g. [64, 12] on projector layers).
+            ranks.add(int(shape[0]))
         if _TE_KEY_RE.search(k):
             has_te = True
 
