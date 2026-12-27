@@ -1584,19 +1584,25 @@ function renderCurationMatrix() {
 
 function updateDecisionCountsUI() {
   const c = state.curation;
-  const counts = { train: 0, val: 0, skip: 0, unset: 0 };
+  const globalCounts = { train: 0, val: 0, skip: 0, unset: 0 };
+  const scopedCounts = { total: 0, train: 0, val: 0, skip: 0, unset: 0 };
   c.items.forEach((it) => {
-    if (it.decision === "train") counts.train++;
-    else if (it.decision === "val") counts.val++;
-    else if (it.decision === "skip") counts.skip++;
-    else counts.unset++;
+    const key = (it.decision === "train" || it.decision === "val" || it.decision === "skip")
+      ? it.decision
+      : "unset";
+    globalCounts[key]++;
+    if (c.bucket === "all" || it.bucket === c.bucket) {
+      scopedCounts.total++;
+      scopedCounts[key]++;
+    }
   });
-  c.decisionCounts = counts;
-  $("curDecAll").textContent = c.items.length;
-  $("curDecTrain").textContent = counts.train;
-  $("curDecVal").textContent = counts.val;
-  $("curDecSkip").textContent = counts.skip;
-  $("curDecUnset").textContent = counts.unset;
+  // Keep global totals for export summary while showing active-bucket counts on the filter pills.
+  c.decisionCounts = globalCounts;
+  $("curDecAll").textContent = scopedCounts.total;
+  $("curDecTrain").textContent = scopedCounts.train;
+  $("curDecVal").textContent = scopedCounts.val;
+  $("curDecSkip").textContent = scopedCounts.skip;
+  $("curDecUnset").textContent = scopedCounts.unset;
 }
 
 function computeCurationFiltered() {
