@@ -922,6 +922,87 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(parsed_cli.extra_instructions, "Focus on camera angle.")
 
+            # Verify bootstrap exposes default rules and Metadata Settings overrides reach VLM payload
+            boot = routes[(("GET",), "/api/bootstrap")]()
+            self.assertIn("Rules:", boot["meta_default_rules"])
+
+            val_dir = root / "val_meta_test"
+            val_dir.mkdir()
+            _make_sample_image(val_dir / "v1.png", size=(64, 64), mode="RGB")
+            (val_dir / "v1.txt").write_text("my_trig, validation caption text here.\n", encoding="utf-8")
+
+            captured_payloads: list[dict] = []
+
+            def _fake_meta_vlm_capture(req, timeout: int = 120) -> _FakeHTTPResponse:
+                body = json.loads(req.data.decode("utf-8"))
+                captured_payloads.append(body)
+                return _FakeHTTPResponse(
+                    {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "title": "Sample LoRA",
+                                            "description": "Test summary.",
+                                            "usage_hint": "Use my_trig.",
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    }
+                )
+
+            with patch("lora_captioner.lora_metadata.urllib.request.urlopen", side_effect=_fake_meta_vlm_capture):
+                gen_cfg = routes[(("POST",), "/api/lora/generate-meta")](
+                    LoraGenerateMetaBody(
+                        lora_path=str(st),
+                        dataset=str(train_dir),
+                        val_dataset=str(val_dir),
+                        use_vlm=True,
+                        temperature=0.45,
+                        max_tokens=2048,
+                        output_language="zh-CN",
+                        title_max_chars=40,
+                        description_sentences="4-5",
+                        usage_hint_sentences="2-3",
+                        caption_max_chars=12,
+                        include_val_captions=True,
+                        include_val_images=True,
+                        default_author="demo_author",
+                        default_license="MIT",
+                        default_recommended_weight="0.85",
+                    )
+                )
+            self.assertEqual(gen_cfg["val_caption_count"], 1)
+            self.assertEqual(gen_cfg["sample_count"], 1)
+            self.assertEqual(gen_cfg["extra_kv"]["modelspec.author"], "demo_author")
+            self.assertEqual(gen_cfg["extra_kv"]["modelspec.license"], "MIT")
+            self.assertEqual(gen_cfg["recommended_weight"], "0.85")
+            last_body = captured_payloads[-1]
+            self.assertEqual(last_body["temperature"], 0.45)
+            self.assertEqual(last_body["max_tokens"], 2048)
+            last_text = last_body["messages"][0]["content"][0]["text"]
+            self.assertIn("Simplified Chinese", last_text)
+            self.assertIn("<= 40 chars", last_text)
+            self.assertIn("4-5 clear Simplified Chinese sentences", last_text)
+            self.assertIn("2-3 actionable Simplified Chinese sentences", last_text)
+            self.assertIn("Representative validation captions:", last_text)
+            self.assertIn("my_trig, val", last_text)
+            self.assertNotIn("validation caption text", last_text)
+
+            with patch("lora_captioner.lora_metadata.urllib.request.urlopen", side_effect=_fake_meta_vlm_capture):
+                routes[(("POST",), "/api/lora/generate-meta")](
+                    LoraGenerateMetaBody(
+                        lora_path=str(st),
+                        dataset=str(train_dir),
+                        use_vlm=True,
+                        custom_prompt_rules="CUSTOM_RULE_MARKER: keep it ultra brief.",
+                    )
+                )
+            self.assertIn("CUSTOM_RULE_MARKER: keep it ultra brief.", captured_payloads[-1]["messages"][0]["content"][0]["text"])
+
             saved = routes[(("POST",), "/api/lora/save-meta")](
                 LoraSaveMetaBody(
                     lora_path=str(st),

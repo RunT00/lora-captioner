@@ -45,6 +45,7 @@
       </span>
       <span id="metadataTopActions" class="top-action-group hidden">
         <button id="metaRefreshBtn" class="btn btn-ghost" title="移除不存在的文件，并重新扫描加入新增文件" data-i18n="topbar.refresh" data-i18n-title="meta.refreshTitle">刷新</button>
+        <button id="openMetaSettingsBtn" class="btn btn-ghost" data-i18n="meta.settingsBtn">元数据设置</button>
       </span>
       <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings">设置</button>
     </div>
@@ -347,28 +348,10 @@
       <p class="muted" style="margin:0;font-size:12px;" data-i18n="meta.genHint">生成结果仅填入中间表单供你审阅修改，不会直接写入磁盘。</p>
 
       <div class="meta-gen-fields">
-        <details class="meta-roots-panel">
-          <summary data-i18n="meta.rootsSummary">常用根目录（选 LoRA 时自动匹配路径）</summary>
-          <div class="meta-roots-body">
-            <label class="field">
-              <span data-i18n="meta.wsRootLabel">训练工作根目录</span>
-              <div class="input-with-btn">
-                <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
-                <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
-              </div>
-              <small id="metaWorkspaceRootStatus" class="meta-path-status hidden"></small>
-            </label>
-            <label class="field">
-              <span data-i18n="meta.dsRootLabel">数据集根目录</span>
-              <div class="input-with-btn">
-                <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
-                <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
-              </div>
-              <small id="metaDatasetsRootStatus" class="meta-path-status hidden"></small>
-            </label>
-            <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch">按根目录自动匹配当前模型</button>
-          </div>
-        </details>
+        <div class="row-between">
+          <span class="muted" style="font-size:11px;" data-i18n="meta.pathsHeader">关联目录（按模型独立记忆）</span>
+          <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch">按根目录自动匹配</button>
+        </div>
 
         <label class="field">
           <span data-i18n="meta.wsLabel">训练工作目录（可选，如 OneTrainer workspace）</span>
@@ -407,27 +390,10 @@
           <small id="metaSamplesStatus" class="meta-path-status hidden"></small>
         </label>
         <label class="field">
-          <span data-i18n="meta.trainerLabel">训练器标签（可选，如 kohya_ss / ai-toolkit）</span>
-          <input id="metaTrainerInput" type="text" placeholder="OneTrainer / kohya_ss / ai-toolkit" />
-        </label>
-        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
-          <label class="field">
-            <span data-i18n="meta.maxCaps">抽样标注数 (0=全量)</span>
-            <input id="metaMaxCapsInput" type="number" min="0" step="5" value="30" />
-          </label>
-          <label class="field">
-            <span data-i18n="meta.maxSamples">抽样样图数 (0=全量)</span>
-            <input id="metaMaxSamplesInput" type="number" min="0" step="1" value="3" />
-          </label>
-        </div>
-        <label class="inline-check">
-          <input id="metaDisableReasoningCheck" type="checkbox" />
-          <span data-i18n="curRun.disableReasoning">禁用思考模式 (disable_reasoning)</span>
-        </label>
-        <label class="field">
           <span data-i18n="meta.extraPromptLabel">额外提示词（可选，让 VLM 生成时着重强调）</span>
-          <textarea id="metaExtraPromptInput" rows="3" placeholder="例如：重点强调材质细节、光影氛围、镜头角度或适用场景..." data-i18n-placeholder="meta.extraPromptPlaceholder"></textarea>
+          <textarea id="metaExtraPromptInput" rows="4" placeholder="例如：重点强调材质细节、光影氛围、镜头角度或适用场景..." data-i18n-placeholder="meta.extraPromptPlaceholder"></textarea>
         </label>
+        <div id="metaActiveCfgHint" class="muted mono meta-active-cfg-hint">—</div>
       </div>
 
       <div class="meta-gen-actions">
@@ -661,6 +627,148 @@
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close="settingsModal" data-i18n="settings.close">关闭</button>
         <button id="saveSettingsBtn" class="btn btn-primary" data-i18n="settings.save">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LoRA Metadata Settings Modal -->
+  <div id="metaSettingsModal" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 data-i18n="meta.settingsTitle">LoRA 元数据设置</h3>
+        <button class="icon-close" data-close="metaSettingsModal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="subtabs">
+          <button class="subtab active" type="button" data-meta-set-tab="metaSetPathsPane" data-i18n="meta.setTabPaths">路径与默认值</button>
+          <button class="subtab" type="button" data-meta-set-tab="metaSetSamplePane" data-i18n="meta.setTabSampling">采样与处理</button>
+          <button class="subtab" type="button" data-meta-set-tab="metaSetVlmPane" data-i18n="meta.setTabVlm">VLM 与 Prompt</button>
+        </div>
+
+        <div id="metaSetPathsPane" class="subpane">
+          <label class="field">
+            <span data-i18n="meta.wsRootLabel">训练工作根目录（用于自动匹配）</span>
+            <div class="input-with-btn">
+              <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
+              <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            </div>
+            <small id="metaWorkspaceRootStatus" class="meta-path-status hidden"></small>
+          </label>
+          <label class="field">
+            <span data-i18n="meta.dsRootLabel">数据集根目录（用于自动匹配）</span>
+            <div class="input-with-btn">
+              <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
+              <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            </div>
+            <small id="metaDatasetsRootStatus" class="meta-path-status hidden"></small>
+          </label>
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="meta.trainerLabel">默认训练器标签</span>
+              <input id="metaTrainerInput" type="text" placeholder="OneTrainer / kohya_ss / ai-toolkit" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.defWeightLabel">默认推荐权重 (recommended_weight)</span>
+              <input id="metaDefWeightInput" type="text" placeholder="e.g. 0.8" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.defAuthorLabel">默认作者 (modelspec.author)</span>
+              <input id="metaDefAuthorInput" type="text" placeholder="e.g. my_studio" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.defLicenseLabel">默认协议 (modelspec.license)</span>
+              <input id="metaDefLicenseInput" type="text" placeholder="e.g. Apache-2.0" />
+            </label>
+          </div>
+          <label class="inline-check">
+            <input id="metaDefStripConfigCheck" type="checkbox" />
+            <span data-i18n="meta.defStripConfig">打开含内嵌配置的 LoRA 时默认勾选「写入时移除配置」</span>
+          </label>
+        </div>
+
+        <div id="metaSetSamplePane" class="subpane hidden">
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="meta.maxCaps">默认抽样标注数 (0=全量)</span>
+              <input id="metaMaxCapsInput" type="number" min="0" step="5" value="30" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.maxSamples">默认抽样样图数 (0=全量)</span>
+              <input id="metaMaxSamplesInput" type="number" min="0" step="1" value="3" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.sampleMaxSide">样图送检缩放上限 px (0=原图)</span>
+              <input id="metaSampleMaxSideInput" type="number" min="0" step="64" value="768" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.captionMaxChars">单条标注截断字符数 (0=不截断)</span>
+              <input id="metaCaptionMaxCharsInput" type="number" min="0" step="50" value="400" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.triggerThreshold">触发词自动识别阈值 (0~1)</span>
+              <input id="metaTriggerThresholdInput" type="number" min="0" max="1" step="0.05" value="0.7" />
+            </label>
+          </div>
+          <label class="inline-check">
+            <input id="metaIncludeValCapsCheck" type="checkbox" />
+            <span data-i18n="meta.includeValCaps">VLM 生成预览时同时读取验证集 .txt 标注</span>
+          </label>
+          <label class="inline-check">
+            <input id="metaIncludeValImgsCheck" type="checkbox" />
+            <span data-i18n="meta.includeValImgs">VLM 生成预览时同时附带验证集图片</span>
+          </label>
+        </div>
+
+        <div id="metaSetVlmPane" class="subpane hidden">
+          <div class="form-grid">
+            <label class="field">
+              <span data-i18n="meta.outputLang">输出语言</span>
+              <select id="metaOutputLangSelect">
+                <option value="en">English</option>
+                <option value="zh-CN" data-i18n="meta.langZh">简体中文</option>
+                <option value="auto" data-i18n="meta.langAuto">自动（跟随额外提示词）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="meta.titleMaxChars">标题字符上限提示 (0=不限制)</span>
+              <input id="metaTitleMaxCharsInput" type="number" min="0" step="10" value="60" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.descSentences">能力描述句数提示</span>
+              <input id="metaDescSentencesInput" type="text" placeholder="2-3" value="2-3" />
+            </label>
+            <label class="field">
+              <span data-i18n="meta.usageSentences">使用提示句数提示</span>
+              <input id="metaUsageSentencesInput" type="text" placeholder="1-2" value="1-2" />
+            </label>
+            <label class="field">
+              <span data-i18n="batch.temperature">Temperature</span>
+              <input id="metaTemperatureInput" type="number" min="0" max="2" step="0.05" value="0.2" />
+            </label>
+            <label class="field">
+              <span data-i18n="batch.maxTokens">Max Tokens</span>
+              <input id="metaMaxTokensInput" type="number" min="64" max="16384" step="128" value="1024" />
+            </label>
+          </div>
+          <label class="inline-check">
+            <input id="metaDisableReasoningCheck" type="checkbox" />
+            <span data-i18n="curRun.disableReasoning">禁用思考模式 (reasoning_effort=none)</span>
+          </label>
+          <div class="field">
+            <div class="cur-prompt-header">
+              <span data-i18n="meta.customRulesLabel">自定义 VLM 基础规则 Prompt（留空使用默认）</span>
+              <button id="metaFillDefaultRulesBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.fillDefaultRules">填入默认规则</button>
+            </div>
+            <textarea id="metaCustomRulesInput" rows="7" placeholder="留空将使用内置规则（自动应用上方语言与句数设置）..." data-i18n-placeholder="meta.customRulesPlaceholder"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button id="metaResetSettingsBtn" class="btn btn-ghost" type="button" data-i18n="meta.resetSettings">恢复默认</button>
+        <div class="row-gap">
+          <button class="btn btn-ghost" data-close="metaSettingsModal" data-i18n="settings.close">关闭</button>
+          <button id="saveMetaSettingsBtn" class="btn btn-primary" type="button" data-i18n="settings.save">保存设置</button>
+        </div>
       </div>
     </div>
   </div>

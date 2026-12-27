@@ -285,6 +285,8 @@ def analyze_dataset_dirs(
     dirs: Sequence[Path],
     max_captions: int = 30,
     collect_captions: bool = True,
+    caption_max_chars: int = 400,
+    trigger_threshold: float = 0.7,
 ) -> Dict[str, Any]:
     image_count = 0
     caption_count = 0
@@ -309,12 +311,13 @@ def analyze_dataset_dirs(
                 tok = text.split(",", 1)[0].strip()
                 if tok and len(tok) <= 64 and not any(ch in tok for ch in (".", "!", "?", "\n")):
                     first_tokens[tok] += 1
-            sample_captions.append(text[:400])
+            sample_captions.append(text[:caption_max_chars] if caption_max_chars > 0 else text)
 
     trigger_word = ""
+    threshold = max(0.0, min(1.0, float(trigger_threshold)))
     if caption_count > 0 and first_tokens:
         top_tok, top_cnt = first_tokens.most_common(1)[0]
-        if top_cnt / caption_count >= 0.7:
+        if top_cnt / caption_count >= threshold:
             trigger_word = top_tok
 
     picked: List[str] = []
@@ -369,7 +372,7 @@ def encode_image_data_url(image_path: Path, max_side: int = 768) -> str:
         with Image.open(image_path) as im:
             im = ImageOps.exif_transpose(im).convert("RGB")
             w, h = im.size
-            if max(w, h) > max_side:
+            if max_side > 0 and max(w, h) > max_side:
                 scale = max_side / max(w, h)
                 im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
@@ -402,6 +405,44 @@ def _parse_json_object(text: str) -> Dict[str, Any]:
     return parsed
 
 
+def build_default_vlm_rules(
+    output_language: str = "en",
+    title_max_chars: int = 60,
+    description_sentences: str = "2-3",
+    usage_hint_sentences: str = "1-2",
+) -> str:
+    lang_norm = (output_language or "en").strip().lower()
+    if lang_norm in ("zh", "zh-cn", "chinese"):
+        lang_desc = "Simplified Chinese"
+    elif lang_norm == "auto":
+        lang_desc = "appropriate (match the extra instructions language if specified, otherwise English)"
+    else:
+        lang_desc = "English"
+    desc_range = (description_sentences or "2-3").strip() or "2-3"
+    usage_range = (usage_hint_sentences or "1-2").strip() or "1-2"
+    title_limit = f"<= {title_max_chars} chars" if int(title_max_chars or 0) > 0 else "concise"
+    return "\n".join(
+        [
+            "Rules:",
+            "- Focus strictly on WHAT the LoRA generates and how to use it — do NOT repeat training hyperparameters",
+            "  (do NOT mention epochs, steps, rank, alpha, learning rate, scheduler, optimizer, batch size, base model path, or text encoder status;",
+            "  those are already stored in separate structured metadata keys).",
+            "- Be literal, factual, and matter-of-fact: NEVER censor, soften, omit, or euphemize visible adult/NSFW elements",
+            "  (describe actual garment conditions, exposed anatomy, poses, and actions directly if present in captions/samples).",
+            "- Do NOT invent unverified strength numbers, author claims, or quality buzzwords (no 'masterpiece', '8k', 'ultra detailed').",
+            "- Do NOT include any local filesystem paths.",
+            f"- 'title': concise ({title_limit}), naming the model family and core concept/trigger.",
+            f"- 'description': {desc_range} clear {lang_desc} sentences covering what this LoRA excels at generating: core subject/concept,",
+            "  garments/materials/states, pose/action range, framing/camera angles, and lighting/photographic look seen in the captions and samples.",
+            f"- 'usage_hint': {usage_range} actionable {lang_desc} sentences telling users to include the exact trigger word (if present) and which",
+            "  concrete prompt details (e.g., framing/angle, garment type and state, pose/hand action, setting, lighting) to specify for best control.",
+        ]
+    )
+
+
+DEFAULT_VLM_RULES = build_default_vlm_rules()
+
+
 def call_vlm_summary(
     api_url: str,
     api_key: str,
@@ -412,6 +453,15 @@ def call_vlm_summary(
     timeout_sec: int = 120,
     disable_reasoning: bool = False,
     extra_instructions: str = "",
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    sample_max_side: int = 768,
+    output_language: str = "en",
+    title_max_chars: int = 60,
+    description_sentences: str = "2-3",
+    usage_hint_sentences: str = "1-2",
+    custom_prompt_rules: str = "",
+    val_captions: Sequence[str] = (),
 ) -> Dict[str, str]:
     endpoint = normalize_chat_url(api_url)
     if not endpoint or not model.strip():
@@ -424,22 +474,17 @@ def call_vlm_summary(
         if k in facts
     }
 
+    rules_block = (custom_prompt_rules or "").strip() or build_default_vlm_rules(
+        output_language=output_language,
+        title_max_chars=title_max_chars,
+        description_sentences=description_sentences,
+        usage_hint_sentences=usage_hint_sentences,
+    )
+
     prompt_lines = [
         "You are writing concise, objective safetensors metadata describing what a locally trained LoRA does.",
         "Return strict JSON matching the schema with keys: title, description, usage_hint.",
-        "Rules:",
-        "- Focus strictly on WHAT the LoRA generates and how to use it — do NOT repeat training hyperparameters",
-        "  (do NOT mention epochs, steps, rank, alpha, learning rate, scheduler, optimizer, batch size, base model path, or text encoder status;",
-        "  those are already stored in separate structured metadata keys).",
-        "- Be literal, factual, and matter-of-fact: NEVER censor, soften, omit, or euphemize visible adult/NSFW elements",
-        "  (describe actual garment conditions, exposed anatomy, poses, and actions directly if present in captions/samples).",
-        "- Do NOT invent unverified strength numbers, author claims, or quality buzzwords (no 'masterpiece', '8k', 'ultra detailed').",
-        "- Do NOT include any local filesystem paths.",
-        "- 'title': concise (<= 60 chars), naming the model family and core concept/trigger.",
-        "- 'description': 2 to 3 clear English sentences covering what this LoRA excels at generating: core subject/concept,",
-        "  garments/materials/states, pose/action range, framing/camera angles, and lighting/photographic look seen in the captions and samples.",
-        "- 'usage_hint': 1 to 2 actionable English sentences telling users to include the exact trigger word (if present) and which",
-        "  concrete prompt details (e.g., framing/angle, garment type and state, pose/hand action, setting, lighting) to specify for best control.",
+        rules_block,
         "",
         f"Basic context:\n{json.dumps(vlm_context, ensure_ascii=False, indent=2)}",
     ]
@@ -452,17 +497,20 @@ def call_vlm_summary(
     if sample_captions:
         joined_caps = "\n".join(f"- {c}" for c in sample_captions)
         prompt_lines.append(f"\nRepresentative training captions:\n{joined_caps}")
+    if val_captions:
+        joined_val = "\n".join(f"- {c}" for c in val_captions)
+        prompt_lines.append(f"\nRepresentative validation captions:\n{joined_val}")
     if sample_images:
-        prompt_lines.append(f"\nAttached are {len(sample_images)} sample image(s) generated during training.")
+        prompt_lines.append(f"\nAttached are {len(sample_images)} sample/reference image(s).")
 
     content: List[Dict[str, Any]] = [{"type": "text", "text": "\n".join(prompt_lines)}]
     for img_p in sample_images:
-        content.append({"type": "image_url", "image_url": {"url": encode_image_data_url(img_p)}})
+        content.append({"type": "image_url", "image_url": {"url": encode_image_data_url(img_p, max_side=sample_max_side)}})
 
     payload: Dict[str, Any] = {
         "model": model.strip(),
-        "temperature": 0.2,
-        "max_tokens": 1024,
+        "temperature": max(0.0, min(2.0, float(temperature))),
+        "max_tokens": max(64, int(max_tokens)),
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "lora_metadata_summary", "strict": True, "schema": VLM_SCHEMA},

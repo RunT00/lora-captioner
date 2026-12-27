@@ -59,6 +59,7 @@ const state = {
     embeddedConfigKeys: [],
     drafts: {},
     inspectSeq: 0,
+    defaultRules: "",
     lastPathChecks: null,
     pathCheckSeq: 0,
     pathCheckTimer: null,
@@ -2908,7 +2909,11 @@ async function inspectLoraFile(filePath, options = {}) {
       $("metaUsageInput").value = m.existingMeta["modelspec.usage_hint"] || "";
     }
     $("metaArchReadonly").value = m.existingMeta["modelspec.architecture"] || "";
-    $("metaStripConfigCheck").checked = Boolean(draft && draft.stripConfig && m.embeddedConfigKeys.length > 0);
+    const defStrip = Boolean($("metaDefStripConfigCheck") && $("metaDefStripConfigCheck").checked);
+    const shouldStrip = draft
+      ? Boolean(draft.stripConfig && m.embeddedConfigKeys.length > 0)
+      : Boolean(defStrip && m.embeddedConfigKeys.length > 0);
+    $("metaStripConfigCheck").checked = shouldStrip;
     $("metaStripConfigCheck").disabled = m.embeddedConfigKeys.length === 0;
     const badge = $("metaConfigBadge");
     badge.textContent = m.embeddedConfigKeys.join(", ");
@@ -2920,7 +2925,6 @@ async function inspectLoraFile(filePath, options = {}) {
       $("metaDatasetInput").value = savedForLora.dataset || "";
       $("metaValDatasetInput").value = savedForLora.valDataset || "";
       $("metaSamplesInput").value = savedForLora.samples || "";
-      if (typeof savedForLora.trainer === "string") $("metaTrainerInput").value = savedForLora.trainer;
       if (typeof savedForLora.extraPrompt === "string") $("metaExtraPromptInput").value = savedForLora.extraPrompt;
     } else if (prevSelected !== res.path) {
       $("metaWorkspaceInput").value = "";
@@ -2954,6 +2958,7 @@ async function generateLoraMeta(useVlm) {
   const origText = btn.textContent;
   btn.disabled = true;
   if (useVlm) btn.textContent = t("meta.generating");
+  const ms = readMetaSettingsFromForm();
   try {
     const res = await api("/api/lora/generate-meta", {
       method: "POST",
@@ -2963,21 +2968,38 @@ async function generateLoraMeta(useVlm) {
         dataset: $("metaDatasetInput").value.trim(),
         val_dataset: valInputVal,
         samples_dir: $("metaSamplesInput").value.trim(),
-        trainer: $("metaTrainerInput").value.trim(),
+        trainer: ms.trainer,
         trigger_word: $("metaTriggerInput").value.trim(),
         use_vlm: useVlm,
-        max_samples: Number.isNaN(parseInt($("metaMaxSamplesInput").value, 10)) ? 3 : Math.max(0, parseInt($("metaMaxSamplesInput").value, 10)),
-        max_captions: Number.isNaN(parseInt($("metaMaxCapsInput").value, 10)) ? 30 : parseInt($("metaMaxCapsInput").value, 10),
-        disable_reasoning: $("metaDisableReasoningCheck").checked,
+        max_samples: ms.maxSamples,
+        max_captions: ms.maxCaps,
+        disable_reasoning: ms.disableReasoning,
         extra_instructions: $("metaExtraPromptInput").value.trim(),
+        temperature: ms.temperature,
+        max_tokens: ms.maxTokens,
+        sample_max_side: ms.sampleMaxSide,
+        caption_max_chars: ms.captionMaxChars,
+        trigger_threshold: ms.triggerThreshold,
+        output_language: ms.outputLang,
+        title_max_chars: ms.titleMaxChars,
+        description_sentences: ms.descSentences,
+        usage_hint_sentences: ms.usageSentences,
+        custom_prompt_rules: ms.customRules,
+        include_val_captions: ms.includeValCaps,
+        include_val_images: ms.includeValImgs,
+        default_author: ms.defAuthor,
+        default_license: ms.defLicense,
+        default_recommended_weight: ms.defWeight,
       }),
     });
     const valCount = res.val_images || 0;
+    const valCapCount = res.val_caption_count || 0;
     const hasValInput = Boolean(valInputVal);
     const statusParts = [
       `config=${res.config_found ? "✓" : "—"}`,
       `train_captions=${res.caption_count}`,
     ];
+    if (valCapCount > 0) statusParts.push(`val_captions=${valCapCount}`);
     if (valCount > 0 || hasValInput) statusParts.push(`val_images=${valCount}`);
     statusParts.push(`samples=${res.sample_count}`);
     statusParts.push(`VLM=${res.used_vlm ? "✓" : "—"}`);
@@ -2988,6 +3010,9 @@ async function generateLoraMeta(useVlm) {
       if (res.usage_hint) $("metaUsageInput").value = res.usage_hint;
       if (res.trigger_word) $("metaTriggerInput").value = res.trigger_word;
       if (res.resolution) $("metaResInput").value = res.resolution;
+      if (res.recommended_weight && !$("metaWeightInput").value.trim()) {
+        $("metaWeightInput").value = res.recommended_weight;
+      }
       m.pendingExtraKv = res.extra_kv || {};
       $("metaGenStatusBox").textContent = statusText;
       renderMetaExtraKv();
@@ -3001,6 +3026,9 @@ async function generateLoraMeta(useVlm) {
       if (res.usage_hint) fields["modelspec.usage_hint"] = res.usage_hint;
       if (res.trigger_word) fields.trigger_word = res.trigger_word;
       if (res.resolution) fields["modelspec.resolution"] = res.resolution;
+      if (res.recommended_weight && !(fields.recommended_weight || "").trim()) {
+        fields.recommended_weight = res.recommended_weight;
+      }
       m.drafts[targetKey] = {
         fields,
         pendingExtraKv: Object.assign({}, res.extra_kv || {}),
@@ -3142,6 +3170,113 @@ function recordMetaHistory(key, value) {
   saveMetadataPrefs();
 }
 
+const META_DEFAULT_SETTINGS = {
+  workspaceRoot: "",
+  datasetsRoot: "",
+  trainer: "",
+  defWeight: "",
+  defAuthor: "",
+  defLicense: "",
+  defStripConfig: false,
+  maxCaps: 30,
+  maxSamples: 3,
+  sampleMaxSide: 768,
+  captionMaxChars: 400,
+  triggerThreshold: 0.7,
+  includeValCaps: false,
+  includeValImgs: false,
+  outputLang: "en",
+  titleMaxChars: 60,
+  descSentences: "2-3",
+  usageSentences: "1-2",
+  temperature: 0.2,
+  maxTokens: 1024,
+  disableReasoning: false,
+  customRules: "",
+};
+
+function parseNumOr(val, fallback, minVal = -Infinity, maxVal = Infinity, isInt = false) {
+  const n = isInt ? parseInt(val, 10) : parseFloat(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(minVal, Math.min(maxVal, n));
+}
+
+function readMetaSettingsFromForm() {
+  const d = META_DEFAULT_SETTINGS;
+  return {
+    workspaceRoot: $("metaWorkspaceRootInput").value.trim(),
+    datasetsRoot: $("metaDatasetsRootInput").value.trim(),
+    trainer: $("metaTrainerInput").value.trim(),
+    defWeight: $("metaDefWeightInput").value.trim(),
+    defAuthor: $("metaDefAuthorInput").value.trim(),
+    defLicense: $("metaDefLicenseInput").value.trim(),
+    defStripConfig: $("metaDefStripConfigCheck").checked,
+    maxCaps: parseNumOr($("metaMaxCapsInput").value, d.maxCaps, 0, 100000, true),
+    maxSamples: parseNumOr($("metaMaxSamplesInput").value, d.maxSamples, 0, 10000, true),
+    sampleMaxSide: parseNumOr($("metaSampleMaxSideInput").value, d.sampleMaxSide, 0, 8192, true),
+    captionMaxChars: parseNumOr($("metaCaptionMaxCharsInput").value, d.captionMaxChars, 0, 50000, true),
+    triggerThreshold: parseNumOr($("metaTriggerThresholdInput").value, d.triggerThreshold, 0, 1, false),
+    includeValCaps: $("metaIncludeValCapsCheck").checked,
+    includeValImgs: $("metaIncludeValImgsCheck").checked,
+    outputLang: $("metaOutputLangSelect").value || d.outputLang,
+    titleMaxChars: parseNumOr($("metaTitleMaxCharsInput").value, d.titleMaxChars, 0, 500, true),
+    descSentences: $("metaDescSentencesInput").value.trim() || d.descSentences,
+    usageSentences: $("metaUsageSentencesInput").value.trim() || d.usageSentences,
+    temperature: parseNumOr($("metaTemperatureInput").value, d.temperature, 0, 2, false),
+    maxTokens: parseNumOr($("metaMaxTokensInput").value, d.maxTokens, 64, 16384, true),
+    disableReasoning: $("metaDisableReasoningCheck").checked,
+    customRules: $("metaCustomRulesInput").value,
+  };
+}
+
+function applyMetaSettingsToForm(s) {
+  const cfg = Object.assign({}, META_DEFAULT_SETTINGS, s || {});
+  $("metaWorkspaceRootInput").value = cfg.workspaceRoot;
+  $("metaDatasetsRootInput").value = cfg.datasetsRoot;
+  $("metaTrainerInput").value = cfg.trainer;
+  $("metaDefWeightInput").value = cfg.defWeight;
+  $("metaDefAuthorInput").value = cfg.defAuthor;
+  $("metaDefLicenseInput").value = cfg.defLicense;
+  $("metaDefStripConfigCheck").checked = Boolean(cfg.defStripConfig);
+  $("metaMaxCapsInput").value = cfg.maxCaps;
+  $("metaMaxSamplesInput").value = cfg.maxSamples;
+  $("metaSampleMaxSideInput").value = cfg.sampleMaxSide;
+  $("metaCaptionMaxCharsInput").value = cfg.captionMaxChars;
+  $("metaTriggerThresholdInput").value = cfg.triggerThreshold;
+  $("metaIncludeValCapsCheck").checked = Boolean(cfg.includeValCaps);
+  $("metaIncludeValImgsCheck").checked = Boolean(cfg.includeValImgs);
+  $("metaOutputLangSelect").value = ["en", "zh-CN", "auto"].includes(cfg.outputLang) ? cfg.outputLang : "en";
+  $("metaTitleMaxCharsInput").value = cfg.titleMaxChars;
+  $("metaDescSentencesInput").value = cfg.descSentences;
+  $("metaUsageSentencesInput").value = cfg.usageSentences;
+  $("metaTemperatureInput").value = cfg.temperature;
+  $("metaMaxTokensInput").value = cfg.maxTokens;
+  $("metaDisableReasoningCheck").checked = Boolean(cfg.disableReasoning);
+  $("metaCustomRulesInput").value = cfg.customRules;
+  updateMetaActiveCfgHint();
+}
+
+function updateMetaActiveCfgHint() {
+  const el = $("metaActiveCfgHint");
+  if (!el) return;
+  const ms = readMetaSettingsFromForm();
+  const capsLbl = ms.maxCaps === 0 ? "all" : ms.maxCaps;
+  const sampsLbl = ms.maxSamples === 0 ? "all" : ms.maxSamples;
+  const sideLbl = ms.sampleMaxSide === 0 ? "orig" : `${ms.sampleMaxSide}px`;
+  const parts = [
+    `caps=${capsLbl}`,
+    `samples=${sampsLbl}`,
+    sideLbl,
+    `T=${ms.temperature}`,
+    `tok=${ms.maxTokens}`,
+    ms.outputLang,
+  ];
+  if (ms.includeValCaps) parts.push("val_caps");
+  if (ms.includeValImgs) parts.push("val_imgs");
+  if (ms.customRules.trim()) parts.push("custom_rules");
+  el.textContent = parts.join(" · ");
+}
+
 function saveMetadataPrefs() {
   try {
     const curPath = state.metadata.selectedPath;
@@ -3152,24 +3287,25 @@ function saveMetadataPrefs() {
         dataset: $("metaDatasetInput").value,
         valDataset: $("metaValDatasetInput").value,
         samples: $("metaSamplesInput").value,
-        trainer: $("metaTrainerInput").value,
         extraPrompt: $("metaExtraPromptInput").value,
       };
     }
+    const ms = readMetaSettingsFromForm();
     const prefs = {
       scanPath: $("metaScanPathInput").value,
       recursive: $("metaRecursiveCheck").checked,
-      workspaceRoot: $("metaWorkspaceRootInput").value,
-      datasetsRoot: $("metaDatasetsRootInput").value,
+      workspaceRoot: ms.workspaceRoot,
+      datasetsRoot: ms.datasetsRoot,
       workspace: $("metaWorkspaceInput").value,
       dataset: $("metaDatasetInput").value,
       valDataset: $("metaValDatasetInput").value,
       samples: $("metaSamplesInput").value,
-      trainer: $("metaTrainerInput").value,
+      trainer: ms.trainer,
       extraPrompt: $("metaExtraPromptInput").value,
-      maxCaps: $("metaMaxCapsInput").value,
-      maxSamples: $("metaMaxSamplesInput").value,
-      disableReasoning: $("metaDisableReasoningCheck").checked,
+      maxCaps: ms.maxCaps,
+      maxSamples: ms.maxSamples,
+      disableReasoning: ms.disableReasoning,
+      settings: ms,
       selectedPath: curPath || "",
       perLora: state.metadata.perLora || {},
       history: state.metadata.history || {},
@@ -3184,22 +3320,36 @@ function saveMetadataPrefs() {
 function loadMetadataPrefs() {
   try {
     const raw = localStorage.getItem(META_PREFS_STORAGE_KEY);
-    if (!raw) return "";
+    if (!raw) {
+      applyMetaSettingsToForm(META_DEFAULT_SETTINGS);
+      return "";
+    }
     const prefs = JSON.parse(raw);
-    if (!prefs || typeof prefs !== "object") return "";
+    if (!prefs || typeof prefs !== "object") {
+      applyMetaSettingsToForm(META_DEFAULT_SETTINGS);
+      return "";
+    }
     if (typeof prefs.scanPath === "string") $("metaScanPathInput").value = prefs.scanPath;
     if (typeof prefs.recursive === "boolean") $("metaRecursiveCheck").checked = prefs.recursive;
-    if (typeof prefs.workspaceRoot === "string") $("metaWorkspaceRootInput").value = prefs.workspaceRoot;
-    if (typeof prefs.datasetsRoot === "string") $("metaDatasetsRootInput").value = prefs.datasetsRoot;
     if (typeof prefs.workspace === "string") $("metaWorkspaceInput").value = prefs.workspace;
     if (typeof prefs.dataset === "string") $("metaDatasetInput").value = prefs.dataset;
     if (typeof prefs.valDataset === "string") $("metaValDatasetInput").value = prefs.valDataset;
     if (typeof prefs.samples === "string") $("metaSamplesInput").value = prefs.samples;
-    if (typeof prefs.trainer === "string") $("metaTrainerInput").value = prefs.trainer;
     if (typeof prefs.extraPrompt === "string") $("metaExtraPromptInput").value = prefs.extraPrompt;
-    if (prefs.maxCaps !== undefined && prefs.maxCaps !== "") $("metaMaxCapsInput").value = prefs.maxCaps;
-    if (prefs.maxSamples !== undefined && prefs.maxSamples !== "") $("metaMaxSamplesInput").value = prefs.maxSamples;
-    if (typeof prefs.disableReasoning === "boolean") $("metaDisableReasoningCheck").checked = prefs.disableReasoning;
+    const mergedSettings = Object.assign(
+      {},
+      META_DEFAULT_SETTINGS,
+      {
+        workspaceRoot: typeof prefs.workspaceRoot === "string" ? prefs.workspaceRoot : "",
+        datasetsRoot: typeof prefs.datasetsRoot === "string" ? prefs.datasetsRoot : "",
+        trainer: typeof prefs.trainer === "string" ? prefs.trainer : "",
+        maxCaps: prefs.maxCaps !== undefined && prefs.maxCaps !== "" ? parseNumOr(prefs.maxCaps, 30, 0, 100000, true) : 30,
+        maxSamples: prefs.maxSamples !== undefined && prefs.maxSamples !== "" ? parseNumOr(prefs.maxSamples, 3, 0, 10000, true) : 3,
+        disableReasoning: Boolean(prefs.disableReasoning),
+      },
+      (prefs.settings && typeof prefs.settings === "object") ? prefs.settings : {}
+    );
+    applyMetaSettingsToForm(mergedSettings);
     state.metadata.perLora = (prefs.perLora && typeof prefs.perLora === "object") ? prefs.perLora : {};
     state.metadata.history = (prefs.history && typeof prefs.history === "object") ? prefs.history : {};
     state.metadata.scanRoots = Array.isArray(prefs.scanRoots)
@@ -3208,6 +3358,7 @@ function loadMetadataPrefs() {
     renderMetaDatalists();
     return typeof prefs.selectedPath === "string" ? prefs.selectedPath : "";
   } catch (_) {
+    applyMetaSettingsToForm(META_DEFAULT_SETTINGS);
     return "";
   }
 }
@@ -3285,19 +3436,47 @@ function wireMetadataEvents() {
   });
   [
     "metaScanPathInput",
-    "metaWorkspaceRootInput",
-    "metaDatasetsRootInput",
     "metaWorkspaceInput",
     "metaDatasetInput",
     "metaValDatasetInput",
     "metaSamplesInput",
-    "metaTrainerInput",
     "metaExtraPromptInput",
-    "metaMaxCapsInput",
-    "metaMaxSamplesInput",
   ].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener("input", saveMetadataPrefs);
+  });
+  document.querySelectorAll("[data-meta-set-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-meta-set-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const targetId = btn.dataset.metaSetTab;
+      ["metaSetPathsPane", "metaSetSamplePane", "metaSetVlmPane"].forEach((pid) => {
+        const pane = $(pid);
+        if (pane) pane.classList.toggle("hidden", pid !== targetId);
+      });
+    });
+  });
+  $("openMetaSettingsBtn").addEventListener("click", () => {
+    openModal("metaSettingsModal");
+    scheduleMetaPathCheck(true);
+  });
+  $("saveMetaSettingsBtn").addEventListener("click", () => {
+    saveMetadataPrefs();
+    updateMetaActiveCfgHint();
+    closeModal("metaSettingsModal");
+    toast(t("meta.toastSettingsSaved"));
+  });
+  $("metaResetSettingsBtn").addEventListener("click", () => {
+    if (!confirm(t("meta.confirmResetSettings"))) return;
+    applyMetaSettingsToForm(META_DEFAULT_SETTINGS);
+    saveMetadataPrefs();
+    scheduleMetaPathCheck(true);
+    toast(t("meta.toastSettingsReset"));
+  });
+  $("metaFillDefaultRulesBtn").addEventListener("click", () => {
+    if (state.metadata.defaultRules) {
+      $("metaCustomRulesInput").value = state.metadata.defaultRules;
+    }
   });
   $("metaSearchInput").addEventListener("input", (e) => {
     state.metadata.search = e.target.value;
@@ -3465,6 +3644,7 @@ async function init() {
     state.config = data.config;
     state.presets = data.presets || [];
     state.curation.presets = data.curation_presets || [];
+    state.metadata.defaultRules = data.meta_default_rules || "";
     populatePresetSelects();
     populateCurationPresetSelect();
     updateRecentFolders(data.config.recent_folders);

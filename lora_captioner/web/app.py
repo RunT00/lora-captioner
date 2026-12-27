@@ -434,6 +434,22 @@ class LoraGenerateMetaBody(BaseModel):
     max_captions: int = 30
     disable_reasoning: bool = False
     extra_instructions: str = ""
+    # Metadata Settings overrides
+    temperature: float = 0.2
+    max_tokens: int = 1024
+    sample_max_side: int = 768
+    caption_max_chars: int = 400
+    trigger_threshold: float = 0.7
+    output_language: str = "en"
+    title_max_chars: int = 60
+    description_sentences: str = "2-3"
+    usage_hint_sentences: str = "1-2"
+    custom_prompt_rules: str = ""
+    include_val_captions: bool = False
+    include_val_images: bool = False
+    default_author: str = ""
+    default_license: str = ""
+    default_recommended_weight: str = ""
 
 
 class LoraSaveMetaBody(BaseModel):
@@ -513,6 +529,7 @@ def create_app(
             "recursive": state.recursive,
             "job": state.job.to_dict() if state.job else None,
             "curation_job": state.curation_job.to_dict() if state.curation_job else None,
+            "meta_default_rules": lora_meta.DEFAULT_VLM_RULES,
         }
 
     @app.get("/api/presets")
@@ -1515,8 +1532,22 @@ def create_app(
         val_dirs = [Path(val_raw).expanduser().resolve()] if val_raw else cfg_val_dirs
 
         max_caps = int(body.max_captions)
-        train_stats = lora_meta.analyze_dataset_dirs(train_dirs, max_captions=max_caps, collect_captions=True)
-        val_stats = lora_meta.analyze_dataset_dirs(val_dirs, max_captions=0, collect_captions=False)
+        cap_max_chars = max(0, int(body.caption_max_chars))
+        trig_thresh = max(0.0, min(1.0, float(body.trigger_threshold)))
+        train_stats = lora_meta.analyze_dataset_dirs(
+            train_dirs,
+            max_captions=max_caps,
+            collect_captions=True,
+            caption_max_chars=cap_max_chars,
+            trigger_threshold=trig_thresh,
+        )
+        val_stats = lora_meta.analyze_dataset_dirs(
+            val_dirs,
+            max_captions=max_caps,
+            collect_captions=bool(body.include_val_captions),
+            caption_max_chars=cap_max_chars,
+            trigger_threshold=trig_thresh,
+        )
 
         train_images = train_stats["image_count"] or stat_train or None
         val_images = val_stats["image_count"] or stat_val or None
@@ -1577,6 +1608,16 @@ def create_app(
         samp_raw = (body.samples_dir or "").strip().strip('"')
         samples_dir = Path(samp_raw).expanduser().resolve() if samp_raw else ((workspace / "samples") if workspace else None)
         sample_images = lora_meta.pick_sample_images(samples_dir, max_samples=max(0, int(body.max_samples)))
+        val_ref_images: List[Path] = []
+        if body.include_val_images and val_dirs:
+            seen_imgs = {str(p).replace("\\", "/").lower() for p in sample_images}
+            for vd in val_dirs:
+                for p in lora_meta.pick_sample_images(vd, max_samples=max(0, int(body.max_samples))):
+                    k = str(p).replace("\\", "/").lower()
+                    if k not in seen_imgs:
+                        seen_imgs.add(k)
+                        val_ref_images.append(p)
+        vlm_images = sample_images + val_ref_images
 
         used_vlm = False
         if body.use_vlm:
@@ -1595,10 +1636,19 @@ def create_app(
                     model=state.cfg.model,
                     facts=facts,
                     sample_captions=train_stats["sample_captions"],
-                    sample_images=sample_images,
+                    sample_images=vlm_images,
                     timeout_sec=state.cfg.timeout_sec,
                     disable_reasoning=body.disable_reasoning,
                     extra_instructions=body.extra_instructions,
+                    temperature=body.temperature,
+                    max_tokens=body.max_tokens,
+                    sample_max_side=body.sample_max_side,
+                    output_language=body.output_language,
+                    title_max_chars=body.title_max_chars,
+                    description_sentences=body.description_sentences,
+                    usage_hint_sentences=body.usage_hint_sentences,
+                    custom_prompt_rules=body.custom_prompt_rules,
+                    val_captions=val_stats["sample_captions"] if body.include_val_captions else (),
                 )
             except Exception as exc:
                 raise HTTPException(
@@ -1634,6 +1684,13 @@ def create_app(
                 continue
             v = facts[k]
             extra_kv[k] = ("true" if v else "false") if isinstance(v, bool) else str(v)
+        def_author = (body.default_author or "").strip()
+        if def_author and not existing.get("modelspec.author"):
+            extra_kv["modelspec.author"] = def_author
+        def_license = (body.default_license or "").strip()
+        if def_license and not existing.get("modelspec.license"):
+            extra_kv["modelspec.license"] = def_license
+        def_weight = (body.default_recommended_weight or "").strip()
 
         return {
             "title": summary["title"],
@@ -1641,10 +1698,12 @@ def create_app(
             "usage_hint": summary["usage_hint"],
             "trigger_word": trigger_word,
             "resolution": res_str,
+            "recommended_weight": def_weight if (def_weight and not existing.get("recommended_weight")) else "",
             "extra_kv": extra_kv,
             "used_vlm": used_vlm,
-            "sample_count": len(sample_images),
+            "sample_count": len(vlm_images),
             "caption_count": len(train_stats["sample_captions"]),
+            "val_caption_count": len(val_stats["sample_captions"]) if body.include_val_captions else 0,
             "train_images": train_images or 0,
             "val_images": val_images or 0,
             "config_found": cfg_path is not None,
