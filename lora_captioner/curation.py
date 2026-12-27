@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from PIL import Image, ImageOps
 
 from .config import AppConfig, PROJECT_ROOT
+from .i18n import tr
 from .image_utils import encode_image_for_vlm, resolve_safe_path, scan_images
 from .text_utils import clean_caption
 from .vlm_client import call_vision_raw
@@ -32,15 +33,15 @@ REVIEW_DIR = PROJECT_ROOT / "datasets" / "review"
 FINAL_DIR = PROJECT_ROOT / "datasets" / "final"
 
 BUCKETS: List[Tuple[str, str]] = [
-    ("train_candidates", "候选训练图（无水印、无裁切、清晰且匹配主题）"),
-    ("watermark_review", "水印待审（其余均合格，可评估去水印/裁边）"),
-    ("needs_review", "待复核（无水印且匹配主题，低锐度/疑似裁切或模糊）"),
-    ("target_mismatch", "主题不符（画质干净，可供其他主题复用）"),
-    ("rejected", "淘汰图（硬伤或主题不符且有缺陷）"),
+    ("train_candidates", "Train Candidates (clean, uncropped, sharp, matches target)"),
+    ("watermark_review", "Watermark Review (otherwise clean; inspect for cleanup/crop)"),
+    ("needs_review", "Needs Review (clean & matches target; low sharpness/crop/blur)"),
+    ("target_mismatch", "Target Mismatch (clean; reusable for other topics)"),
+    ("rejected", "Rejected (hard defects or mismatch with defects)"),
 ]
 BUCKET_LABELS: Dict[str, str] = {k: v for k, v in BUCKETS}
-BUCKET_LABELS["unchecked"] = "未质检"
-BUCKET_LABELS["skipped"] = "质检跳过/失败"
+BUCKET_LABELS["unchecked"] = "Unchecked"
+BUCKET_LABELS["skipped"] = "Skipped / Failed"
 
 FRAMING_VALUES = ["extreme_close_up", "close_up", "medium", "full_body"]
 ANGLE_VALUES = ["front", "three_quarter", "side", "back", "top_down", "low_angle"]
@@ -67,8 +68,8 @@ CSV_FIELDNAMES = [
 CURATION_PRESETS: List[Dict[str, str]] = [
     {
         "id": "action_pose",
-        "name": "动作 / 姿势清晰度",
-        "description": "适用于动作/姿势 LoRA：重点判断目标动作是否清晰、无遮挡，以及景别/机位多样性。",
+        "name": "Action / Pose Clarity",
+        "description": "For action/pose LoRAs: checks action visibility, occlusion, framing, and angle diversity.",
         "prompt": (
             "Inspect this image as a candidate for training a LoRA on a specific action/pose. "
             "Judge strictly: whether the target action/pose is clearly visible (`target_match` and `action_clear`), "
@@ -78,8 +79,8 @@ CURATION_PRESETS: List[Dict[str, str]] = [
     },
     {
         "id": "character_portrait",
-        "name": "人物 / 角色主体",
-        "description": "适用于人物/角色 LoRA：重点判断面部/主体是否清晰可辨、光线自然、少重度遮挡。",
+        "name": "Character / Subject",
+        "description": "For character LoRAs: checks face/subject clarity, natural lighting, and minimal occlusion.",
         "prompt": (
             "Inspect this image as a candidate for training a character/subject LoRA. "
             "Judge whether the subject identity/appearance is clearly visible and unobstructed (`target_match` and `action_clear`), "
@@ -89,8 +90,8 @@ CURATION_PRESETS: List[Dict[str, str]] = [
     },
     {
         "id": "style_aesthetic",
-        "name": "画风 / 光影 / 构图",
-        "description": "适用于画风、氛围或摄影光影 LoRA：重点判断视觉风格一致性、色彩/光影与构图质量。",
+        "name": "Style / Lighting / Framing",
+        "description": "For style or lighting LoRAs: checks visual style consistency, color/lighting, and composition quality.",
         "prompt": (
             "Inspect this image as a candidate for training a style, lighting, or composition LoRA. "
             "Judge whether its visual style, lighting, and framing match the target criteria (`target_match` and `action_clear`), "
@@ -100,8 +101,8 @@ CURATION_PRESETS: List[Dict[str, str]] = [
     },
     {
         "id": "object_product",
-        "name": "物体 / 穿搭 / 道具",
-        "description": "适用于特定物体、服装或道具 LoRA：重点判断目标物体细节、材质与完整性。",
+        "name": "Object / Outfit / Prop",
+        "description": "For object, outfit, or prop LoRAs: checks item detail, texture, and completeness.",
         "prompt": (
             "Inspect this image as a candidate for training an object, outfit, or prop LoRA. "
             "Judge whether the target item is clearly visible with intact shape and texture (`target_match` and `action_clear`), "
@@ -111,8 +112,8 @@ CURATION_PRESETS: List[Dict[str, str]] = [
     },
     {
         "id": "custom",
-        "name": "自定义主题筛选",
-        "description": "按你在「额外筛选标准」里写的目标自由判断 `target_match` 与 `target_score`。",
+        "name": "Custom Target Criteria",
+        "description": "Evaluates target_match and target_score freely based on your extra criteria prompt.",
         "prompt": (
             "Inspect this image objectively as a candidate LoRA training sample according to the additional criteria below. "
             "Set `target_match` and `action_clear` to whether it matches the stated goal, rate suitability 1 to 5 in `target_score`, "
@@ -629,7 +630,7 @@ def _parse_json_object(raw_content: str) -> Dict[str, Any]:
         else:
             raise
     if not isinstance(parsed, dict):
-        raise ValueError("VLM 返回的 JSON 不是对象。")
+        raise ValueError(tr("VLM JSON output is not an object.", "VLM 返回的 JSON 不是对象。"))
     return parsed
 
 
@@ -680,7 +681,7 @@ def inspect_single_image_qc(
     try:
         w, h, sharp = compute_image_metrics(image_path, norm_max_side=options.max_side)
         if w <= 0 or h <= 0:
-            raise ValueError("无法读取图片尺寸。")
+            raise ValueError(tr("Could not read image dimensions.", "无法读取图片尺寸。"))
     except Exception as exc:
         row = {"file": rel, "w": 0, "h": 0, "sharpness": 0.0, "skip": f"decode_error: {exc}"}
         return CurationItemResult(rel_path=rel, status="error", row=row, error=str(exc), elapsed_sec=round(time.monotonic() - t0, 2))
@@ -737,7 +738,12 @@ def inspect_single_image_qc(
                 retries_override=1,
             )
             if finish_reason == "length":
-                last_err = ValueError(f"JSON 被截断 (finish_reason=length): {content[-120:]!r}")
+                last_err = ValueError(
+                    tr(
+                        f"JSON truncated (finish_reason=length): {content[-120:]!r}",
+                        f"JSON 被截断 (finish_reason=length): {content[-120:]!r}",
+                    )
+                )
                 continue
             parsed = _parse_json_object(content)
             action_clear_val = parse_bool(parsed.get("action_clear"))
@@ -773,7 +779,7 @@ def inspect_single_image_qc(
         except Exception as exc:
             last_err = exc
 
-    err_msg = str(last_err or "未知错误")
+    err_msg = str(last_err or tr("Unknown error", "未知错误"))
     row = {"file": rel, "w": w, "h": h, "sharpness": sharp, "skip": f"vlm_error: {err_msg}"}
     return CurationItemResult(
         rel_path=rel,

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,6 +48,7 @@ from ..curation import (
     validate_overwrite_target,
 )
 from ..engine import CaptionOptions, ItemResult, caption_single_image, resolve_prompts, run_batch
+from ..i18n import reset_lang, set_lang, tr
 from ..image_utils import (
     IMAGE_EXTENSIONS,
     caption_path_for,
@@ -265,7 +266,10 @@ class WorkspaceState:
 
     def require_folder(self) -> Path:
         if not self.folder or not self.folder.exists():
-            raise HTTPException(status_code=400, detail="请先打开一个有效的图片文件夹。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Please open a valid image folder first.", "请先打开一个有效的图片文件夹。"),
+            )
         return self.folder
 
 
@@ -473,6 +477,15 @@ def create_app(
     )
     app = FastAPI(title="LoRA Captioner", version=__version__)
 
+    @app.middleware("http")
+    async def _i18n_middleware(request: Request, call_next):
+        raw_lang = request.headers.get("X-Lang") or request.headers.get("Accept-Language") or "en"
+        token = set_lang(raw_lang)
+        try:
+            return await call_next(request)
+        finally:
+            reset_lang(token)
+
     @app.get("/api/bootstrap")
     def api_bootstrap() -> Dict[str, Any]:
         return {
@@ -552,20 +565,31 @@ def create_app(
             root = tk.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
-            selected = filedialog.askdirectory(title="选择图片数据集文件夹")
+            selected = filedialog.askdirectory(
+                title=tr("Select image dataset folder", "选择图片数据集文件夹")
+            )
             root.destroy()
             return {"folder": selected or ""}
         except Exception as exc:
-            raise HTTPException(status_code=501, detail=f"系统弹窗不可用，请直接粘贴路径: {exc}") from exc
+            raise HTTPException(
+                status_code=501,
+                detail=tr(
+                    f"System folder picker unavailable; paste path directly: {exc}",
+                    f"系统弹窗不可用，请直接粘贴路径: {exc}",
+                ),
+            ) from exc
 
     @app.post("/api/folder/open")
     def api_open_folder(body: OpenFolderBody) -> Dict[str, Any]:
         raw = (body.folder or "").strip().strip('"')
         if not raw:
-            raise HTTPException(status_code=400, detail="请输入文件夹路径。")
+            raise HTTPException(status_code=400, detail=tr("Please enter a folder path.", "请输入文件夹路径。"))
         root = Path(raw).expanduser().resolve()
         if not root.exists() or not root.is_dir():
-            raise HTTPException(status_code=404, detail=f"目录不存在: {root}")
+            raise HTTPException(
+                status_code=404,
+                detail=tr(f"Directory does not exist: {root}", f"目录不存在: {root}"),
+            )
         images = scan_images(root, recursive=body.recursive)
         same_folder = state.folder is not None and state.folder == root
         state.folder = root
@@ -600,7 +624,7 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists() or not target.is_file():
-            raise HTTPException(status_code=404, detail="图片不存在。")
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。"))
         return FileResponse(target)
 
     @app.get("/api/thumb")
@@ -611,11 +635,14 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists() or not target.is_file():
-            raise HTTPException(status_code=404, detail="图片不存在。")
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。"))
         try:
             data, mime = make_thumbnail_bytes(target, max_side=420)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"生成缩略图失败: {exc}") from exc
+            raise HTTPException(
+                status_code=500,
+                detail=tr(f"Failed to generate thumbnail: {exc}", f"生成缩略图失败: {exc}"),
+            ) from exc
         return Response(
             content=data,
             media_type=mime,
@@ -630,7 +657,7 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists():
-            raise HTTPException(status_code=404, detail="对应图片不存在。")
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         write_caption_atomic(target, body.caption)
         return _build_item_payload(root, target, body.trigger_word or state.trigger_word)
 
@@ -643,16 +670,22 @@ def create_app(
             ):
                 raise HTTPException(
                     status_code=409,
-                    detail="当前有正在运行的批处理任务，请先停止后再删除图片。",
+                    detail=tr(
+                        "A batch job is currently running. Stop it before deleting images.",
+                        "当前有正在运行的批处理任务，请先停止后再删除图片。",
+                    ),
                 )
         try:
             target = resolve_safe_path(root, body.rel_path)
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists() or not target.is_file():
-            raise HTTPException(status_code=404, detail="图片不存在。")
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。"))
         if target.suffix.lower() not in IMAGE_EXTENSIONS:
-            raise HTTPException(status_code=400, detail="只能删除受支持的图片文件。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Only supported image files can be deleted.", "只能删除受支持的图片文件。"),
+            )
 
         rel = target.relative_to(root).as_posix()
         rel_key = rel.replace("\\", "/").strip().lower()
@@ -668,7 +701,10 @@ def create_app(
                     sidecar.unlink()
                     deleted_sidecar = True
         except OSError as exc:
-            raise HTTPException(status_code=500, detail=f"删除文件失败: {exc}") from exc
+            raise HTTPException(
+                status_code=500,
+                detail=tr(f"Failed to delete file: {exc}", f"删除文件失败: {exc}"),
+            ) from exc
 
         csv_cleaned = False
         decision_cleaned = False
@@ -706,7 +742,7 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists():
-            raise HTTPException(status_code=404, detail="对应图片不存在。")
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         opts = CaptionOptions(
             folder=str(root),
             preset_id=body.preset_id,
@@ -736,12 +772,21 @@ def create_app(
     def api_start_job(body: StartJobBody) -> Dict[str, Any]:
         with state.lock:
             if state.job and state.job.status == "running":
-                raise HTTPException(status_code=409, detail="当前已有批量打标任务正在运行，请先等待完成或点击停止。")
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "A batch captioning job is already running. Wait for it to finish or stop it first.",
+                        "当前已有批量打标任务正在运行，请先等待完成或点击停止。",
+                    ),
+                )
 
             if body.folder:
                 root = Path(body.folder).expanduser().resolve()
                 if not root.exists() or not root.is_dir():
-                    raise HTTPException(status_code=404, detail=f"目录不存在: {root}")
+                    raise HTTPException(
+                        status_code=404,
+                        detail=tr(f"Directory does not exist: {root}", f"目录不存在: {root}"),
+                    )
                 state.folder = root
             else:
                 root = state.require_folder()
@@ -751,7 +796,13 @@ def create_app(
             state.trigger_word = body.trigger_word or ""
 
             if not (state.cfg.model or "").strip():
-                raise HTTPException(status_code=400, detail="请先在设置中配置 VLM 模型名（model）。")
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "Please configure a VLM model ID in Settings first.",
+                        "请先在设置中配置 VLM 模型名（model）。",
+                    ),
+                )
 
             images = scan_images(root, recursive=recursive)
             job = JobState(job_id=uuid.uuid4().hex[:10], folder=str(root), total=len(images))
@@ -839,7 +890,7 @@ def create_app(
     def api_cancel_job() -> Dict[str, Any]:
         with state.lock:
             if not state.job or state.job.status != "running":
-                return {"ok": False, "message": "当前没有运行中的任务。"}
+                return {"ok": False, "message": tr("No job is currently running.", "当前没有运行中的任务。")}
             state.job.cancel_event.set()
             return {"ok": True}
 
@@ -877,7 +928,10 @@ def create_app(
                 dry_run=body.dry_run,
             )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"批量编辑失败: {exc}") from exc
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Bulk edit failed: {exc}", f"批量编辑失败: {exc}"),
+            ) from exc
         return result
 
     # ---------------- Curation Workbench API ----------------
@@ -921,7 +975,10 @@ def create_app(
         else:
             p = Path(raw).expanduser().resolve()
             if not p.exists() or not p.is_file():
-                raise HTTPException(status_code=404, detail=f"找不到 CSV 文件: {p}")
+                raise HTTPException(
+                    status_code=404,
+                    detail=tr(f"CSV file not found: {p}", f"找不到 CSV 文件: {p}"),
+                )
             state.curation_csv_path = p
             state.curation_selection_path = selection_path_for_csv(p, legacy_folder=root)
         if body.sharp_threshold is not None:
@@ -953,11 +1010,20 @@ def create_app(
     def api_curation_start(body: CurationStartBody) -> Dict[str, Any]:
         with state.lock:
             if state.curation_job and state.curation_job.status == "running":
-                raise HTTPException(status_code=409, detail="当前已有筛选质检任务正在运行，请先等待完成或停止。")
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "A curation QC job is already running. Wait for it to finish or stop it first.",
+                        "当前已有筛选质检任务正在运行，请先等待完成或停止。",
+                    ),
+                )
             if body.folder:
                 root = Path(body.folder).expanduser().resolve()
                 if not root.exists() or not root.is_dir():
-                    raise HTTPException(status_code=404, detail=f"目录不存在: {root}")
+                    raise HTTPException(
+                        status_code=404,
+                        detail=tr(f"Directory does not exist: {root}", f"目录不存在: {root}"),
+                    )
                 same_folder = state.folder is not None and state.folder == root
                 state.folder = root
                 if not same_folder:
@@ -970,7 +1036,13 @@ def create_app(
             state.curation_sharp_threshold = max(0.0, float(body.sharp_threshold))
 
             if not (state.cfg.model or "").strip():
-                raise HTTPException(status_code=400, detail="请先在设置中配置 VLM 模型名（model）。")
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "Please configure a VLM model ID in Settings first.",
+                        "请先在设置中配置 VLM 模型名（model）。",
+                    ),
+                )
 
             if (body.csv_path or "").strip():
                 csv_p = Path(body.csv_path.strip().strip('"')).expanduser().resolve()
@@ -1086,7 +1158,10 @@ def create_app(
     def api_curation_cancel() -> Dict[str, Any]:
         with state.lock:
             if not state.curation_job or state.curation_job.status != "running":
-                return {"ok": False, "message": "当前没有运行中的筛选任务。"}
+                return {
+                    "ok": False,
+                    "message": tr("No curation job is currently running.", "当前没有运行中的筛选任务。"),
+                }
             state.curation_job.cancel_event.set()
             return {"ok": True}
 
@@ -1095,7 +1170,10 @@ def create_app(
         root = state.require_folder()
         decision = (body.decision or "").strip().lower()
         if decision not in ("train", "val", "skip", ""):
-            raise HTTPException(status_code=400, detail=f"非法标记值: {decision}")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Invalid decision value: {decision}", f"非法标记值: {decision}"),
+            )
         _, sel_p = state.ensure_curation_paths(root)
         decisions = load_decisions(sel_p)
         for rel in body.rel_paths:
@@ -1132,7 +1210,10 @@ def create_app(
                     detail={
                         "code": "export_exists",
                         "scope": "split",
-                        "message": "目标目录已存在 train/ 或 val/ 非空文件夹，请确认是否覆盖。",
+                        "message": tr(
+                            "Non-empty train/ or val/ folders already exist in the target directory. Confirm overwrite?",
+                            "目标目录已存在 train/ 或 val/ 非空文件夹，请确认是否覆盖。",
+                        ),
                         "conflicts": conflicts,
                     },
                 )
@@ -1176,7 +1257,10 @@ def create_app(
                     detail={
                         "code": "export_exists",
                         "scope": "all" if body.clean_all else "buckets",
-                        "message": "目标分桶目录已存在非空文件夹，请确认是否覆盖。",
+                        "message": tr(
+                            "Non-empty bucket folders already exist in the target directory. Confirm overwrite?",
+                            "目标分桶目录已存在非空文件夹，请确认是否覆盖。",
+                        ),
                         "conflicts": conflicts,
                     },
                 )
@@ -1223,25 +1307,46 @@ def create_app(
     def _require_safetensors(raw_path: str) -> Path:
         raw = (raw_path or "").strip().strip('"')
         if not raw:
-            raise HTTPException(status_code=400, detail="请输入 .safetensors 文件路径。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Please enter a .safetensors file path.", "请输入 .safetensors 文件路径。"),
+            )
         p = Path(raw).expanduser().resolve()
         if not p.exists() or not p.is_file():
-            raise HTTPException(status_code=404, detail=f"文件不存在: {p}")
+            raise HTTPException(
+                status_code=404,
+                detail=tr(f"File not found: {p}", f"文件不存在: {p}"),
+            )
         if p.suffix.lower() != ".safetensors":
-            raise HTTPException(status_code=400, detail="仅支持 .safetensors 文件。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Only .safetensors files are supported.", "仅支持 .safetensors 文件。"),
+            )
         return p
 
     @app.post("/api/lora/scan")
     def api_lora_scan(body: LoraScanBody) -> Dict[str, Any]:
         raw = (body.path or "").strip().strip('"')
         if not raw:
-            raise HTTPException(status_code=400, detail="请输入 .safetensors 文件或 LoRA 目录路径。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "Please enter a .safetensors file or LoRA directory path.",
+                    "请输入 .safetensors 文件或 LoRA 目录路径。",
+                ),
+            )
         target = Path(raw).expanduser().resolve()
         if not target.exists():
-            raise HTTPException(status_code=404, detail=f"路径不存在: {target}")
+            raise HTTPException(
+                status_code=404,
+                detail=tr(f"Path not found: {target}", f"路径不存在: {target}"),
+            )
         if target.is_file():
             if target.suffix.lower() != ".safetensors":
-                raise HTTPException(status_code=400, detail="仅支持 .safetensors 文件。")
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Only .safetensors files are supported.", "仅支持 .safetensors 文件。"),
+                )
             files = [target]
             root = target.parent
         else:
@@ -1264,7 +1369,10 @@ def create_app(
         try:
             info = lora_meta.inspect_safetensors(st_path)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"读取 safetensors 失败: {exc}") from exc
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Failed to read safetensors: {exc}", f"读取 safetensors 失败: {exc}"),
+            ) from exc
         meta = info["existing_meta"]
         embedded_keys = _find_embedded_config_keys(meta)
         return {
@@ -1289,7 +1397,10 @@ def create_app(
         ws_raw = (body.workspace or "").strip().strip('"')
         workspace = Path(ws_raw).expanduser().resolve() if ws_raw else None
         if workspace is not None and not workspace.is_dir():
-            raise HTTPException(status_code=404, detail=f"工作目录不存在: {workspace}")
+            raise HTTPException(
+                status_code=404,
+                detail=tr(f"Workspace directory not found: {workspace}", f"工作目录不存在: {workspace}"),
+            )
 
         cfg_path = lora_meta.find_config_json(workspace, None)
         cfg: Dict[str, Any] = {}
@@ -1383,7 +1494,13 @@ def create_app(
         used_vlm = False
         if body.use_vlm:
             if not (state.cfg.model or "").strip():
-                raise HTTPException(status_code=400, detail="请先在设置中配置 VLM 模型名（model）。")
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "Please configure a VLM model ID in Settings first.",
+                        "请先在设置中配置 VLM 模型名（model）。",
+                    ),
+                )
             try:
                 vlm_out = lora_meta.call_vlm_summary(
                     api_url=state.cfg.api_url,
@@ -1396,7 +1513,10 @@ def create_app(
                     disable_reasoning=body.disable_reasoning,
                 )
             except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"VLM 调用失败: {exc}") from exc
+                raise HTTPException(
+                    status_code=502,
+                    detail=tr(f"VLM call failed: {exc}", f"VLM 调用失败: {exc}"),
+                ) from exc
             for k in ("title", "description", "usage_hint"):
                 if vlm_out.get(k):
                     summary[k] = vlm_out[k]
@@ -1455,7 +1575,10 @@ def create_app(
             if str(k).strip() and str(k).strip() not in PROTECTED_SAFETENSORS_META_KEYS
         ]
         if not clean_updates and not clean_deletes:
-            raise HTTPException(status_code=400, detail="没有需要写入或删除的元数据字段。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("No metadata fields to update or delete.", "没有需要写入或删除的元数据字段。"),
+            )
         try:
             updated_meta = lora_meta.write_safetensors_metadata_builtin(
                 st_path,
@@ -1464,7 +1587,10 @@ def create_app(
                 delete_keys=clean_deletes,
             )
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"写入 metadata 失败: {exc}") from exc
+            raise HTTPException(
+                status_code=500,
+                detail=tr(f"Failed to write metadata: {exc}", f"写入 metadata 失败: {exc}"),
+            ) from exc
         return {
             "ok": True,
             "path": str(st_path),
@@ -1476,7 +1602,10 @@ def create_app(
     def api_lora_auto_match(body: LoraAutoMatchBody) -> Dict[str, Any]:
         raw_lora = (body.lora_path or "").strip().strip('"')
         if not raw_lora:
-            raise HTTPException(status_code=400, detail="请先选择一个 LoRA 文件。")
+            raise HTTPException(
+                status_code=400,
+                detail=tr("Please select a LoRA file first.", "请先选择一个 LoRA 文件。"),
+            )
         st_path = Path(raw_lora).expanduser().resolve()
         query_tokens = _match_tokens(st_path.stem)
         if st_path.is_file() and st_path.suffix.lower() == ".safetensors":

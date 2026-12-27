@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .i18n import tr
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCAL_PRESETS_PATH = PROJECT_ROOT / "presets.local.json"
 PRESET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -44,11 +46,11 @@ _OUTPUT_CONTRACT = (
 BUILTIN_PRESETS: List[CaptionPreset] = [
     CaptionPreset(
         id="krea2_action",
-        name="Krea 2 · 动作 / 姿势（自然语言）",
+        name="Krea 2 · Action / Pose (Natural)",
         model_family="krea2",
         category="action",
         style="natural",
-        description="适用于 Krea 2 动作/姿势/互动 LoRA（与角色 LoRA 相反）：明确描述人物外貌、服装、景别、机位、背景和光影，只把核心动作留给 trigger word。",
+        description="For Krea 2 action/pose LoRAs (opposite of character): explicitly describe appearance, clothing, framing, angle, background, and lighting so only the core action binds to the trigger word.",
         system_prompt=(
             "You are a precise dataset captioner preparing objective English natural-language captions for training a Krea 2 action/pose LoRA.\n"
             "Your goal is the OPPOSITE of a character LoRA: explicitly describe all variable context so ONLY the target action/pose binds to the trigger word:\n"
@@ -66,11 +68,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="krea2_character",
-        name="Krea 2 · 人物 / 角色（自然语言）",
+        name="Krea 2 · Character (Natural)",
         model_family="krea2",
         category="character",
         style="natural",
-        description="适用于 Krea 2 人物/角色 LoRA：写清服装、姿势、表情、场景与光影，不强行描述应绑进 trigger word 的固定外貌特征。",
+        description="For Krea 2 character LoRAs: describes outfit, pose, expression, setting, and lighting while leaving fixed identity traits to the trigger word.",
         system_prompt=(
             "You are a precise dataset captioner preparing English natural-language captions for training a Krea 2 character LoRA.\n"
             "Write 2 to 4 clear, fluent declarative sentences describing the visible scene so the model separates variable context from the subject identity:\n"
@@ -88,11 +90,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="krea2_style",
-        name="Krea 2 · 画风 / 风格（自然语言）",
+        name="Krea 2 · Art Style (Natural)",
         model_family="krea2",
         category="style",
         style="natural",
-        description="适用于 Krea 2 画风 LoRA：精确描述主体、构图、环境与光线，避免把核心画风词写死（留给 trigger word 吸收）。",
+        description="For Krea 2 style LoRAs: describes subjects, composition, setting, and lighting while avoiding explicit style terms.",
         system_prompt=(
             "You are a precise dataset captioner preparing English natural-language captions for training a Krea 2 art-style LoRA.\n"
             "Your goal is to describe WHAT is depicted so the visual style itself is absorbed by the trigger word:\n"
@@ -108,11 +110,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="krea2_object",
-        name="Krea 2 · 物体 / 概念（自然语言）",
+        name="Krea 2 · Object / Concept (Natural)",
         model_family="krea2",
         category="object",
         style="natural",
-        description="适用于 Krea 2 产品、道具或特定概念 LoRA：突出位置、角度、材质环境与打光，避免把物体本身的特征描述混淆。",
+        description="For Krea 2 object, product, or concept LoRAs: focuses on angle, placement, surroundings, and lighting.",
         system_prompt=(
             "You are a precise dataset captioner preparing English natural-language captions for training a Krea 2 object/product LoRA.\n"
             "Write 2 to 3 natural sentences:\n"
@@ -127,11 +129,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="moss_action",
-        name="MOSS-Image · 动作 / 姿势（自然语言）",
+        name="MOSS-Image · Action / Pose (Natural)",
         model_family="moss_image",
         category="action",
         style="natural",
-        description="适用于 MOSS-Image 动作/姿势 LoRA（Qwen 文本编码器）：详尽客观写清景别、机位、外貌、穿搭、环境与光影，保留可见文字原文。",
+        description="For MOSS-Image action/pose LoRAs (Qwen text encoder): objectively details framing, angle, appearance, clothing, setting, and lighting; preserves visible text verbatim.",
         system_prompt=(
             "You are an expert dataset captioner writing objective English natural-language captions for MOSS-Image action/pose LoRA training (paired with a Qwen text encoder).\n"
             "Explicitly describe all variable visual attributes so ONLY the core action/pose binds to the trigger word:\n"
@@ -147,11 +149,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="moss_character",
-        name="MOSS-Image · 人物 / 角色（自然语言）",
+        name="MOSS-Image · Character (Natural)",
         model_family="moss_image",
         category="character",
         style="natural",
-        description="适用于 MOSS-Image 人物 LoRA（Qwen 文本编码器）：语句自然连贯、细节明确；若画面含文字则按原文保留。",
+        description="For MOSS-Image character LoRAs (Qwen text encoder): cohesive natural prose that preserves visible text verbatim in quotes.",
         system_prompt=(
             "You are an expert dataset captioner writing rich, accurate English natural-language captions for MOSS-Image LoRA training (paired with a Qwen text encoder).\n"
             "Write a single cohesive paragraph of 2 to 4 natural sentences:\n"
@@ -168,11 +170,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="moss_style",
-        name="MOSS-Image · 画风 / 排版（自然语言）",
+        name="MOSS-Image · Style / Layout (Natural)",
         model_family="moss_image",
         category="style",
         style="natural",
-        description="适用于 MOSS-Image 画风或图文设计 LoRA：准确描述主体与构图，保留画面原文文字，不滥写泛画风词。",
+        description="For MOSS-Image style or typography LoRAs: describes subjects and layout while preserving exact text and omitting target style terms.",
         system_prompt=(
             "You are an expert dataset captioner writing English natural-language captions for a MOSS-Image style LoRA.\n"
             "Write a cohesive paragraph of 2 to 4 sentences describing the concrete visual content:\n"
@@ -188,11 +190,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="moss_detailed",
-        name="MOSS-Image · 通用详尽描述（自然语言）",
+        name="MOSS-Image · Detailed General (Natural)",
         model_family="moss_image",
         category="general",
         style="natural",
-        description="适用于 MOSS-Image 通用数据集或概念微调：完整客观地覆盖主体、动作、材质、背景、光影和文字。",
+        description="For general MOSS-Image fine-tuning: objective multi-sentence coverage of subjects, actions, materials, setting, lighting, and visible text.",
         system_prompt=(
             "You are an expert dataset captioner writing detailed, objective English natural-language captions for MOSS-Image fine-tuning.\n"
             "Write 3 to 5 clear, fluent sentences covering:\n"
@@ -208,11 +210,11 @@ BUILTIN_PRESETS: List[CaptionPreset] = [
     ),
     CaptionPreset(
         id="general_natural",
-        name="通用 · 简洁自然语言",
+        name="General · Concise Natural",
         model_family="general",
         category="general",
         style="natural",
-        description="适用于各类自然语言系底模的简洁 2-3 句描述。",
+        description="Concise 2-3 sentence natural-language caption suitable for most modern base models.",
         system_prompt=(
             "You are a concise, accurate dataset captioner writing English natural-language captions for diffusion/flow-matching LoRA training.\n"
             "Write 2 to 3 plain declarative sentences describing the main subject, pose/action, clothing/details, setting, framing, and lighting.\n"
@@ -290,13 +292,18 @@ def upsert_local_preset(data: Dict[str, Any], extra_path: Optional[Path] = None)
     """Validate and create/update a preset entry in presets.local.json."""
     preset_id = str(data.get("id") or "").strip()
     if not PRESET_ID_RE.match(preset_id):
-        raise ValueError("Preset ID 仅支持字母、数字、下划线和连字符，且须以字母或数字开头（1-64 位）。")
+        raise ValueError(
+            tr(
+                "Preset ID must start with a letter or digit and contain only letters, digits, underscores, or hyphens (1-64 chars).",
+                "Preset ID 仅支持字母、数字、下划线和连字符，且须以字母或数字开头（1-64 位）。",
+            )
+        )
     name = str(data.get("name") or "").strip()
     if not name:
-        raise ValueError("预设名称不能为空。")
+        raise ValueError(tr("Preset name cannot be empty.", "预设名称不能为空。"))
     system_prompt = str(data.get("system_prompt") or "").strip()
     if not system_prompt:
-        raise ValueError("System Prompt 不能为空。")
+        raise ValueError(tr("System Prompt cannot be empty.", "System Prompt 不能为空。"))
 
     entry = _preset_from_dict({**data, "id": preset_id, "name": name, "system_prompt": system_prompt})
     existing = load_local_presets(extra_path)
@@ -324,8 +331,13 @@ def delete_local_preset(preset_id: str, extra_path: Optional[Path] = None) -> st
     remaining = [p for p in existing if p.id != target]
     if len(remaining) == len(existing):
         if target in BUILTIN_PRESET_IDS:
-            raise ValueError(f"内置预设不可删除: {target}")
-        raise KeyError(f"在 presets.local.json 中未找到预设: {target}")
+            raise ValueError(tr(f"Built-in preset cannot be deleted: {target}", f"内置预设不可删除: {target}"))
+        raise KeyError(
+            tr(
+                f"Preset not found in presets.local.json: {target}",
+                f"在 presets.local.json 中未找到预设: {target}",
+            )
+        )
     save_local_presets(remaining, extra_path)
     return "restored_builtin" if target in BUILTIN_PRESET_IDS else "deleted"
 
@@ -358,4 +370,9 @@ def get_preset(preset_id: str, extra_path: Optional[Path] = None) -> CaptionPres
     presets = load_presets(extra_path)
     if preset_id in presets:
         return presets[preset_id]
-    raise KeyError(f"未找到打标预设: {preset_id}。可选: {', '.join(presets.keys())}")
+    raise KeyError(
+        tr(
+            f"Caption preset not found: {preset_id}. Available: {', '.join(presets.keys())}",
+            f"未找到打标预设: {preset_id}。可选: {', '.join(presets.keys())}",
+        )
+    )

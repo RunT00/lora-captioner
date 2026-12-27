@@ -109,7 +109,7 @@ pip install -e ".[filter]"
 # 1. 计算锐度指标 + 调用 VLM 结构化质检 -> datasets/reports/curation_report.csv
 python scripts/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
 
-# 2. 按 CSV 分类并生成离线 HTML 点选页 -> datasets/review/review_gallery.html
+# 2. 按 CSV 分类并生成离线 HTML 点选页 -> datasets/review/review_gallery.html（加 --lang zh 生成 review_gallery_zh.html，或 --lang both 同时生成）
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
 # 3. 导出 train/val 目录与 .txt 标注 -> datasets/final/
@@ -137,6 +137,7 @@ lora_captioner/
 ├── text_utils.py    # 输出清洗、Trigger 硬拼接、原子写 .txt、质检与批量编辑
 ├── engine.py        # 无状态批量打标引擎
 ├── curation.py      # 内置锐度/VLM 质检引擎、分桶、标记、CSV/meta 读写与导出
+├── i18n.py          # 请求级双语后端提示辅助（en / zh-CN）
 ├── cli.py           # CLI 入口
 └── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 工作台（含 i18n.js 中英双语）
 scripts/             # 独立去重脚本（dedupe_images.py）、LoRA metadata 自动写入（auto_lora_metadata.py）与旧版初筛/点选脚本

@@ -109,7 +109,7 @@ pip install -e ".[filter]"
 # 1. Compute sharpness metrics + run VLM structured QC -> datasets/reports/curation_report.csv
 python scripts/quality_filter.py --images ./datasets/raw --out ./datasets/reports/curation_report.csv --api-url http://127.0.0.1:11434/v1 --model qwen2.5vl:7b
 
-# 2. Generate offline HTML review gallery -> datasets/review/review_gallery.html
+# 2. Generate offline HTML review gallery -> datasets/review/review_gallery.html (add --lang zh for review_gallery_zh.html, or --lang both)
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
 
 # 3. Export train/val folders from selection.json -> datasets/final/
@@ -137,6 +137,7 @@ lora_captioner/
 ├── text_utils.py    # Output cleanup, trigger enforcement, atomic writes, QC, bulk edits
 ├── engine.py        # Stateless batch captioning engine
 ├── curation.py      # Built-in sharpness/VLM QC engine, bucketing, triage, CSV/meta I/O, export
+├── i18n.py          # Request-scoped bilingual backend message helper (en / zh-CN)
 ├── cli.py           # CLI entry point
 └── web/             # FastAPI backend + vanilla HTML/CSS/JS workbench (i18n.js for zh-CN/en)
 scripts/             # Standalone deduper (dedupe_images.py), LoRA metadata writer (auto_lora_metadata.py), and legacy screening/HTML review scripts

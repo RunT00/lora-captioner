@@ -19,18 +19,8 @@ from .config import (
 from .engine import CaptionOptions, ItemResult, run_batch
 from .image_utils import scan_images
 from .presets import list_presets
-from .text_utils import bulk_edit_captions, run_qc
+from .text_utils import ISSUE_LABELS, bulk_edit_captions, run_qc
 from .vlm_client import list_models
-
-_CLI_ISSUE_LABELS = {
-    "missing_txt": "missing .txt",
-    "empty": "empty",
-    "contains_cjk": "contains CJK",
-    "missing_trigger": "missing trigger",
-    "raw_markup": "raw markup",
-    "too_short": "too short",
-    "too_long": "too long",
-}
 
 
 def _configure_stdio_utf8() -> None:
@@ -166,10 +156,10 @@ def _cmd_qc(args: argparse.Namespace) -> int:
         f"issues {report.issue_count}"
     )
     if report.summary:
-        parts = [f"{_CLI_ISSUE_LABELS.get(k, k)}={v}" for k, v in sorted(report.summary.items())]
+        parts = [f"{ISSUE_LABELS.get(k, k)}={v}" for k, v in sorted(report.summary.items())]
         print("Issues: " + " | ".join(parts))
     for item in report.items:
-        labels = ", ".join(_CLI_ISSUE_LABELS.get(c, c) for c in item["issues"])
+        labels = ", ".join(ISSUE_LABELS.get(c, c) for c in item["issues"])
         print(f"  - {item['rel_path']} [{labels}] ({item['char_count']} chars)")
     return 0 if report.issue_count == 0 else 1
 

@@ -574,6 +574,50 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(cur["failed"], 0)
             self.assertTrue(csv_path.exists())
 
+    def test_backend_i18n_and_review_gallery_lang(self) -> None:
+        from lora_captioner.i18n import get_lang, parse_lang, reset_lang, set_lang, tr
+        from scripts import build_review_gallery as brg
+
+        self.assertEqual(get_lang(), "en")
+        self.assertEqual(tr("Hello", "你好"), "Hello")
+        self.assertEqual(parse_lang("zh-CN"), "zh-CN")
+        self.assertEqual(parse_lang("zh-TW,zh;q=0.9,en;q=0.8"), "zh-CN")
+        self.assertEqual(parse_lang("en-US"), "en")
+        tok = set_lang("zh-CN")
+        try:
+            self.assertEqual(tr("Hello", "你好"), "你好")
+        finally:
+            reset_lang(tok)
+        self.assertEqual(get_lang(), "en")
+
+        self.assertEqual(brg.output_html_filename("en"), "review_gallery.html")
+        self.assertEqual(brg.output_html_filename("zh"), "review_gallery_zh.html")
+        sample_items = [
+            {
+                "file": "a.png",
+                "w": 1024,
+                "h": 1024,
+                "res_key": "1024x1024",
+                "res_group_count": 1,
+                "sharpness": 50.0,
+                "has_wm": False,
+                "occluded": False,
+                "framing": "medium",
+                "angle": "front",
+                "note": "",
+                "caption": "A medium front shot.",
+                "bucket": "train_candidates",
+                "src": "train_candidates/a.png",
+            }
+        ]
+        meta = {"csv_name": "report.csv", "sharp_threshold": 25.0}
+        html_en = brg.build_html(sample_items, meta, lang="en")
+        html_zh = brg.build_html(sample_items, meta, lang="zh")
+        self.assertIn('<html lang="en">', html_en)
+        self.assertIn("LoRA Dataset Review Gallery", html_en)
+        self.assertIn('<html lang="zh-CN">', html_zh)
+        self.assertIn("LoRA 数据集人工点选台", html_zh)
+
     def test_delete_image_endpoint(self) -> None:
         from fastapi import HTTPException
         from lora_captioner.web.app import (

@@ -9,6 +9,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import AppConfig, normalize_chat_completions_url, normalize_models_url
+from .i18n import tr
 
 
 class VLMError(RuntimeError):
@@ -27,7 +28,13 @@ def extract_message_content(resp_json: Dict[str, Any]) -> str:
     """Extract text content from OpenAI-compatible chat completion JSON."""
     choices = resp_json.get("choices") or []
     if not choices:
-        raise VLMError(f"VLM 响应缺少 choices 字段: {json.dumps(resp_json, ensure_ascii=False)[:300]}")
+        snippet = json.dumps(resp_json, ensure_ascii=False)[:300]
+        raise VLMError(
+            tr(
+                f"VLM response is missing 'choices': {snippet}",
+                f"VLM 响应缺少 choices 字段: {snippet}",
+            )
+        )
     message = choices[0].get("message") or {}
     content = message.get("content", "")
     if isinstance(content, str):
@@ -58,21 +65,36 @@ def list_models(
     """Query /v1/models and return sorted model IDs."""
     url = normalize_models_url(api_url)
     if not url:
-        raise VLMError("未配置 API URL。")
+        raise VLMError(tr("API URL is not configured.", "未配置 API URL。"))
     req = urllib.request.Request(url, headers=_build_headers(api_key), method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise VLMError(f"获取模型列表失败 (HTTP {exc.code}): {detail}") from exc
+        raise VLMError(
+            tr(
+                f"Failed to fetch models (HTTP {exc.code}): {detail}",
+                f"获取模型列表失败 (HTTP {exc.code}): {detail}",
+            )
+        ) from exc
     except Exception as exc:
-        raise VLMError(f"连接 VLM 接口失败 ({url}): {exc}") from exc
+        raise VLMError(
+            tr(
+                f"Failed to connect to VLM endpoint ({url}): {exc}",
+                f"连接 VLM 接口失败 ({url}): {exc}",
+            )
+        ) from exc
 
     try:
         data = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise VLMError(f"模型列表响应不是合法 JSON: {body[:200]}") from exc
+        raise VLMError(
+            tr(
+                f"Models response is not valid JSON: {body[:200]}",
+                f"模型列表响应不是合法 JSON: {body[:200]}",
+            )
+        ) from exc
 
     models: List[str] = []
     items = data.get("data") if isinstance(data, dict) else data
@@ -101,9 +123,9 @@ def call_vision_raw(
     url = normalize_chat_completions_url(cfg.api_url)
     model = (model_override or cfg.model or "").strip()
     if not url:
-        raise VLMError("未配置 API URL。")
+        raise VLMError(tr("API URL is not configured.", "未配置 API URL。"))
     if not model:
-        raise VLMError("未配置 VLM 模型名（model）。")
+        raise VLMError(tr("VLM model ID is not configured.", "未配置 VLM 模型名（model）。"))
 
     messages: List[Dict[str, Any]] = []
     if (system_prompt or "").strip():
@@ -156,7 +178,12 @@ def call_vision_raw(
         if attempt < attempts:
             time.sleep(min(4.0, 0.8 * attempt))
 
-    raise VLMError(f"VLM 请求重试 {attempts} 次后仍失败: {last_error}")
+    raise VLMError(
+        tr(
+            f"VLM request failed after {attempts} attempt(s): {last_error}",
+            f"VLM 请求重试 {attempts} 次后仍失败: {last_error}",
+        )
+    )
 
 
 def call_vision_caption(

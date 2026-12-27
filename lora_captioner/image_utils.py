@@ -13,6 +13,8 @@ from typing import List, Tuple
 
 from PIL import Image, ImageOps
 
+from .i18n import tr
+
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"})
 
 
@@ -20,12 +22,12 @@ def resolve_safe_path(root: Path, rel_path: str) -> Path:
     """Resolve rel_path strictly inside root, rejecting traversal attempts."""
     root_resolved = root.expanduser().resolve()
     if not rel_path or os.path.isabs(rel_path):
-        raise ValueError(f"非法相对路径: {rel_path}")
+        raise ValueError(tr(f"Invalid relative path: {rel_path}", f"非法相对路径: {rel_path}"))
     candidate = (root_resolved / rel_path).resolve()
     try:
         candidate.relative_to(root_resolved)
     except ValueError as exc:
-        raise ValueError(f"路径越界被拒绝: {rel_path}") from exc
+        raise ValueError(tr(f"Path traversal rejected: {rel_path}", f"路径越界被拒绝: {rel_path}")) from exc
     return candidate
 
 
@@ -33,9 +35,9 @@ def scan_images(folder: str | Path, recursive: bool = False) -> List[Path]:
     """Return sorted list of supported image files in folder."""
     root = Path(folder).expanduser().resolve()
     if not root.exists():
-        raise FileNotFoundError(f"目录不存在: {root}")
+        raise FileNotFoundError(tr(f"Directory does not exist: {root}", f"目录不存在: {root}"))
     if not root.is_dir():
-        raise NotADirectoryError(f"路径不是目录: {root}")
+        raise NotADirectoryError(tr(f"Path is not a directory: {root}", f"路径不是目录: {root}"))
 
     iterator = root.rglob("*") if recursive else root.iterdir()
     files = [

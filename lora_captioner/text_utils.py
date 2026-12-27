@@ -144,13 +144,13 @@ def check_caption_issues(
 
 
 ISSUE_LABELS: Dict[str, str] = {
-    "missing_txt": "缺 .txt",
-    "empty": "空文件",
-    "contains_cjk": "含中日韩字符",
-    "missing_trigger": "缺触发词",
-    "raw_markup": "含残留标记",
-    "too_short": "过短",
-    "too_long": "过长",
+    "missing_txt": "missing .txt",
+    "empty": "empty",
+    "contains_cjk": "contains CJK",
+    "missing_trigger": "missing trigger",
+    "raw_markup": "raw markup",
+    "too_short": "too short",
+    "too_long": "too long",
 }
 
 

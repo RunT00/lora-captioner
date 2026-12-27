@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
 from .config import AppConfig
+from .i18n import tr
 from .image_utils import caption_path_for, encode_image_for_vlm, scan_images
 from .presets import get_preset
 from .text_utils import apply_trigger_word, clean_caption, read_caption, write_caption_atomic
@@ -127,7 +128,7 @@ def caption_single_image(
         )
         cleaned = clean_caption(raw_text)
         if not cleaned:
-            raise ValueError("VLM 返回了空文本。")
+            raise ValueError(tr("VLM returned empty text.", "VLM 返回了空文本。"))
 
         final_caption = apply_trigger_word(
             cleaned,

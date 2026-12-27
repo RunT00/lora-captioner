@@ -85,7 +85,11 @@ function toast(message, type = "ok") {
 
 async function api(url, options = {}) {
   const opts = { ...options };
-  opts.headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  opts.headers = {
+    "Content-Type": "application/json",
+    "X-Lang": i18n.getLang(),
+    ...(options.headers || {}),
+  };
   const resp = await fetch(url, opts);
   let data = null;
   try {
