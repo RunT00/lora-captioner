@@ -953,7 +953,7 @@ def create_app(
         def _worker() -> None:
             def _progress(res: ItemResult, done_n: int, total_n: int) -> None:
                 with state.lock:
-                    job.completed = done_n
+                    job.completed = max(job.completed, done_n)
                     job.total = total_n
                     job.current = res.rel_path
                     if res.status == "done":
@@ -1137,7 +1137,7 @@ def create_app(
         def _worker() -> None:
             def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
                 with state.lock:
-                    job.completed = done_n
+                    job.completed = max(job.completed, done_n)
                     job.total = total_n
                     job.current = rel_path
                     if status == "done":
@@ -1353,7 +1353,7 @@ def create_app(
         def _worker() -> None:
             def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
                 with state.lock:
-                    job.completed = done_n
+                    job.completed = max(job.completed, done_n)
                     job.total = total_n
                     job.current = rel_path
                     if status == "done":
@@ -1624,7 +1624,7 @@ def create_app(
         def _worker() -> None:
             def _progress(res: CurationItemResult, done_n: int, total_n: int) -> None:
                 with state.lock:
-                    job.completed = done_n
+                    job.completed = max(job.completed, done_n)
                     job.total = total_n
                     job.current = res.rel_path
                     if res.status == "done":

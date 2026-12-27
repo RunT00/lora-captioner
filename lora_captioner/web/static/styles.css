@@ -166,7 +166,22 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   border-bottom: 1px solid #24454c;
   flex-shrink: 0;
 }
-.job-info { display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; }
+.job-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.job-info > :not(#jobCurrentFile) { flex-shrink: 0; }
+#jobCurrentFile {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .badge {
   padding: 2px 8px;
   border-radius: 999px;
@@ -179,7 +194,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 .badge.done { background: var(--ok); color: #052010; }
 .badge.cancelled { background: var(--warn); color: #241700; }
 .job-progress-track {
-  flex: 1;
+  flex: 0 0 clamp(180px, 26vw, 380px);
+  min-width: 140px;
   height: 6px;
   background: #0d1116;
   border-radius: 999px;
@@ -326,7 +342,23 @@ body.col-resizing * {
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
-.viewer-meta { display: flex; align-items: center; gap: 10px; overflow: hidden; white-space: nowrap; }
+.viewer-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.viewer-meta strong,
+.viewer-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer-meta strong { flex: 0 1 auto; min-width: 0; }
+.viewer-meta span { flex: 0 1 auto; min-width: 0; }
 .viewer-nav { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .image-stage {
   flex: 1;

@@ -794,13 +794,30 @@ async function recaptionCurrent() {
   }
 }
 
-function showJobBanner(job) {
-  state.lastJob = job || null;
+function showJobBanner(job, kind = "") {
+  if (kind && state.activeJobKind && kind !== state.activeJobKind && state.lastJob && state.lastJob.status === "running") {
+    return;
+  }
   const banner = $("jobBanner");
   if (!job) {
+    state.lastJob = null;
     banner.classList.add("hidden");
     return;
   }
+  const prev = state.lastJob;
+  if (
+    prev &&
+    prev.job_id &&
+    job.job_id === prev.job_id &&
+    job.status === "running" &&
+    prev.status === "running" &&
+    Number(job.completed || 0) < Number(prev.completed || 0)
+  ) {
+    return;
+  }
+  const switchedJob = !prev || prev.job_id !== job.job_id;
+  state.lastJob = job;
+  if (kind) state.activeJobKind = kind;
   banner.classList.remove("hidden");
   const badge = $("jobStatusBadge");
   badge.className = `badge ${job.status === "running" ? "" : job.status}`;
@@ -808,8 +825,16 @@ function showJobBanner(job) {
     ? t(`job.status.${job.status}`)
     : job.status;
 
-  const pct = job.total > 0 ? Math.round((job.completed / job.total) * 100) : 0;
-  $("jobProgressBar").style.width = `${pct}%`;
+  const pct = job.total > 0 ? Math.min(100, Math.max(0, Math.round((job.completed / job.total) * 100))) : 0;
+  const bar = $("jobProgressBar");
+  if (switchedJob) {
+    bar.style.transition = "none";
+    bar.style.width = `${pct}%`;
+    void bar.offsetWidth;
+    bar.style.transition = "";
+  } else {
+    bar.style.width = `${pct}%`;
+  }
   $("jobProgressText").textContent = `${job.completed} / ${job.total} (${pct}%)`;
   $("jobStatsText").textContent = t("job.stats", {
     done: job.done,
@@ -817,7 +842,10 @@ function showJobBanner(job) {
     failed: job.failed,
     elapsed: job.elapsed_sec,
   });
-  $("jobCurrentFile").textContent = job.last_error || job.current || "";
+  const curText = job.last_error || job.current || "";
+  const curEl = $("jobCurrentFile");
+  curEl.textContent = curText;
+  curEl.title = curText;
   $("cancelJobBtn").classList.toggle("hidden", job.status !== "running");
 }
 
@@ -827,7 +855,7 @@ function startJobPolling() {
   state.jobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/jobs/current");
-      showJobBanner(job);
+      showJobBanner(job, "caption");
       if (!job) {
         clearInterval(state.jobTimer);
         state.jobTimer = null;
@@ -1318,8 +1346,7 @@ function applyCurationSnapshot(snap, options = {}) {
   }
 
   if (snap.job && snap.job.status === "running") {
-    state.activeJobKind = "curation";
-    showJobBanner(snap.job);
+    showJobBanner(snap.job, "curation");
     if (!state.curJobTimer) startCurationJobPolling();
   }
 }
@@ -1822,7 +1849,7 @@ function startCurationJobPolling() {
   state.curJobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/curation/job");
-      showJobBanner(job);
+      showJobBanner(job, "curation");
       if (!job) {
         clearInterval(state.curJobTimer);
         state.curJobTimer = null;
@@ -3895,22 +3922,19 @@ async function init() {
       await openFolder(wsPrefs.folder, { silent: true });
     }
     if (data.job) {
-      showJobBanner(data.job);
+      showJobBanner(data.job, "caption");
       if (data.job.status === "running") startJobPolling();
     }
     if (data.curation_job && data.curation_job.status === "running") {
-      state.activeJobKind = "curation";
-      showJobBanner(data.curation_job);
+      showJobBanner(data.curation_job, "curation");
       startCurationJobPolling();
     }
     if (data.prep_job && data.prep_job.status === "running") {
-      state.activeJobKind = "prep";
-      showJobBanner(data.prep_job);
+      showJobBanner(data.prep_job, "prep");
       startPrepJobPolling();
     }
     if (data.prep_face_job && data.prep_face_job.status === "running") {
-      state.activeJobKind = "prep_face";
-      showJobBanner(data.prep_face_job);
+      showJobBanner(data.prep_face_job, "prep_face");
       startPrepFaceJobPolling();
     }
   } catch (err) {
@@ -3992,13 +4016,11 @@ function applyPrepSnapshot(snap) {
   }
   renderPrepAll();
   if (snap.job && snap.job.status === "running" && !state.prepJobTimer) {
-    state.activeJobKind = "prep";
-    showJobBanner(snap.job);
+    showJobBanner(snap.job, "prep");
     startPrepJobPolling();
   }
   if (snap.face_job && snap.face_job.status === "running" && !state.prepFaceJobTimer) {
-    state.activeJobKind = "prep_face";
-    showJobBanner(snap.face_job);
+    showJobBanner(snap.face_job, "prep_face");
     startPrepFaceJobPolling();
   }
 }
@@ -4347,8 +4369,7 @@ async function startPrepScan() {
         exact_only: $("prepExactOnlyCheck").checked,
       }),
     });
-    state.activeJobKind = "prep";
-    showJobBanner(job);
+    showJobBanner(job, "prep");
     startPrepJobPolling();
   } catch (err) {
     toast(err.message, "err");
@@ -4361,7 +4382,7 @@ function startPrepJobPolling() {
   state.prepJobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/prep/job");
-      showJobBanner(job);
+      showJobBanner(job, "prep");
       if (!job) {
         clearInterval(state.prepJobTimer);
         state.prepJobTimer = null;
@@ -4518,8 +4539,7 @@ async function startPrepFaceScan() {
         max_abs_yaw: Math.max(0, Math.min(180, parseFloat($("prepMaxAbsYaw").value) || 0)),
       }),
     });
-    state.activeJobKind = "prep_face";
-    showJobBanner(job);
+    showJobBanner(job, "prep_face");
     startPrepFaceJobPolling();
   } catch (err) {
     toast(err.message, "err");
@@ -4532,7 +4552,7 @@ function startPrepFaceJobPolling() {
   state.prepFaceJobTimer = setInterval(async () => {
     try {
       const { job } = await api("/api/prep/face/job");
-      showJobBanner(job);
+      showJobBanner(job, "prep_face");
       if (!job) {
         clearInterval(state.prepFaceJobTimer);
         state.prepFaceJobTimer = null;
