@@ -1336,6 +1336,39 @@ class CoreTests(unittest.TestCase):
             rows = load_curation_csv(csv_path)
             self.assertIn("demo.jpg", rows)
 
+    def test_cancelled_items_do_not_advance_completed_progress(self) -> None:
+        import threading
+        from lora_captioner.curation import CurationOptions, run_curation_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            for i in range(3):
+                _make_sample_image(root / f"{i}.png", size=(640, 480), mode="RGB")
+            cfg = AppConfig(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            cancel = threading.Event()
+            cancel.set()
+            seen: list[tuple[str, int, int]] = []
+
+            run_curation_batch(
+                cfg=cfg,
+                options=CurationOptions(folder=str(root), csv_path=str(Path(tmp) / "r.csv"), min_side=512, concurrency=1),
+                cancel_event=cancel,
+                progress_cb=lambda res, done_n, total_n: seen.append((res.status, done_n, total_n)),
+            )
+            self.assertEqual(len(seen), 3)
+            self.assertTrue(all(st == "cancelled" and d == 0 and tot == 3 for st, d, tot in seen))
+
+            b_seen: list[tuple[str, int, int]] = []
+            run_batch(
+                cfg=cfg,
+                options=CaptionOptions(folder=str(root), preset_id="moss_character", concurrency=1),
+                cancel_event=cancel,
+                progress_cb=lambda res, done_n, total_n: b_seen.append((res.status, done_n, total_n)),
+            )
+            self.assertEqual(len(b_seen), 3)
+            self.assertTrue(all(st == "cancelled" and d == 0 and tot == 3 for st, d, tot in b_seen))
+
 
 if __name__ == "__main__":
     unittest.main()

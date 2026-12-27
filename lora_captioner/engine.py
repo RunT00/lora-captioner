@@ -186,7 +186,8 @@ def run_batch(
     def _record(res: ItemResult) -> None:
         nonlocal completed
         with lock:
-            completed += 1
+            if res.status != "cancelled":
+                completed += 1
             summary.results.append(res)
             if res.status == "done":
                 summary.done += 1

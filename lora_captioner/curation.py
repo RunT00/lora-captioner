@@ -846,7 +846,8 @@ def run_curation_batch(
     def _record(res: CurationItemResult) -> None:
         nonlocal completed
         with lock:
-            completed += 1
+            if res.status != "cancelled":
+                completed += 1
             if res.row is not None:
                 rel_key = _normalize_row_key(res.rel_path)
                 base_key = _normalize_row_key(Path(res.rel_path).name)

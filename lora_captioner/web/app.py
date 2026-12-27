@@ -1000,7 +1000,8 @@ def create_app(
                 with state.lock:
                     job.completed = max(job.completed, done_n)
                     job.total = total_n
-                    job.current = res.rel_path
+                    if res.status != "cancelled":
+                        job.current = res.rel_path
                     if res.status == "done":
                         job.done += 1
                     elif res.status == "skipped":
@@ -1752,7 +1753,8 @@ def create_app(
                 with state.lock:
                     job.completed = max(job.completed, done_n)
                     job.total = total_n
-                    job.current = res.rel_path
+                    if res.status != "cancelled":
+                        job.current = res.rel_path
                     if res.status == "done":
                         job.done += 1
                     elif res.status in ("skipped_existing", "low_res"):
