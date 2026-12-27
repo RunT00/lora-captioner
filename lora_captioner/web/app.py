@@ -157,6 +157,14 @@ _NOISE_MATCH_TOKENS = frozenset(
 )
 
 
+_VERSION_TOKEN_RE = re.compile(r"^(?:v|ver)\d+$", re.IGNORECASE)
+
+
+def _extract_version_tokens(text: str) -> set[str]:
+    parts = re.split(r"[^A-Za-z0-9\u4e00-\u9fff]+", (text or "").lower())
+    return {p for p in parts if _VERSION_TOKEN_RE.fullmatch(p)}
+
+
 def _match_tokens(text: str) -> set[str]:
     parts = re.split(r"[^A-Za-z0-9\u4e00-\u9fff]+", (text or "").lower())
     out: set[str] = set()
@@ -165,15 +173,24 @@ def _match_tokens(text: str) -> set[str]:
             continue
         if p in _NOISE_MATCH_TOKENS:
             continue
+        if _VERSION_TOKEN_RE.fullmatch(p):
+            continue
         if re.fullmatch(r"r\d{1,3}|\d+", p):
             continue
         out.add(p)
     return out
 
 
-def _best_subdir_match(root_dir: Path, query_tokens: set[str], prefer_workspace: bool = False) -> Optional[Path]:
+def _best_subdir_match(
+    root_dir: Path,
+    query_tokens: set[str],
+    prefer_workspace: bool = False,
+    raw_query: str = "",
+) -> Optional[Path]:
     if not root_dir.is_dir() or not query_tokens:
         return None
+    raw_lower = (raw_query or "").strip().lower()
+    query_versions = _extract_version_tokens(raw_lower)
     best_path: Optional[Path] = None
     best_score = 0.0
     for d in root_dir.iterdir():
@@ -190,6 +207,18 @@ def _best_subdir_match(root_dir: Path, query_tokens: set[str], prefer_workspace:
         score = exact_overlap * 2.0 + sub_hits * 1.0
         if score <= 0:
             continue
+        # Only refine score after at least one non-noise subject token matched.
+        if raw_lower and name_lower == raw_lower:
+            score += 10.0
+        cand_versions = _extract_version_tokens(name_lower)
+        if query_versions:
+            if query_versions & cand_versions:
+                score += 1.5 * len(query_versions & cand_versions)
+            elif cand_versions:
+                score -= 0.5
+        elif cand_versions:
+            # Prefer unversioned folder when query has no version suffix.
+            score -= 0.1
         if prefer_workspace and ((d / "config").is_dir() or (d / "samples").is_dir()):
             score += 0.5
         # Slight penalty for overly long unrelated names
@@ -2352,7 +2381,7 @@ def create_app(
         ws_root_raw = (body.workspace_root or "").strip().strip('"')
         if ws_root_raw:
             ws_root = Path(ws_root_raw).expanduser().resolve()
-            hit = _best_subdir_match(ws_root, query_tokens, prefer_workspace=True)
+            hit = _best_subdir_match(ws_root, query_tokens, prefer_workspace=True, raw_query=st_path.stem)
             if hit is not None:
                 matched_ws = str(hit)
                 if (hit / "samples").is_dir():
@@ -2361,7 +2390,7 @@ def create_app(
         ds_root_raw = (body.datasets_root or "").strip().strip('"')
         if ds_root_raw:
             ds_root = Path(ds_root_raw).expanduser().resolve()
-            hit = _best_subdir_match(ds_root, query_tokens, prefer_workspace=False)
+            hit = _best_subdir_match(ds_root, query_tokens, prefer_workspace=False, raw_query=st_path.stem)
             if hit is not None:
                 if (hit / "train").is_dir():
                     matched_ds = str(hit / "train")

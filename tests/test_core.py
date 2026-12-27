@@ -1287,6 +1287,34 @@ class CoreTests(unittest.TestCase):
                 )
             self.assertEqual(ctx_safe.exception.status_code, 400)
 
+    def test_best_subdir_match_prefers_matching_version(self) -> None:
+        from lora_captioner.web.app import _best_subdir_match, _match_tokens
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d_base = root / "demo_char"
+            d_v2 = root / "demo_char_v2"
+            d_v3 = root / "demo_char_v3"
+            for d in (d_base, d_v2, d_v3):
+                d.mkdir()
+
+            self.assertEqual(
+                _best_subdir_match(root, _match_tokens("demo_char_v2"), raw_query="demo_char_v2"),
+                d_v2,
+            )
+            self.assertEqual(
+                _best_subdir_match(root, _match_tokens("demo_char_v2_step500"), raw_query="demo_char_v2_step500"),
+                d_v2,
+            )
+            self.assertEqual(
+                _best_subdir_match(root, _match_tokens("demo_char"), raw_query="demo_char"),
+                d_base,
+            )
+            # Version token alone must not match an unrelated subject folder.
+            self.assertIsNone(
+                _best_subdir_match(root, _match_tokens("other_v2"), raw_query="other_v2")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
