@@ -1789,7 +1789,30 @@ function selectCurationImage(relPath, options = {}) {
 
   const meta = $("curMetaGrid");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const kv = (k, v, cls = "") => `<div class="meta-kv"><span class="k">${esc(k)}</span><span class="v ${cls}">${esc(v)}</span></div>`;
+  const kv = (k, v, cls = "", title = "") => `<div class="meta-kv"${title ? ` title="${esc(title)}"` : ""}><span class="k">${esc(k)}</span><span class="v ${cls}">${esc(v)}</span></div>`;
+  const bucketEditBtn = $("curBucketEditBtn");
+  const bucketEditor = $("curBucketEditor");
+  const bucketSelect = $("curBucketSelect");
+  if (bucketEditBtn) {
+    bucketEditBtn.disabled = !it.checked;
+    bucketEditBtn.title = it.checked ? "" : t("cur.bucketEditDisabled");
+  }
+  if (bucketEditor && bucketEditor.dataset.forPath !== relPath) {
+    bucketEditor.classList.add("hidden");
+    bucketEditor.dataset.forPath = relPath;
+  }
+  if (bucketSelect) bucketSelect.value = it.bucket_override || "";
+
+  const bucketValueText = () => {
+    const base = i18n.bucketLabel(it.bucket, it.bucket_label);
+    return it.bucket_override ? `${base} ${t("cur.bucketManualTag")}` : base;
+  };
+  const bucketValueTitle = () =>
+    it.bucket_override && it.auto_bucket
+      ? t("cur.bucketAutoTitle", { bucket: i18n.bucketLabel(it.auto_bucket) })
+      : "";
+  const bucketValueCls = () => (it.bucket_override ? "manual" : "");
+
   if (!it.checked) {
     meta.innerHTML = kv(t("cur.meta.status"), t("cur.meta.unchecked"));
     $("curNoteBox").textContent = "—";
@@ -1797,13 +1820,14 @@ function selectCurationImage(relPath, options = {}) {
   } else if (it.skip) {
     meta.innerHTML =
       kv(t("cur.meta.status"), it.skip, "bad") +
+      (it.bucket_override ? kv(t("cur.meta.bucket"), bucketValueText(), bucketValueCls(), bucketValueTitle()) : "") +
       kv(t("cur.meta.res"), `${it.w}×${it.h}`) +
       kv(t("cur.meta.sharp"), `${it.sharpness}`);
     $("curNoteBox").textContent = it.skip;
     $("curCaptionBox").textContent = "—";
   } else {
     meta.innerHTML =
-      kv(t("cur.meta.bucket"), i18n.bucketLabel(it.bucket, it.bucket_label)) +
+      kv(t("cur.meta.bucket"), bucketValueText(), bucketValueCls(), bucketValueTitle()) +
       kv(t("cur.meta.sharpCenter"), `${it.sharpness}`, it.sharpness >= c.sharpThreshold ? "good" : "warn") +
       kv(t("cur.meta.targetMatch"), it.target_match ? t("cur.meta.matched") : t("cur.meta.mismatch"), it.target_match ? "good" : "bad") +
       kv(t("cur.meta.score"), it.target_score > 0 ? `${it.target_score} / 5` : "—", it.target_score >= 4 ? "good" : (it.target_score > 0 && it.target_score <= 2 ? "warn" : "")) +
@@ -2395,10 +2419,10 @@ function wireCurationEvents() {
   $("curBtnClear").addEventListener("click", () => setCurationDecision(""));
   const applySharpThreshold = async () => {
     if (!state.folder) { toast(t("toast.openFolderFirst"), "err"); return; }
-    const parsed = parseFloat($("curSharpInput").value);
+    const input = $("curSharpInput");
+    const parsed = parseFloat(input.value);
     const thr = Number.isFinite(parsed) && parsed >= 0 ? parsed : 25;
-    const btn = $("curSharpApplyBtn");
-    btn.disabled = true;
+    input.disabled = true;
     try {
       await loadCurationState(thr);
       $("curRunSharpThreshold").value = thr;
@@ -2410,14 +2434,72 @@ function wireCurationEvents() {
         needs: bc.needs_review || 0,
       }));
     } finally {
-      btn.disabled = false;
+      input.disabled = false;
     }
   };
-  $("curSharpApplyBtn").addEventListener("click", applySharpThreshold);
   $("curSharpInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       applySharpThreshold();
+    }
+  });
+
+  const closeBucketEditor = () => {
+    $("curBucketEditor").classList.add("hidden");
+  };
+  const saveBucketOverride = async () => {
+    const c = state.curation;
+    const targetPath = c.selectedPath;
+    if (!state.folder || !targetPath) return;
+    const prevIdx = c.filtered.findIndex((x) => x.rel_path === targetPath);
+    const nextBucket = $("curBucketSelect").value || "";
+    const saveBtn = $("curBucketSaveBtn");
+    saveBtn.disabled = true;
+    try {
+      const snap = await api("/api/curation/bucket", {
+        method: "POST",
+        body: JSON.stringify({ rel_paths: [targetPath], bucket: nextBucket }),
+      });
+      closeBucketEditor();
+      applyCurationSnapshot(snap, { preserveScroll: true });
+      const updated = state.curation.items.find((x) => x.rel_path === targetPath);
+      if (state.curation.filtered.length && !state.curation.filtered.some((x) => x.rel_path === targetPath)) {
+        const pick = state.curation.filtered[Math.min(Math.max(prevIdx, 0), state.curation.filtered.length - 1)];
+        if (pick) selectCurationImage(pick.rel_path, { scroll: false });
+      }
+      if (updated) {
+        toast(t(nextBucket ? "toast.curBucketUpdated" : "toast.curBucketReset", {
+          bucket: i18n.bucketLabel(updated.bucket, updated.bucket_label),
+        }));
+      }
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+  $("curBucketEditBtn").addEventListener("click", () => {
+    const c = state.curation;
+    const it = c.items.find((x) => x.rel_path === c.selectedPath);
+    if (!it || !it.checked) return;
+    const editor = $("curBucketEditor");
+    const opening = editor.classList.contains("hidden");
+    editor.classList.toggle("hidden", !opening);
+    if (opening) {
+      editor.dataset.forPath = it.rel_path;
+      $("curBucketSelect").value = it.bucket_override || "";
+      $("curBucketSelect").focus();
+    }
+  });
+  $("curBucketSaveBtn").addEventListener("click", saveBucketOverride);
+  $("curBucketCancelBtn").addEventListener("click", closeBucketEditor);
+  $("curBucketSelect").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveBucketOverride();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeBucketEditor();
     }
   });
   $("curRefreshBtn").addEventListener("click", () => loadCurationState());

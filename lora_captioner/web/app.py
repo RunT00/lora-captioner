@@ -30,6 +30,7 @@ from ..curation import (
     CurationOptions,
     FINAL_DIR,
     REVIEW_DIR,
+    VALID_BUCKET_OVERRIDES,
     build_curation_snapshot,
     default_curation_paths,
     export_buckets,
@@ -432,6 +433,11 @@ class CurationLoadCsvBody(BaseModel):
 class CurationDecisionBody(BaseModel):
     rel_paths: List[str]
     decision: str = ""  # train | val | skip | ""
+
+
+class CurationBucketBody(BaseModel):
+    rel_paths: List[str]
+    bucket: str = ""  # key in VALID_BUCKET_OVERRIDES or "" to reset to auto
 
 
 class CurationExportBody(BaseModel):
@@ -1833,6 +1839,58 @@ def create_app(
             if v in counts:
                 counts[v] += 1
         return {"ok": True, "selection_path": str(sel_p), "decision_counts": counts}
+
+    @app.post("/api/curation/bucket")
+    def api_curation_bucket(body: CurationBucketBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        bucket = (body.bucket or "").strip().lower()
+        if bucket and bucket not in VALID_BUCKET_OVERRIDES:
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Invalid bucket value: {bucket}", f"非法分组值: {bucket}"),
+            )
+        csv_p, sel_p = state.ensure_curation_paths(root)
+        csv_rows = load_curation_csv(csv_p)
+        updated = 0
+        for rel in body.rel_paths:
+            norm_rel = rel.replace("\\", "/").strip().lower()
+            if not norm_rel:
+                continue
+            target_key = norm_rel if norm_rel in csv_rows else Path(norm_rel).name.lower()
+            if target_key not in csv_rows:
+                continue
+            csv_rows[target_key]["bucket_override"] = bucket
+            updated += 1
+        if updated == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "Selected image has not been checked yet. Run QC before overriding its bucket.",
+                    "该图片尚未质检，请先运行质检后再修改分组。",
+                ),
+            )
+        save_curation_csv_atomic(csv_p, list(csv_rows.values()))
+        images = scan_images(root, recursive=state.recursive)
+        snap = build_curation_snapshot(
+            root=root,
+            images=images,
+            csv_rows=csv_rows,
+            decisions=load_decisions(sel_p),
+            sharp_threshold=state.curation_sharp_threshold,
+        )
+        snap["folder"] = str(root)
+        snap["recursive"] = state.recursive
+        snap["csv_path"] = str(csv_p)
+        snap["next_csv_path"] = str(next_curation_csv_path(root))
+        snap["selection_path"] = str(sel_p)
+        snap["meta"] = load_curation_meta(csv_p)
+        snap["default_export_dir"] = str(FINAL_DIR / root.name)
+        snap["default_review_dir"] = str(REVIEW_DIR / root.name)
+        snap["updated_count"] = updated
+        snap["bucket"] = bucket
+        with state.lock:
+            snap["job"] = state.curation_job.to_dict() if state.curation_job else None
+        return snap
 
     @app.post("/api/curation/export")
     def api_curation_export(body: CurationExportBody) -> Dict[str, Any]:

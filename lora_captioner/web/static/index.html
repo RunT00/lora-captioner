@@ -444,9 +444,21 @@
         <label class="inline-check"><input id="curAutoNextCheck" type="checkbox" checked /><span data-i18n="cur.autoNext">标记后自动下一张</span></label>
         <div class="inline-sharp">
           <span class="muted" data-i18n="cur.sharpLabel">锐度阈值</span>
-          <input id="curSharpInput" type="number" min="0" step="1" value="25" />
-          <button id="curSharpApplyBtn" class="btn btn-ghost btn-sm" data-i18n="cur.sharpApply">重分桶</button>
+          <input id="curSharpInput" type="number" min="0" step="1" value="25" title="按回车应用锐度阈值并重算分桶" data-i18n-title="cur.sharpInputTitle" />
+          <button id="curBucketEditBtn" class="btn btn-ghost btn-sm" data-i18n="cur.bucketEdit">改分组</button>
         </div>
+      </div>
+      <div id="curBucketEditor" class="cur-bucket-editor hidden">
+        <select id="curBucketSelect">
+          <option value="" data-i18n="cur.bucketAuto">自动（按规则）</option>
+          <option value="train_candidates" data-i18n="bucket.train_candidates">候选</option>
+          <option value="watermark_review" data-i18n="bucket.watermark_review">水印待审</option>
+          <option value="needs_review" data-i18n="bucket.needs_review">待复核</option>
+          <option value="target_mismatch" data-i18n="bucket.target_mismatch">主题不符</option>
+          <option value="rejected" data-i18n="bucket.rejected">淘汰</option>
+        </select>
+        <button id="curBucketSaveBtn" class="btn btn-primary btn-sm" data-i18n="cur.bucketSave">确定</button>
+        <button id="curBucketCancelBtn" class="btn btn-ghost btn-sm" data-i18n="cur.bucketCancel">取消</button>
       </div>
 
       <div id="curMetaGrid" class="cur-meta-grid"></div>

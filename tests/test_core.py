@@ -1369,6 +1369,102 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(len(b_seen), 3)
             self.assertTrue(all(st == "cancelled" and d == 0 and tot == 3 for st, d, tot in b_seen))
 
+    def test_manual_bucket_override_classification_and_api(self) -> None:
+        from fastapi import HTTPException
+        from lora_captioner.curation import (
+            classify_row,
+            classify_row_auto,
+            load_curation_csv,
+            save_curation_csv_atomic,
+        )
+        from lora_captioner.web.app import CurationBucketBody, OpenFolderBody
+
+        row = {
+            "file": "checked.png",
+            "w": 1024,
+            "h": 1024,
+            "sharpness": 10.0,
+            "skip": "",
+            "target_match": True,
+            "action_clear": True,
+            "occluded_or_cropped": False,
+            "blur_or_artifact": False,
+            "has_watermark_or_text": False,
+        }
+        self.assertEqual(classify_row_auto(row, sharp_threshold=25.0), "needs_review")
+        self.assertEqual(classify_row(row, sharp_threshold=25.0), "needs_review")
+        row["bucket_override"] = "train_candidates"
+        self.assertEqual(classify_row(row, sharp_threshold=25.0), "train_candidates")
+        row["bucket_override"] = "invalid_bucket"
+        self.assertEqual(classify_row(row, sharp_threshold=25.0), "needs_review")
+        row["skip"] = "low_res"
+        row["bucket_override"] = "watermark_review"
+        self.assertEqual(classify_row_auto(row, sharp_threshold=25.0), "skipped")
+        self.assertEqual(classify_row(row, sharp_threshold=25.0), "watermark_review")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            _make_sample_image(root / "checked.png", size=(640, 640), mode="RGB")
+            _make_sample_image(root / "unchecked.png", size=(640, 640), mode="RGB")
+
+            # Legacy CSV without bucket_override column must load cleanly
+            legacy_csv = Path(tmp) / "legacy.csv"
+            legacy_csv.write_text(
+                "file,w,h,sharpness,skip,action_clear,target_match,occluded_or_cropped,blur_or_artifact,has_watermark_or_text\n"
+                "checked.png,640,640,10.0,,true,true,false,false,false\n",
+                encoding="utf-8-sig",
+            )
+            loaded = load_curation_csv(legacy_csv)
+            self.assertEqual(classify_row(loaded["checked.png"], sharp_threshold=25.0), "needs_review")
+
+            save_curation_csv_atomic(
+                legacy_csv,
+                [{**loaded["checked.png"], "bucket_override": "watermark_review"}],
+            )
+            reloaded = load_curation_csv(legacy_csv)
+            self.assertEqual(reloaded["checked.png"]["bucket_override"], "watermark_review")
+
+            app = create_app(config_path=Path(tmp) / "cfg.json", initial_folder=None)
+            routes = {(tuple(sorted(r.methods)), r.path): r.endpoint for r in app.routes if hasattr(r, "methods")}
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+
+            from lora_captioner.web.app import CurationLoadCsvBody
+            routes[(("POST",), "/api/curation/load-csv")](CurationLoadCsvBody(csv_path=str(legacy_csv)))
+
+            # Invalid bucket -> 400
+            with self.assertRaises(HTTPException) as ctx:
+                routes[(("POST",), "/api/curation/bucket")](
+                    CurationBucketBody(rel_paths=["checked.png"], bucket="nope")
+                )
+            self.assertEqual(ctx.exception.status_code, 400)
+
+            # Unchecked image -> 400
+            with self.assertRaises(HTTPException) as ctx:
+                routes[(("POST",), "/api/curation/bucket")](
+                    CurationBucketBody(rel_paths=["unchecked.png"], bucket="rejected")
+                )
+            self.assertEqual(ctx.exception.status_code, 400)
+
+            # Set override -> persisted and reflected in snapshot
+            snap = routes[(("POST",), "/api/curation/bucket")](
+                CurationBucketBody(rel_paths=["checked.png"], bucket="train_candidates")
+            )
+            item = next(x for x in snap["items"] if x["rel_path"] == "checked.png")
+            self.assertEqual(item["bucket"], "train_candidates")
+            self.assertEqual(item["auto_bucket"], "needs_review")
+            self.assertEqual(item["bucket_override"], "train_candidates")
+            self.assertEqual(snap["bucket_counts"]["train_candidates"], 1)
+            self.assertEqual(load_curation_csv(legacy_csv)["checked.png"]["bucket_override"], "train_candidates")
+
+            # Reset to auto -> empty override
+            snap_reset = routes[(("POST",), "/api/curation/bucket")](
+                CurationBucketBody(rel_paths=["checked.png"], bucket="")
+            )
+            item_reset = next(x for x in snap_reset["items"] if x["rel_path"] == "checked.png")
+            self.assertEqual(item_reset["bucket"], "needs_review")
+            self.assertEqual(item_reset["bucket_override"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

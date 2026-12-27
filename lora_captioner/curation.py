@@ -61,6 +61,7 @@ BUCKETS: List[Tuple[str, str]] = [
 BUCKET_LABELS: Dict[str, str] = {k: v for k, v in BUCKETS}
 BUCKET_LABELS["unchecked"] = "Unchecked"
 BUCKET_LABELS["skipped"] = "Skipped / Failed"
+VALID_BUCKET_OVERRIDES = {k for k, _ in BUCKETS}
 
 FRAMING_VALUES = ["extreme_close_up", "close_up", "medium", "full_body"]
 ANGLE_VALUES = ["front", "three_quarter", "side", "back", "top_down", "low_angle"]
@@ -82,6 +83,7 @@ CSV_FIELDNAMES = [
     "angle",
     "note",
     "caption",
+    "bucket_override",
 ]
 
 CURATION_PRESETS: List[Dict[str, str]] = [
@@ -392,7 +394,12 @@ def _laplacian_variance(gray_roi: Image.Image) -> float:
     return max(0.0, var)
 
 
-def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
+def normalize_bucket_override(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    return raw if raw in VALID_BUCKET_OVERRIDES else ""
+
+
+def classify_row_auto(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
     """Orthogonal bucket decision tree using structured fields only (no regex on free-text note)."""
     skip = str(row.get("skip") or "").strip()
     if skip:
@@ -420,6 +427,14 @@ def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
     if blur or occ or sharp < sharp_threshold:
         return "needs_review"
     return "train_candidates"
+
+
+def classify_row(row: Dict[str, Any], sharp_threshold: float = 25.0) -> str:
+    """Return manual bucket override when valid, otherwise apply rule-based classification."""
+    override = normalize_bucket_override(row.get("bucket_override"))
+    if override:
+        return override
+    return classify_row_auto(row, sharp_threshold=sharp_threshold)
 
 
 def _normalize_row_key(key: str) -> str:
@@ -554,7 +569,9 @@ def build_curation_snapshot(
             h = parse_int(row.get("h"))
             sharp = round(parse_float(row.get("sharpness")), 2)
             skip = str(row.get("skip") or "").strip()
-            bucket = classify_row(row, sharp_threshold=sharp_threshold)
+            bucket_override = normalize_bucket_override(row.get("bucket_override"))
+            auto_bucket = classify_row_auto(row, sharp_threshold=sharp_threshold)
+            bucket = bucket_override or auto_bucket
             checked = True
             action_clear = parse_bool(row.get("action_clear"))
             raw_tm = row.get("target_match")
@@ -573,6 +590,8 @@ def build_curation_snapshot(
             w = h = 0
             sharp = 0.0
             skip = ""
+            bucket_override = ""
+            auto_bucket = "unchecked"
             bucket = "unchecked"
             checked = False
             action_clear = target_match = occluded = blur = has_wm = False
@@ -605,6 +624,8 @@ def build_curation_snapshot(
                 "sharpness": sharp,
                 "skip": skip,
                 "bucket": bucket,
+                "auto_bucket": auto_bucket,
+                "bucket_override": bucket_override,
                 "bucket_label": BUCKET_LABELS.get(bucket, bucket),
                 "decision": decision,
                 "action_clear": action_clear,
