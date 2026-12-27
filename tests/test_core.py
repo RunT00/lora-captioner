@@ -862,6 +862,7 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(gen["trigger_word"], "my_trig")
             self.assertEqual(gen["caption_count"], 2)
+            self.assertEqual(gen["val_images"], 0)
             self.assertFalse(gen["used_vlm"])
 
             # Verify extra_instructions reaches VLM prompt payload (and is omitted when blank)

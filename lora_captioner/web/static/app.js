@@ -2922,9 +2922,21 @@ async function generateLoraMeta(useVlm) {
     m.pendingExtraKv = res.extra_kv || {};
     renderMetaExtraKv();
     updateMetaSaveStatus();
-    $("metaGenStatusBox").textContent =
-      `config=${res.config_found ? "✓" : "—"} · captions=${res.caption_count} · samples=${res.sample_count} · VLM=${res.used_vlm ? "✓" : "—"}`;
-    toast(t("meta.toastGenerated", { caps: res.caption_count, samps: res.sample_count }));
+    const valCount = res.val_images || 0;
+    const hasValInput = Boolean($("metaValDatasetInput").value.trim());
+    const statusParts = [
+      `config=${res.config_found ? "✓" : "—"}`,
+      `train_captions=${res.caption_count}`,
+    ];
+    if (valCount > 0 || hasValInput) statusParts.push(`val_images=${valCount}`);
+    statusParts.push(`samples=${res.sample_count}`);
+    statusParts.push(`VLM=${res.used_vlm ? "✓" : "—"}`);
+    $("metaGenStatusBox").textContent = statusParts.join(" · ");
+    toast(
+      valCount > 0
+        ? t("meta.toastGeneratedWithVal", { caps: res.caption_count, samps: res.sample_count, val: valCount })
+        : t("meta.toastGenerated", { caps: res.caption_count, samps: res.sample_count })
+    );
   } catch (err) {
     toast(err.message, "err");
   } finally {

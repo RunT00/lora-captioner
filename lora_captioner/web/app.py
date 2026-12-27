@@ -1645,6 +1645,8 @@ def create_app(
             "used_vlm": used_vlm,
             "sample_count": len(sample_images),
             "caption_count": len(train_stats["sample_captions"]),
+            "train_images": train_images or 0,
+            "val_images": val_images or 0,
             "config_found": cfg_path is not None,
         }
 
