@@ -19,8 +19,18 @@ from .config import (
 from .engine import CaptionOptions, ItemResult, run_batch
 from .image_utils import scan_images
 from .presets import list_presets
-from .text_utils import ISSUE_LABELS, bulk_edit_captions, run_qc
+from .text_utils import bulk_edit_captions, run_qc
 from .vlm_client import list_models
+
+_CLI_ISSUE_LABELS = {
+    "missing_txt": "missing .txt",
+    "empty": "empty",
+    "contains_cjk": "contains CJK",
+    "missing_trigger": "missing trigger",
+    "raw_markup": "raw markup",
+    "too_short": "too short",
+    "too_long": "too long",
+}
 
 
 def _configure_stdio_utf8() -> None:
@@ -41,7 +51,7 @@ def _cmd_init_config(args: argparse.Namespace) -> int:
     if args.api_key:
         cfg.api_key = args.api_key
     out_path = save_config(cfg, Path(args.config) if args.config else DEFAULT_CONFIG_PATH)
-    print(f"已保存配置到: {out_path}")
+    print(f"Saved config to: {out_path}")
     return 0
 
 
@@ -58,9 +68,9 @@ def _cmd_models(args: argparse.Namespace) -> int:
     api_key = args.api_key or cfg.api_key
     models = list_models(api_url=api_url, api_key=api_key, timeout_sec=min(30, cfg.timeout_sec))
     if not models:
-        print("接口未返回任何模型。")
+        print("No models returned by the API.")
         return 0
-    print(f"可用模型（共 {len(models)} 个）:")
+    print(f"Available models ({len(models)}):")
     for m in models:
         print(f"  - {m}")
     return 0
@@ -85,7 +95,7 @@ def _cmd_caption(args: argparse.Namespace) -> int:
 
     folder = Path(args.folder).expanduser().resolve()
     if not folder.exists() or not folder.is_dir():
-        print(f"错误: 目录不存在 -> {folder}", file=sys.stderr)
+        print(f"Error: directory does not exist -> {folder}", file=sys.stderr)
         return 1
 
     options = CaptionOptions(
@@ -106,9 +116,9 @@ def _cmd_caption(args: argparse.Namespace) -> int:
     cancel_event = threading.Event()
     mode_tag = " [DRY RUN]" if args.dry_run else ""
     print(
-        f"开始打标{mode_tag}: {folder}\n"
-        f"预设: {options.preset_id} | 模型: {cfg.model or '(未设置)'} | "
-        f"Trigger: {options.trigger_word or '(无)'} | 并发: {options.concurrency}"
+        f"Starting captioning{mode_tag}: {folder}\n"
+        f"Preset: {options.preset_id} | Model: {cfg.model or '(unset)'} | "
+        f"Trigger: {options.trigger_word or '(none)'} | Concurrency: {options.concurrency}"
     )
 
     def _on_progress(res: ItemResult, done_n: int, total_n: int) -> None:
@@ -127,17 +137,17 @@ def _cmd_caption(args: argparse.Namespace) -> int:
         summary = run_batch(cfg, options, progress_cb=_on_progress, cancel_event=cancel_event)
     except KeyboardInterrupt:
         cancel_event.set()
-        print("\n已收到中断信号。", file=sys.stderr)
+        print("\nInterrupted.", file=sys.stderr)
         return 130
 
     print(
-        f"\n完成（耗时 {summary.elapsed_sec:.1f}s）: "
-        f"成功 {summary.done} | 跳过 {summary.skipped} | 失败 {summary.failed} | 总计 {summary.total}"
+        f"\nDone ({summary.elapsed_sec:.1f}s): "
+        f"ok {summary.done} | skipped {summary.skipped} | failed {summary.failed} | total {summary.total}"
     )
     if args.json_out:
         out = Path(args.json_out).expanduser().resolve()
         out.write_text(json.dumps(summary.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"已导出运行报告: {out}")
+        print(f"Exported run report: {out}")
     return 0 if summary.failed == 0 else 2
 
 
@@ -152,14 +162,14 @@ def _cmd_qc(args: argparse.Namespace) -> int:
         max_chars=args.max_chars,
     )
     print(
-        f"质检完成: 共 {report.total_images} 张图 | 已有非空标注 {report.captioned} | "
-        f"存在问题 {report.issue_count}"
+        f"QC complete: {report.total_images} images | captioned {report.captioned} | "
+        f"issues {report.issue_count}"
     )
     if report.summary:
-        parts = [f"{ISSUE_LABELS.get(k, k)}={v}" for k, v in sorted(report.summary.items())]
-        print("问题分布: " + " | ".join(parts))
+        parts = [f"{_CLI_ISSUE_LABELS.get(k, k)}={v}" for k, v in sorted(report.summary.items())]
+        print("Issues: " + " | ".join(parts))
     for item in report.items:
-        labels = "、".join(item["issue_labels"])
+        labels = ", ".join(_CLI_ISSUE_LABELS.get(c, c) for c in item["issues"])
         print(f"  - {item['rel_path']} [{labels}] ({item['char_count']} chars)")
     return 0 if report.issue_count == 0 else 1
 
@@ -180,17 +190,17 @@ def _cmd_replace(args: argparse.Namespace) -> int:
         remove_phrases=remove_list,
         dry_run=dry_run,
     )
-    tag = "预览（未写入）" if dry_run else "已写入"
+    tag = "DRY RUN" if dry_run else "APPLIED"
     print(
-        f"批量编辑 [{tag}]: 扫描 {result['scanned']} | 跳过无标注 {result['skipped']} | "
-        f"将修改/已修改 {result['changed_count']}"
+        f"Bulk edit [{tag}]: scanned {result['scanned']} | skipped uncaptioned {result['skipped']} | "
+        f"changed {result['changed_count']}"
     )
     for ch in result["changes"][:20]:
         print(f"\n[{ch['rel_path']}]\n  - {ch['before']}\n  + {ch['after']}")
     if result["changed_count"] > 20:
-        print(f"\n... 其余 {result['changed_count'] - 20} 条已省略")
+        print(f"\n... {result['changed_count'] - 20} more omitted")
     if dry_run and result["changed_count"] > 0:
-        print("\n提示: 添加 --apply 参数以真正写入修改。")
+        print("\nTip: pass --apply to write these changes to disk.")
     return 0
 
 
@@ -198,14 +208,19 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
     except ImportError:
-        print("错误: 缺少 Web 画廊依赖 fastapi / uvicorn。请运行: pip install -r requirements.txt", file=sys.stderr)
+        print(
+            "Error: missing Web Gallery dependencies (fastapi / uvicorn). "
+            "Run: pip install -r requirements.txt",
+            file=sys.stderr,
+        )
         return 1
 
     from .web.app import create_app
 
     app = create_app(config_path=Path(args.config) if args.config else None, initial_folder=args.folder)
     url = f"http://{args.host}:{args.port}"
-    print(f"LoRA Captioner 本地画廊已启动: {url}")
+    print(f"LoRA Captioner Web Workbench running at: {url}")
+    print("Press Ctrl+C to stop.")
     if args.open:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
@@ -215,71 +230,71 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lora-captioner",
-        description="本地 VLM 批量 LoRA 打标工具（CLI + 极简本地 Web 画廊，面向 Krea 2 / MOSS-Image 自然语言标注）。",
+        description="Local VLM batch LoRA captioning CLI and lightweight Web Workbench for Krea 2 and MOSS-Image.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--config", help="自定义 config.local.json 路径")
+    parser.add_argument("--config", help="Custom path to config.local.json")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init-config", help="生成/更新 config.local.json")
+    p_init = sub.add_parser("init-config", help="Create or update config.local.json")
     p_init.add_argument("--api-url")
     p_init.add_argument("--api-key")
     p_init.add_argument("--model")
     p_init.set_defaults(func=_cmd_init_config)
 
-    p_presets = sub.add_parser("presets", help="列出所有可用打标预设")
+    p_presets = sub.add_parser("presets", help="List available captioning presets")
     p_presets.set_defaults(func=_cmd_presets)
 
-    p_models = sub.add_parser("models", help="查询 OpenAI 兼容 VLM 接口的模型列表")
+    p_models = sub.add_parser("models", help="List models from an OpenAI-compatible VLM endpoint")
     p_models.add_argument("--api-url")
     p_models.add_argument("--api-key")
     p_models.set_defaults(func=_cmd_models)
 
-    p_cap = sub.add_parser("caption", help="批量调用 VLM 给文件夹内图片生成 .txt 标注")
-    p_cap.add_argument("folder", help="图片数据集目录")
-    p_cap.add_argument("--preset", help="预设 ID（如 krea2_character / moss_character）")
-    p_cap.add_argument("--trigger", default="", help="触发词（由 Python 硬拼接，避免模型漏写）")
+    p_cap = sub.add_parser("caption", help="Batch-generate sidecar .txt captions with a VLM")
+    p_cap.add_argument("folder", help="Image dataset folder")
+    p_cap.add_argument("--preset", help="Preset ID (e.g. krea2_character / moss_character)")
+    p_cap.add_argument("--trigger", default="", help="Trigger word enforced programmatically in Python")
     p_cap.add_argument("--trigger-mode", choices=("prefix", "placeholder", "none"))
     p_cap.add_argument("--trigger-separator", default=None)
-    p_cap.add_argument("--extra", default="", help="额外补充指令（如服装/排除项要求）")
-    p_cap.add_argument("--recursive", action="store_true", help="递归扫描子目录")
-    p_cap.add_argument("--overwrite", action="store_true", help="覆盖已有非空 .txt（默认断点续跑跳过）")
-    p_cap.add_argument("--dry-run", action="store_true", help="仅预览输出，不写入磁盘")
-    p_cap.add_argument("--concurrency", type=int, default=None, help="并发数（本地单卡建议 1）")
+    p_cap.add_argument("--extra", default="", help="Additional dataset instructions")
+    p_cap.add_argument("--recursive", action="store_true", help="Scan subdirectories recursively")
+    p_cap.add_argument("--overwrite", action="store_true", help="Overwrite existing non-empty .txt files")
+    p_cap.add_argument("--dry-run", action="store_true", help="Preview output without writing files")
+    p_cap.add_argument("--concurrency", type=int, default=None, help="Worker count (1 recommended for local GPU)")
     p_cap.add_argument("--api-url")
     p_cap.add_argument("--api-key")
     p_cap.add_argument("--model")
-    p_cap.add_argument("--max-side", type=int, default=None, help="送检图最长边像素（0 表示不缩放）")
+    p_cap.add_argument("--max-side", type=int, default=None, help="Max image side in px for VLM (0 = original)")
     p_cap.add_argument("--temperature", type=float, default=None)
     p_cap.add_argument("--max-tokens", type=int, default=None)
-    p_cap.add_argument("--json-out", help="将运行结果导出为 JSON")
+    p_cap.add_argument("--json-out", help="Export run summary as JSON")
     p_cap.set_defaults(func=_cmd_caption)
 
-    p_qc = sub.add_parser("qc", help="检查标注完整性、中文残留、缺触发词与长度异常")
-    p_qc.add_argument("folder", help="图片数据集目录")
+    p_qc = sub.add_parser("qc", help="Check missing captions, CJK text, trigger words, and lengths")
+    p_qc.add_argument("folder", help="Image dataset folder")
     p_qc.add_argument("--trigger", default="")
     p_qc.add_argument("--min-chars", type=int, default=20)
     p_qc.add_argument("--max-chars", type=int, default=1200)
     p_qc.add_argument("--recursive", action="store_true")
     p_qc.set_defaults(func=_cmd_qc)
 
-    p_rep = sub.add_parser("replace", help="批量查找替换 / 去禁用词 / 补触发词")
-    p_rep.add_argument("folder", help="图片数据集目录")
+    p_rep = sub.add_parser("replace", help="Bulk find/replace, remove phrases, or prepend trigger word")
+    p_rep.add_argument("folder", help="Image dataset folder")
     p_rep.add_argument("--find", default="")
     p_rep.add_argument("--replace", default="")
     p_rep.add_argument("--regex", action="store_true")
     p_rep.add_argument("--prepend-trigger", default="")
     p_rep.add_argument("--separator", default=", ")
-    p_rep.add_argument("--remove", default="", help="逗号分隔的禁用词列表")
+    p_rep.add_argument("--remove", default="", help="Comma-separated phrases to remove")
     p_rep.add_argument("--recursive", action="store_true")
-    p_rep.add_argument("--apply", action="store_true", help="确认写入文件（默认仅预览）")
+    p_rep.add_argument("--apply", action="store_true", help="Write changes to disk (dry-run by default)")
     p_rep.set_defaults(func=_cmd_replace)
 
-    p_srv = sub.add_parser("serve", help="启动极简本地 Web 画廊")
-    p_srv.add_argument("folder", nargs="?", default="", help="启动时自动打开的数据集目录")
+    p_srv = sub.add_parser("serve", help="Start the local Web Workbench")
+    p_srv.add_argument("folder", nargs="?", default="", help="Dataset folder to open on startup")
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=7868)
-    p_srv.add_argument("--open", action="store_true", help="自动打开默认浏览器")
+    p_srv.add_argument("--open", action="store_true", help="Open the default browser automatically")
     p_srv.set_defaults(func=_cmd_serve)
 
     return parser
