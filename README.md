@@ -58,7 +58,7 @@ The server listens only on `127.0.0.1:7868` by default:
 3. Switch between **Caption Gallery**, **Curation**, and **LoRA Metadata** modes from the top bar:
    - **Curation**: Click **Run QC / CSV** to run resumable sharpness + structured VLM checks (with saved criteria templates and optional base CSV skipping), triage images (`T` Train · `V` Val · `S` Skip · `←/→` navigate), filter via the framing × angle matrix, pick stratified `Val` samples, then click **Export / Buckets** to export `train/` & `val/` or per-bucket review folders (prompts before overwriting existing non-empty folders, with an optional full-directory clear for bucket exports) and jump straight into captioning `train/`.
    - **Caption Gallery**: Click **Batch Caption**, pick a preset (e.g. `krea2_character` or `moss_character`), set your trigger word, and start. Review and tweak captions in the 3-pane editor (`Ctrl+S` save, `Ctrl+Enter` save & next, `Alt+←/→` navigate, click image to zoom).
-   - **LoRA Metadata**: Scan a `.safetensors` file or folder (list persists with `×` remove buttons and merges new scans) to inspect missing `trigger_word` / `description` or embedded training configs / local-path fields. Each LoRA remembers its own paths, every folder input has **Browse** + history autocomplete, and optional root folders can auto-match `workspace` / `train` / `val` / `samples`. Preview facts or VLM summary before saving, and strip detected config fields if desired.
+   - **LoRA Metadata**: Scan a `.safetensors` file or folder (list persists with `×` remove buttons and merges new scans), filter by status or filename search, and inspect missing `trigger_word` / `description` or embedded training configs / local-path fields. Each LoRA remembers its own paths and optional extra VLM instructions (to emphasize specific aspects in preview generation), every folder input has **Browse** + history autocomplete, and optional root folders can auto-match `workspace` / `train` / `val` / `samples`. Preview facts or VLM summary before saving, and strip detected config fields if desired.
 
 > **API Key handling**: `config.local.json` is gitignored. The Web UI masks saved API keys (`****`) and keeps the existing key when the input field is left blank; enter `EMPTY` to clear it.
 
@@ -98,8 +98,8 @@ python scripts/dedupe_images.py --images ./datasets/raw --move-to ./datasets/raw
 
 # Auto-write LoRA .safetensors __metadata__ (trainer-agnostic, dry-run by default)
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val
-# Write metadata in place (add --use-vlm to inspect sample images + captions via config.local.json)
-python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --apply
+# Write metadata in place (add --use-vlm to inspect sample images + captions via config.local.json; --extra-instructions emphasizes specific aspects)
+python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./datasets/final/my_run/train --samples /path/to/samples --use-vlm --disable-reasoning --extra-instructions "Emphasize lighting mood and fabric textures." --apply
 # Optional: OneTrainer workspace (+ local VLM summary; auto-reads config, step/epoch, concepts & samples/)
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 

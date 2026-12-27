@@ -51,6 +51,7 @@ const state = {
   metadata: {
     items: [],
     filter: "all",
+    search: "",
     selectedPath: "",
     existingMeta: {},
     pendingExtraKv: {},
@@ -2458,9 +2459,11 @@ function renderMetaFileList() {
   const m = state.metadata;
   const box = $("metaFileList");
   if (!box) return;
+  const q = (m.search || "").trim().toLowerCase();
   const filtered = m.items.filter((it) => {
-    if (m.filter === "missing_desc") return !it.has_description;
-    if (m.filter === "has_config") return it.has_embedded_config;
+    if (m.filter === "missing_desc" && it.has_description) return false;
+    if (m.filter === "has_config" && !it.has_embedded_config) return false;
+    if (q && !(it.name || "").toLowerCase().includes(q)) return false;
     return true;
   });
   $("metaListCount").textContent = `${filtered.length} / ${m.items.length}`;
@@ -2647,6 +2650,7 @@ async function inspectLoraFile(filePath, options = {}) {
       $("metaValDatasetInput").value = savedForLora.valDataset || "";
       $("metaSamplesInput").value = savedForLora.samples || "";
       if (typeof savedForLora.trainer === "string") $("metaTrainerInput").value = savedForLora.trainer;
+      if (typeof savedForLora.extraPrompt === "string") $("metaExtraPromptInput").value = savedForLora.extraPrompt;
     } else if (prevSelected !== res.path) {
       $("metaWorkspaceInput").value = "";
       $("metaDatasetInput").value = "";
@@ -2689,6 +2693,7 @@ async function generateLoraMeta(useVlm) {
         max_samples: parseInt($("metaMaxSamplesInput").value, 10) || 0,
         max_captions: Number.isNaN(parseInt($("metaMaxCapsInput").value, 10)) ? 30 : parseInt($("metaMaxCapsInput").value, 10),
         disable_reasoning: $("metaDisableReasoningCheck").checked,
+        extra_instructions: $("metaExtraPromptInput").value.trim(),
       }),
     });
     if (res.title) $("metaTitleInput").value = res.title;
@@ -2838,6 +2843,7 @@ function saveMetadataPrefs() {
         valDataset: $("metaValDatasetInput").value,
         samples: $("metaSamplesInput").value,
         trainer: $("metaTrainerInput").value,
+        extraPrompt: $("metaExtraPromptInput").value,
       };
     }
     const prefs = {
@@ -2850,6 +2856,7 @@ function saveMetadataPrefs() {
       valDataset: $("metaValDatasetInput").value,
       samples: $("metaSamplesInput").value,
       trainer: $("metaTrainerInput").value,
+      extraPrompt: $("metaExtraPromptInput").value,
       maxCaps: $("metaMaxCapsInput").value,
       maxSamples: $("metaMaxSamplesInput").value,
       disableReasoning: $("metaDisableReasoningCheck").checked,
@@ -2878,6 +2885,7 @@ function loadMetadataPrefs() {
     if (typeof prefs.valDataset === "string") $("metaValDatasetInput").value = prefs.valDataset;
     if (typeof prefs.samples === "string") $("metaSamplesInput").value = prefs.samples;
     if (typeof prefs.trainer === "string") $("metaTrainerInput").value = prefs.trainer;
+    if (typeof prefs.extraPrompt === "string") $("metaExtraPromptInput").value = prefs.extraPrompt;
     if (prefs.maxCaps !== undefined && prefs.maxCaps !== "") $("metaMaxCapsInput").value = prefs.maxCaps;
     if (prefs.maxSamples !== undefined && prefs.maxSamples !== "") $("metaMaxSamplesInput").value = prefs.maxSamples;
     if (typeof prefs.disableReasoning === "boolean") $("metaDisableReasoningCheck").checked = prefs.disableReasoning;
@@ -2953,11 +2961,16 @@ function wireMetadataEvents() {
     "metaValDatasetInput",
     "metaSamplesInput",
     "metaTrainerInput",
+    "metaExtraPromptInput",
     "metaMaxCapsInput",
     "metaMaxSamplesInput",
   ].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener("input", saveMetadataPrefs);
+  });
+  $("metaSearchInput").addEventListener("input", (e) => {
+    state.metadata.search = e.target.value;
+    renderMetaFileList();
   });
   Object.entries({
     metaScanPathInput: "scanPath",

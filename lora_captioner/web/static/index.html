@@ -260,6 +260,7 @@
           <button class="tab" data-meta-filter="missing_desc" data-i18n="meta.filterMissing">缺描述</button>
           <button class="tab" data-meta-filter="has_config" data-i18n="meta.filterConfig">含内嵌配置</button>
         </div>
+        <input id="metaSearchInput" class="search-input" type="text" placeholder="按文件名搜索..." data-i18n-placeholder="meta.searchPlaceholder" />
       </div>
       <div id="metaFileList" class="meta-file-list">
         <div class="empty-hint" data-i18n="meta.emptyList">输入 .safetensors 文件或目录并点击扫描</div>
@@ -400,6 +401,10 @@
         <label class="inline-check">
           <input id="metaDisableReasoningCheck" type="checkbox" />
           <span data-i18n="curRun.disableReasoning">禁用思考模式 (disable_reasoning)</span>
+        </label>
+        <label class="field">
+          <span data-i18n="meta.extraPromptLabel">额外提示词（可选，让 VLM 生成时着重强调）</span>
+          <textarea id="metaExtraPromptInput" rows="3" placeholder="例如：重点强调材质细节、光影氛围、镜头角度或适用场景..." data-i18n-placeholder="meta.extraPromptPlaceholder"></textarea>
         </label>
       </div>
 

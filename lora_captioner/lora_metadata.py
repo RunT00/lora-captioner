@@ -406,6 +406,7 @@ def call_vlm_summary(
     sample_images: Sequence[Path],
     timeout_sec: int = 120,
     disable_reasoning: bool = False,
+    extra_instructions: str = "",
 ) -> Dict[str, str]:
     endpoint = normalize_chat_url(api_url)
     if not endpoint or not model.strip():
@@ -437,6 +438,12 @@ def call_vlm_summary(
         "",
         f"Basic context:\n{json.dumps(vlm_context, ensure_ascii=False, indent=2)}",
     ]
+    extra = (extra_instructions or "").strip()
+    if extra:
+        prompt_lines.append(
+            "\nAdditional user focus instructions (prioritize emphasizing these aspects while staying factual and obeying the JSON schema and rules above):"
+            f"\n{extra}"
+        )
     if sample_captions:
         joined_caps = "\n".join(f"- {c}" for c in sample_captions)
         prompt_lines.append(f"\nRepresentative training captions:\n{joined_caps}")
@@ -595,6 +602,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-captions", type=int, default=30, help="Max dataset captions sent to VLM (default: 30; 0 = all captions).")
     p.add_argument("--timeout", type=int, default=120, help="VLM request timeout seconds (default: 120).")
     p.add_argument("--disable-reasoning", action="store_true", help="Send reasoning_effort=none & reasoning_budget_tokens=0.")
+    p.add_argument(
+        "--extra-instructions",
+        default="",
+        help="Optional extra instructions telling the VLM what to emphasize in the summary.",
+    )
     # Safety
     p.add_argument("--apply", action="store_true", help="Write metadata into the .safetensors file (default is dry-run).")
     return p
@@ -710,6 +722,7 @@ def main() -> int:
             sample_images=sample_images,
             timeout_sec=args.timeout,
             disable_reasoning=args.disable_reasoning,
+            extra_instructions=args.extra_instructions,
         )
         for k in ("title", "description", "usage_hint"):
             if vlm_out.get(k):

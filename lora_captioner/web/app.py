@@ -427,6 +427,7 @@ class LoraGenerateMetaBody(BaseModel):
     max_samples: int = 3
     max_captions: int = 30
     disable_reasoning: bool = False
+    extra_instructions: str = ""
 
 
 class LoraSaveMetaBody(BaseModel):
@@ -1511,6 +1512,7 @@ def create_app(
                     sample_images=sample_images,
                     timeout_sec=state.cfg.timeout_sec,
                     disable_reasoning=body.disable_reasoning,
+                    extra_instructions=body.extra_instructions,
                 )
             except Exception as exc:
                 raise HTTPException(

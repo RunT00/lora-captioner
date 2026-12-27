@@ -864,6 +864,63 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(gen["caption_count"], 2)
             self.assertFalse(gen["used_vlm"])
 
+            # Verify extra_instructions reaches VLM prompt payload (and is omitted when blank)
+            captured_prompts: list[str] = []
+
+            def _fake_meta_vlm(req, timeout: int = 120) -> _FakeHTTPResponse:
+                body = json.loads(req.data.decode("utf-8"))
+                captured_prompts.append(body["messages"][0]["content"][0]["text"])
+                return _FakeHTTPResponse(
+                    {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "title": "Sample LoRA",
+                                            "description": "Emphasizes lighting and fabric textures.",
+                                            "usage_hint": "Use my_trig with lighting cues.",
+                                        }
+                                    )
+                                }
+                            }
+                        ]
+                    }
+                )
+
+            from lora_captioner.web.app import ConfigUpdateBody
+            from lora_captioner.lora_metadata import build_parser as _build_meta_parser
+
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            )
+            with patch("lora_captioner.lora_metadata.urllib.request.urlopen", side_effect=_fake_meta_vlm):
+                gen_no_extra = routes[(("POST",), "/api/lora/generate-meta")](
+                    LoraGenerateMetaBody(
+                        lora_path=str(st),
+                        dataset=str(train_dir),
+                        use_vlm=True,
+                        extra_instructions="   ",
+                    )
+                )
+                gen_with_extra = routes[(("POST",), "/api/lora/generate-meta")](
+                    LoraGenerateMetaBody(
+                        lora_path=str(st),
+                        dataset=str(train_dir),
+                        use_vlm=True,
+                        extra_instructions="Emphasize fabric textures and rim lighting.",
+                    )
+                )
+            self.assertTrue(gen_no_extra["used_vlm"])
+            self.assertTrue(gen_with_extra["used_vlm"])
+            self.assertNotIn("Additional user focus instructions", captured_prompts[0])
+            self.assertIn("Additional user focus instructions", captured_prompts[1])
+            self.assertIn("Emphasize fabric textures and rim lighting.", captured_prompts[1])
+            parsed_cli = _build_meta_parser().parse_args(
+                [str(st), "--extra-instructions", "Focus on camera angle."]
+            )
+            self.assertEqual(parsed_cli.extra_instructions, "Focus on camera angle.")
+
             saved = routes[(("POST",), "/api/lora/save-meta")](
                 LoraSaveMetaBody(
                     lora_path=str(st),
