@@ -96,6 +96,10 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 # Save disk space (hardlinks + skip copying rejected images)
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
 
+# Generate Chinese gallery (review_gallery_zh.html) or both
+python scripts/build_review_gallery.py --lang zh
+python scripts/build_review_gallery.py --lang both
+
 # Adjust sharpness threshold
 python scripts/build_review_gallery.py --sharp-threshold 30
 ```
@@ -142,6 +146,7 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 | `--sharp-threshold` | `25.0` | Minimum `sharpness` for clean images to enter `train_candidates` |
 | `--copy-mode` | `copy` | `copy` (safest) or `hardlink` (space-saving, falls back to copy across drives) |
 | `--skip-rejected` | off | Do not copy `rejected/` images; link directly to originals in HTML |
+| `--lang` | `en` | HTML language: `en` → `review_gallery.html`, `zh` → `review_gallery_zh.html`, or `both` |
 | `--apply` | none | Path to `selection.json` to switch into final `train/val` export mode |
 | `--dataset-out` | `./datasets/final` | Output folder in `--apply` mode |
 | `--no-captions` | off | Skip writing sidecar `.txt` files in `--apply` mode |

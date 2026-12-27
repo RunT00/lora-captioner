@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """
-根据 curation_report.csv（或任意同结构报告）将候选图片分类复制到子文件夹，
-并生成一个离线可用的 HTML 缩略图人工点选页（支持 Train / Val / Skip 标记、
-同分辨率扎堆提示、快捷键灯箱预览、导出 selection.json），
-最后可通过 --apply 模式一键导出 OneTrainer 可用的 train/val 目录与 .txt 标注。
+Bucket candidate images from curation_report.csv (or any compatible report) and
+generate an offline HTML review gallery (Train / Val / Skip triage, same-resolution
+cluster warnings, keyboard lightbox, selection.json export).
+Use --apply to export a standard train/val dataset with optional sidecar .txt captions.
 
-常用命令：
-  1) 分类并生成预览页（默认读取 ./datasets/reports/curation_report.csv 和 ./datasets/raw）：
+Common commands:
+  1) Bucket and generate offline HTML gallery (default: English review_gallery.html):
      python scripts/build_review_gallery.py
      python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review
+     # Chinese gallery (review_gallery_zh.html) or both:
+     python scripts/build_review_gallery.py --lang zh
+     python scripts/build_review_gallery.py --lang both
 
-  2) 人工在 HTML 页面点选并导出 selection.json 后，生成最终训练目录（含 .txt caption）：
+  2) Export final train/val folders with .txt captions from selection.json:
      python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --apply ./selection.json --dataset-out ./datasets/final
 """
 
@@ -20,21 +23,20 @@ import argparse
 import csv
 import json
 import os
-import re
 import shutil
 import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import quote
 
-# -------- 默认配置（也可通过命令行参数覆盖）--------
+# -------- Defaults (overridable via CLI flags) --------
 DEFAULT_CSV = "./datasets/reports/curation_report.csv"
 DEFAULT_IMAGES_DIR = "./datasets/raw"
 DEFAULT_OUT_DIR = "./datasets/review"
 DEFAULT_SHARP_THRESHOLD = 25.0
 DEFAULT_DATASET_OUT = "./datasets/final"
 
-# 共享 lora_captioner/curation.py 的统一分桶规则（单一事实来源）
+# Reuse unified bucketing rules from lora_captioner/curation.py
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
@@ -46,10 +48,101 @@ from lora_captioner.curation import (  # noqa: E402
     parse_int,
 )
 
+_ZH_BUCKET_LABELS = {
+    "train_candidates": "候选训练图（无水印、无裁切、清晰且匹配主题）",
+    "watermark_review": "水印待审（其余均合格，可评估去水印/裁边）",
+    "needs_review": "待复核（无水印且匹配主题，低锐度/疑似裁切或模糊）",
+    "target_mismatch": "主题不符（画质干净，可供其他主题复用）",
+    "rejected": "淘汰图（硬伤或主题不符且有缺陷）",
+}
+
+_HTML_I18N = {
+    "en": {
+        "html_lang": "en",
+        "title": "LoRA Dataset Review Gallery",
+        "unset": "Unset",
+        "export_json": "Export selection.json",
+        "export_train_txt": "Export Train list",
+        "import_json": "Import JSON",
+        "reset_defaults": "Reset defaults",
+        "angle_all": "Angle: All",
+        "angle_prefix": "Angle: ",
+        "framing_all": "Framing: All",
+        "framing_prefix": "Framing: ",
+        "status_all": "Status: All",
+        "sort_sharp_desc": "Sort: sharpness desc",
+        "sort_sharp_asc": "Sort: sharpness asc",
+        "sort_res_group": "Sort: same-res clusters first",
+        "sort_file_asc": "Sort: filename A->Z",
+        "sort_area_desc": "Sort: pixel area desc",
+        "search_placeholder": "Search filename / note / caption...",
+        "only_clusters": "Only same-res clusters (>=2)",
+        "prev": "<- Prev",
+        "next": "Next ->",
+        "lb_hint": "Shortcuts: <- / -> navigate · T Train · V Val · S Skip · Esc close",
+        "none": "None",
+        "train_angles": "Train angles: ",
+        "train_framings": "Train framing: ",
+        "meta_fmt": "{n} images · sharp >= {thr} · {csv}",
+        "all": "All",
+        "showing_fmt": "Showing {n}",
+        "empty": "No images match the current filters.",
+        "tag_clean": "clean",
+        "tag_wm": "watermark/text",
+        "tag_occ": "cropped?",
+        "tag_lowres": "short<700",
+        "cluster_fmt": "same-res x{n}",
+        "missing_img": "Source image missing",
+        "imported_fmt": "Imported: Train {t}, Val {v}, Skip {s}",
+        "import_failed": "Import failed: ",
+        "reset_confirm": "Reset to defaults (only train_candidates pre-selected as Train)?",
+    },
+    "zh": {
+        "html_lang": "zh-CN",
+        "title": "LoRA 数据集人工点选台",
+        "unset": "未标记",
+        "export_json": "导出 selection.json",
+        "export_train_txt": "导出 Train 列表",
+        "import_json": "导入 JSON",
+        "reset_defaults": "重置默认",
+        "angle_all": "视角: 全部",
+        "angle_prefix": "视角: ",
+        "framing_all": "景别: 全部",
+        "framing_prefix": "景别: ",
+        "status_all": "状态: 全部",
+        "sort_sharp_desc": "排序: sharpness 降序",
+        "sort_sharp_asc": "排序: sharpness 升序",
+        "sort_res_group": "排序: 同分辨率扎堆优先",
+        "sort_file_asc": "排序: 文件名 A→Z",
+        "sort_area_desc": "排序: 分辨率像素降序",
+        "search_placeholder": "搜索文件名 / note / caption...",
+        "only_clusters": "仅看同分辨率组 (≥2张)",
+        "prev": "← 上一张",
+        "next": "下一张 →",
+        "lb_hint": "快捷键：← / → 切换 · T 设为 Train · V 设为 Val · S 设为 Skip · Esc 关闭",
+        "none": "无",
+        "train_angles": "Train 视角：",
+        "train_framings": "Train 景别：",
+        "meta_fmt": "共 {n} 张 · 锐度阈值 {thr} · 来源 {csv}",
+        "all": "全部",
+        "showing_fmt": "当前显示 {n} 张",
+        "empty": "当前筛选条件下没有图片。",
+        "tag_clean": "干净",
+        "tag_wm": "水印/字",
+        "tag_occ": "疑似裁切",
+        "tag_lowres": "短边<700",
+        "cluster_fmt": "同分辨率 ×{n}",
+        "missing_img": "未找到原图",
+        "imported_fmt": "已导入：Train {t}，Val {v}，Skip {s}",
+        "import_failed": "导入失败：",
+        "reset_confirm": "确定重置为默认标记（仅 train_candidates 预选为 Train）吗？",
+    },
+}
+
 
 def load_csv_rows(csv_path: Path) -> list[dict]:
     if not csv_path.exists():
-        raise FileNotFoundError(f"找不到 CSV 文件: {csv_path}")
+        raise FileNotFoundError(f"CSV file not found: {csv_path}")
     with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         rows = []
@@ -80,21 +173,28 @@ def resolve_rel_path(from_dir: Path, target: Path) -> str:
     try:
         rel = os.path.relpath(target, start=from_dir)
     except ValueError:
-        # 跨盘符时退回到 file URI 风格
         return target.resolve().as_uri()
     return "/".join(quote(part) for part in Path(rel).parts)
 
 
-def build_html(items: list[dict], meta: dict) -> str:
-    payload = {"meta": meta, "items": items}
+def buckets_for_lang(lang: str) -> list[list[str]]:
+    if lang == "zh":
+        return [[k, _ZH_BUCKET_LABELS.get(k, label)] for k, label in BUCKETS]
+    return [[k, label] for k, label in BUCKETS]
+
+
+def build_html(items: list[dict], meta: dict, lang: str = "en") -> str:
+    ui = _HTML_I18N["zh" if lang == "zh" else "en"]
+    meta_out = {**meta, "buckets": buckets_for_lang(lang), "lang": lang}
+    payload = {"meta": meta_out, "items": items, "ui": ui}
     json_str = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{ui['html_lang']}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LoRA 数据集人工点选台</title>
+<title>{ui['title']}</title>
 <style>
   :root {{
     --bg: #0f1115;
@@ -366,7 +466,6 @@ def build_html(items: list[dict], meta: dict) -> str:
     padding: 50px 20px;
     color: var(--muted);
   }}
-  /* 灯箱大图预览 */
   .lightbox {{
     display: none;
     position: fixed;
@@ -431,46 +530,46 @@ def build_html(items: list[dict], meta: dict) -> str:
 <div class="sticky-top">
   <div class="header-row">
     <div>
-      <h1>LoRA 数据集人工点选台<span class="subtitle" id="meta-info"></span></h1>
+      <h1>{ui['title']}<span class="subtitle" id="meta-info"></span></h1>
     </div>
     <div class="stats-row">
       <span class="stat-pill train" id="count-train">Train: 0</span>
       <span class="stat-pill val" id="count-val">Val: 0</span>
       <span class="stat-pill skip" id="count-skip">Skip: 0</span>
-      <span class="stat-pill" id="count-unset">未标记: 0</span>
-      <button class="primary" onclick="exportSelectionJson()">导出 selection.json</button>
-      <button onclick="exportTrainTxt()">导出 Train 列表</button>
-      <button onclick="document.getElementById('import-file').click()">导入 JSON</button>
+      <span class="stat-pill" id="count-unset">{ui['unset']}: 0</span>
+      <button class="primary" onclick="exportSelectionJson()">{ui['export_json']}</button>
+      <button onclick="exportTrainTxt()">{ui['export_train_txt']}</button>
+      <button onclick="document.getElementById('import-file').click()">{ui['import_json']}</button>
       <input type="file" id="import-file" accept=".json" style="display:none" onchange="importSelectionJson(event)">
-      <button onclick="resetSelections()">重置默认</button>
+      <button onclick="resetSelections()">{ui['reset_defaults']}</button>
     </div>
   </div>
   <div class="dist-bar" id="dist-bar"></div>
   <div class="tabs" id="bucket-tabs"></div>
   <div class="controls">
     <select id="filter-angle" onchange="render()">
-      <option value="">视角: 全部</option>
+      <option value="">{ui['angle_all']}</option>
     </select>
     <select id="filter-framing" onchange="render()">
-      <option value="">景别: 全部</option>
+      <option value="">{ui['framing_all']}</option>
     </select>
     <select id="filter-status" onchange="render()">
-      <option value="">状态: 全部</option>
+      <option value="">{ui['status_all']}</option>
       <option value="train">Train</option>
       <option value="val">Val</option>
       <option value="skip">Skip</option>
-      <option value="unset">未标记</option>
+      <option value="unset">{ui['unset']}</option>
     </select>
     <select id="sort-by" onchange="render()">
-      <option value="sharp_desc">排序: sharpness 降序</option>
-      <option value="sharp_asc">排序: sharpness 升序</option>
-      <option value="res_group">排序: 同分辨率扎堆优先</option>
-      <option value="file_asc">排序: 文件名 A→Z</option>
-      <option value="area_desc">排序: 分辨率像素降序</option>
+      <option value="sharp_desc">{ui['sort_sharp_desc']}</option>
+      <option value="sharp_asc">{ui['sort_sharp_asc']}</option>
+      <option value="res_group">{ui['sort_res_group']}</option>
+      <option value="file_asc">{ui['sort_file_asc']}</option>
+      <option value="area_desc">{ui['sort_area_desc']}</option>
     </select>
-    <input type="text" id="search-box" placeholder="搜索文件名 / note / caption..." oninput="render()">
+    <input type="text" id="search-box" placeholder="{ui['search_placeholder']}" oninput="render()">
     <label class="chk-label">
-      <input type="checkbox" id="only-clusters" onchange="render()">仅看同分辨率组 (≥2张)
+      <input type="checkbox" id="only-clusters" onchange="render()">{ui['only_clusters']}
     </label>
     <span style="margin-left:auto;font-size:12px;color:var(--muted)" id="showing-count"></span>
   </div>
@@ -486,13 +585,13 @@ def build_html(items: list[dict], meta: dict) -> str:
     <div id="lb-note" class="note" style="display:none;margin-top:6px;text-align:left"></div>
     <div id="lb-caption" class="lb-caption"></div>
     <div class="lb-actions">
-      <button onclick="stepLightbox(-1)">← 上一张</button>
+      <button onclick="stepLightbox(-1)">{ui['prev']}</button>
       <button id="lb-btn-train" onclick="setLightboxStatus('train')">Train (T)</button>
       <button id="lb-btn-val" onclick="setLightboxStatus('val')">Val (V)</button>
       <button id="lb-btn-skip" onclick="setLightboxStatus('skip')">Skip (S)</button>
-      <button onclick="stepLightbox(1)">下一张 →</button>
+      <button onclick="stepLightbox(1)">{ui['next']}</button>
     </div>
-    <div class="lb-hint">快捷键：← / → 切换 · T 设为 Train · V 设为 Val · S 设为 Skip · Esc 关闭</div>
+    <div class="lb-hint">{ui['lb_hint']}</div>
   </div>
 </div>
 
@@ -501,6 +600,7 @@ def build_html(items: list[dict], meta: dict) -> str:
 const DATA = JSON.parse(document.getElementById("gallery-data").textContent);
 const ITEMS = DATA.items;
 const META = DATA.meta;
+const UI = DATA.ui;
 const STORAGE_KEY = "lora_curation_v1_" + META.csv_name + "_" + ITEMS.length;
 
 let activeBucket = "train_candidates";
@@ -584,23 +684,25 @@ function updateStats() {{
   document.getElementById("count-train").textContent = `Train: ${{train}}`;
   document.getElementById("count-val").textContent = `Val: ${{val}}`;
   document.getElementById("count-skip").textContent = `Skip: ${{skip}}`;
-  document.getElementById("count-unset").textContent = `未标记: ${{unset}}`;
+  document.getElementById("count-unset").textContent = `${{UI.unset}}: ${{unset}}`;
 
-  const fmtMap = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${{k}}:${{v}}`).join(" · ") || "无";
+  const fmtMap = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${{k}}:${{v}}`).join(" · ") || UI.none;
   document.getElementById("dist-bar").innerHTML =
-    `<span><strong>Train 视角：</strong>${{esc(fmtMap(angleCounts))}}</span>` +
-    `<span><strong>Train 景别：</strong>${{esc(fmtMap(framingCounts))}}</span>`;
+    `<span><strong>${{esc(UI.train_angles)}}</strong>${{esc(fmtMap(angleCounts))}}</span>` +
+    `<span><strong>${{esc(UI.train_framings)}}</strong>${{esc(fmtMap(framingCounts))}}</span>`;
 }}
 
 function buildControls() {{
-  document.getElementById("meta-info").textContent =
-    `共 ${{ITEMS.length}} 张 · 锐度阈值 ${{META.sharp_threshold}} · 来源 ${{META.csv_name}}`;
+  document.getElementById("meta-info").textContent = UI.meta_fmt
+    .replace("{{n}}", ITEMS.length)
+    .replace("{{thr}}", META.sharp_threshold)
+    .replace("{{csv}}", META.csv_name);
 
   const counts = {{ all: ITEMS.length }};
   for (const it of ITEMS) counts[it.bucket] = (counts[it.bucket] || 0) + 1;
 
   const tabsEl = document.getElementById("bucket-tabs");
-  const tabDefs = [["all", "全部", counts.all]];
+  const tabDefs = [["all", UI.all, counts.all]];
   for (const [key, label] of META.buckets) {{
     tabDefs.push([key, label, counts[key] || 0]);
   }}
@@ -613,7 +715,7 @@ function buildControls() {{
   for (const a of angles) {{
     const opt = document.createElement("option");
     opt.value = a;
-    opt.textContent = "视角: " + a;
+    opt.textContent = UI.angle_prefix + a;
     angleSel.appendChild(opt);
   }}
 
@@ -622,7 +724,7 @@ function buildControls() {{
   for (const f of framings) {{
     const opt = document.createElement("option");
     opt.value = f;
-    opt.textContent = "景别: " + f;
+    opt.textContent = UI.framing_prefix + f;
     frSel.appendChild(opt);
   }}
 }}
@@ -679,11 +781,11 @@ function render() {{
   }}
 
   visibleItems = list;
-  document.getElementById("showing-count").textContent = `当前显示 ${{list.length}} 张`;
+  document.getElementById("showing-count").textContent = UI.showing_fmt.replace("{{n}}", list.length);
 
   const grid = document.getElementById("grid");
   if (!list.length) {{
-    grid.innerHTML = `<div class="empty">当前筛选条件下没有图片。</div>`;
+    grid.innerHTML = `<div class="empty">${{esc(UI.empty)}}</div>`;
     return;
   }}
 
@@ -691,16 +793,16 @@ function render() {{
     const st = getStatus(it.file);
     const shortSide = Math.min(it.w, it.h);
     const flags = [];
-    if (!it.has_wm && !it.occluded) flags.push(`<span class="tag clean">干净</span>`);
-    if (it.has_wm) flags.push(`<span class="tag wm">水印/字</span>`);
-    if (it.occluded) flags.push(`<span class="tag occ">疑似裁切</span>`);
-    if (shortSide < 700) flags.push(`<span class="tag lowres">短边&lt;700</span>`);
+    if (!it.has_wm && !it.occluded) flags.push(`<span class="tag clean">${{esc(UI.tag_clean)}}</span>`);
+    if (it.has_wm) flags.push(`<span class="tag wm">${{esc(UI.tag_wm)}}</span>`);
+    if (it.occluded) flags.push(`<span class="tag occ">${{esc(UI.tag_occ)}}</span>`);
+    if (shortSide < 700) flags.push(`<span class="tag lowres">${{esc(UI.tag_lowres)}}</span>`);
     const clusterBadge = it.res_group_count >= 2
-      ? `<span class="badge-top-right">同分辨率 ×${{it.res_group_count}}</span>`
+      ? `<span class="badge-top-right">${{esc(UI.cluster_fmt.replace("{{n}}", it.res_group_count))}}</span>`
       : "";
     const thumbHtml = it.src
       ? `<img src="${{esc(it.src)}}" loading="lazy" alt="${{esc(it.file)}}">`
-      : `<div class="missing-tip">未找到原图<br>${{esc(it.file)}}</div>`;
+      : `<div class="missing-tip">${{esc(UI.missing_img)}}<br>${{esc(it.file)}}</div>`;
     const noteHtml = it.note ? `<div class="note">${{esc(it.note)}}</div>` : "";
     return `
       <div class="card status-${{st}}" data-file="${{esc(it.file)}}">
@@ -834,9 +936,12 @@ function importSelectionJson(event) {{
       saveSelections();
       updateStats();
       render();
-      alert(`已导入：Train ${{(obj.train || []).length}}，Val ${{(obj.val || []).length}}，Skip ${{(obj.skip || []).length}}`);
+      alert(UI.imported_fmt
+        .replace("{{t}}", (obj.train || []).length)
+        .replace("{{v}}", (obj.val || []).length)
+        .replace("{{s}}", (obj.skip || []).length));
     }} catch (err) {{
-      alert("导入失败：" + err);
+      alert(UI.import_failed + err);
     }}
   }};
   reader.readAsText(file, "utf-8");
@@ -844,7 +949,7 @@ function importSelectionJson(event) {{
 }}
 
 function resetSelections() {{
-  if (!confirm("确定重置为默认标记（仅 train_candidates 预选为 Train）吗？")) return;
+  if (!confirm(UI.reset_confirm)) return;
   selections = defaultSelections();
   saveSelections();
   updateStats();
@@ -862,7 +967,7 @@ render();
 
 def run_apply(csv_path: Path, images_dir: Path, selection_path: Path, dataset_out: Path, copy_mode: str, write_captions: bool) -> None:
     if not selection_path.exists():
-        raise FileNotFoundError(f"找不到 selection.json: {selection_path}")
+        raise FileNotFoundError(f"selection.json not found: {selection_path}")
     sel = json.loads(selection_path.read_text(encoding="utf-8"))
     rows = load_csv_rows(csv_path)
     caption_map = {r["file"].strip(): str(r.get("caption") or "").strip() for r in rows}
@@ -883,9 +988,14 @@ def run_apply(csv_path: Path, images_dir: Path, selection_path: Path, dataset_ou
                 cap = caption_map.get(fname, "")
                 (split_dir / f"{Path(fname).stem}.txt").write_text(cap, encoding="utf-8")
             copied += 1
-        print(f"[{split}] 已导出 {copied}/{len(files)} 张 -> {split_dir}" + ("（含同名 .txt caption）" if write_captions else ""))
+        suffix = " (with sidecar .txt captions)" if write_captions else ""
+        print(f"[{split}] Exported {copied}/{len(files)} -> {split_dir}{suffix}")
         if missing:
-            print(f"  [WARN] 缺失 {len(missing)} 张原图: {missing[:10]}")
+            print(f"  [WARN] Missing {len(missing)} source image(s): {missing[:10]}")
+
+
+def output_html_filename(lang: str) -> str:
+    return "review_gallery_zh.html" if lang == "zh" else "review_gallery.html"
 
 
 def run_build(args: argparse.Namespace) -> None:
@@ -895,13 +1005,15 @@ def run_build(args: argparse.Namespace) -> None:
 
     rows = load_csv_rows(csv_path)
     if not rows:
-        print(f"[ERR] {csv_path} 中没有有效记录。", file=sys.stderr)
+        print(f"[ERR] No valid rows found in {csv_path}.", file=sys.stderr)
         sys.exit(1)
 
     if not images_dir.exists():
-        print(f"[WARN] 图片目录不存在: {images_dir.resolve()}（仍会生成 HTML 列表，请用 --images 指定实际原图路径）")
+        print(
+            f"[WARN] Images directory not found: {images_dir.resolve()} "
+            "(HTML will still be generated; pass --images to point to source images)"
+        )
 
-    # 统计完全相同分辨率 (w, h) 的出现次数，辅助快速识别连拍/同套重复图
     res_counter = Counter(f"{parse_int(r.get('w'))}x{parse_int(r.get('h'))}" for r in rows)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -958,32 +1070,39 @@ def run_build(args: argparse.Namespace) -> None:
     meta = {
         "csv_name": csv_path.name,
         "sharp_threshold": args.sharp_threshold,
-        "buckets": [[k, label] for k, label in BUCKETS],
     }
-    html_path = out_dir / "review_gallery.html"
-    html_path.write_text(build_html(items, meta), encoding="utf-8")
+    langs = ["en", "zh"] if args.lang == "both" else [args.lang]
+    generated: list[Path] = []
+    for lang in langs:
+        html_path = out_dir / output_html_filename(lang)
+        html_path.write_text(build_html(items, meta, lang=lang), encoding="utf-8")
+        generated.append(html_path)
 
-    print("=== 分类完成 ===")
+    print("=== Bucketing complete ===")
     for key, label in BUCKETS:
-        print(f"  {key:26s}: {bucket_counts[key]:3d} 张  ({label})")
-    print(f"  {'总计':24s}: {len(items):3d} 张")
+        print(f"  {key:26s}: {bucket_counts[key]:3d}  ({label})")
+    print(f"  {'total':26s}: {len(items):3d}")
     if missing_files:
-        print(f"[WARN] 在 {images_dir} 中未找到 {len(missing_files)} 张原图（示例：{missing_files[:5]}）")
-        print("       请检查 --images 路径是否正确，然后重新运行。")
-    print(f"HTML 预览页已生成: {html_path.resolve()}")
+        print(f"[WARN] Missing {len(missing_files)} source image(s) in {images_dir} (sample: {missing_files[:5]})")
+        print("       Check --images and re-run.")
+    for hp in generated:
+        print(f"HTML gallery generated: {hp.resolve()}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="按 curation_report.csv 分类候选图并生成离线 HTML 点选页")
-    parser.add_argument("--csv", default=DEFAULT_CSV, help=f"CSV 报告路径（默认: {DEFAULT_CSV}）")
-    parser.add_argument("--images", default=DEFAULT_IMAGES_DIR, help=f"原始图片目录（默认: {DEFAULT_IMAGES_DIR}）")
-    parser.add_argument("--out", default=DEFAULT_OUT_DIR, help=f"分类输出与 HTML 目录（默认: {DEFAULT_OUT_DIR}）")
-    parser.add_argument("--sharp-threshold", type=float, default=DEFAULT_SHARP_THRESHOLD, help=f"干净图进入 train_candidates 的 sharpness 阈值（默认: {DEFAULT_SHARP_THRESHOLD}）")
-    parser.add_argument("--copy-mode", choices=["copy", "hardlink"], default="copy", help="复制模式：copy（默认，最安全）或 hardlink（省磁盘）")
-    parser.add_argument("--skip-rejected", action="store_true", help="不复制 rejected 文件夹图片，仅在 HTML 中直接引用原图路径以节省空间")
-    parser.add_argument("--apply", metavar="SELECTION_JSON", help="根据 HTML 导出的 selection.json 复制最终 train/val 数据集")
-    parser.add_argument("--dataset-out", default=DEFAULT_DATASET_OUT, help=f"--apply 模式输出目录（默认: {DEFAULT_DATASET_OUT}）")
-    parser.add_argument("--no-captions", action="store_true", help="--apply 模式下不自动写出同名 .txt caption")
+    parser = argparse.ArgumentParser(
+        description="Bucket candidate images from curation_report.csv and generate offline HTML review galleries."
+    )
+    parser.add_argument("--csv", default=DEFAULT_CSV, help=f"CSV report path (default: {DEFAULT_CSV})")
+    parser.add_argument("--images", default=DEFAULT_IMAGES_DIR, help=f"Source images folder (default: {DEFAULT_IMAGES_DIR})")
+    parser.add_argument("--out", default=DEFAULT_OUT_DIR, help=f"Bucket output & HTML folder (default: {DEFAULT_OUT_DIR})")
+    parser.add_argument("--sharp-threshold", type=float, default=DEFAULT_SHARP_THRESHOLD, help=f"Minimum sharpness for train_candidates (default: {DEFAULT_SHARP_THRESHOLD})")
+    parser.add_argument("--copy-mode", choices=["copy", "hardlink"], default="copy", help="copy (default, safest) or hardlink (space-saving)")
+    parser.add_argument("--skip-rejected", action="store_true", help="Do not copy rejected images; link to originals directly in HTML")
+    parser.add_argument("--lang", choices=["en", "zh", "both"], default="en", help="Gallery HTML language: en -> review_gallery.html (default), zh -> review_gallery_zh.html, or both")
+    parser.add_argument("--apply", metavar="SELECTION_JSON", help="Export final train/val dataset from selection.json")
+    parser.add_argument("--dataset-out", default=DEFAULT_DATASET_OUT, help=f"Output directory for --apply mode (default: {DEFAULT_DATASET_OUT})")
+    parser.add_argument("--no-captions", action="store_true", help="Skip writing sidecar .txt captions in --apply mode")
     args = parser.parse_args()
 
     if args.apply:

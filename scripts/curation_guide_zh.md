@@ -98,11 +98,15 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 # 省磁盘空间（硬链接 + 不复制 rejected 图片，HTML 直接引用原图）
 python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.csv --images ./datasets/raw --out ./datasets/review --copy-mode hardlink --skip-rejected
 
+# 生成中文点选页（review_gallery_zh.html）或中英两份
+python scripts/build_review_gallery.py --lang zh
+python scripts/build_review_gallery.py --lang both
+
 # 临时调整锐度门槛（例如将 train_candidates 阈值提到 30）
 python scripts/build_review_gallery.py --sharp-threshold 30
 ```
 
-跑完后双击打开 `datasets\review\review_gallery.html` 进行人工点选：
+跑完后双击打开 `datasets\review\review_gallery.html`（若加 `--lang zh` 则为 `review_gallery_zh.html`）进行人工点选：
 * **快捷键（灯箱预览中）**：`← / →` 切换图片，`T` 设为 Train，`V` 设为 Val，`S` 设为 Skip，`Esc` 关闭。
 * **状态持久化**：标记自动保存在浏览器 `localStorage`，刷新不丢失。
 * **导出**：点选完成后点击页面顶部 **导出 selection.json**。
@@ -145,6 +149,7 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 | `--sharp-threshold` | `25.0` | 干净图进入 `train_candidates` 的 `sharpness` 下限阈值 |
 | `--copy-mode` | `copy` | `copy`（复制，最安全）或 `hardlink`（省空间，跨盘符自动退回复制） |
 | `--skip-rejected` | 关闭 | 开启后不复制 `rejected/` 图片，HTML 里直接引用原图路径 |
+| `--lang` | `en` | HTML 语言：`en` → `review_gallery.html`，`zh` → `review_gallery_zh.html`，`both` 同时生成两份 |
 | `--apply` | 无 | 传入 `selection.json` 路径，切换到导出最终 `train/val` 模式 |
 | `--dataset-out` | `./datasets/final` | `--apply` 模式下的最终数据集输出目录 |
 | `--no-captions` | 关闭 | `--apply` 模式下不生成同名 `.txt` 标注文件 |
