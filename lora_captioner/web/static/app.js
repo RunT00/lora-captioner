@@ -35,6 +35,7 @@ const state = {
     csvPath: "",
     nextCsvPath: "",
     selectionPath: "",
+    savedPromptId: "",
     meta: {},
     defaultExportDir: "",
     defaultReviewDir: "",
@@ -1848,7 +1849,18 @@ function getSavedPrompts() {
     : [];
 }
 
-function renderSavedPromptsSelect(preferId = "") {
+function updateCurPromptButtons() {
+  const sel = $("curSavedPromptSelect");
+  const overwriteBtn = $("curOverwritePromptBtn");
+  const delBtn = $("curDeletePromptBtn");
+  if (!sel || !overwriteBtn || !delBtn) return;
+  const hasSelected = Boolean(sel.value);
+  const curText = ($("curExtraPrompt") ? $("curExtraPrompt").value : "").trim();
+  delBtn.disabled = !hasSelected;
+  overwriteBtn.disabled = !hasSelected || !curText;
+}
+
+function renderSavedPromptsSelect(preferId = null) {
   const sel = $("curSavedPromptSelect");
   if (!sel) return;
   const items = getSavedPrompts();
@@ -1863,15 +1875,19 @@ function renderSavedPromptsSelect(preferId = "") {
     opt.textContent = it.name;
     sel.appendChild(opt);
   });
-  if (preferId && items.some((x) => x.id === preferId)) {
-    sel.value = preferId;
+  if (preferId !== null) {
+    sel.value = (preferId && items.some((x) => x.id === preferId)) ? preferId : "";
+    state.curation.savedPromptId = sel.value;
+  } else if (state.curation.savedPromptId && items.some((x) => x.id === state.curation.savedPromptId)) {
+    sel.value = state.curation.savedPromptId;
   } else {
     const curPreset = $("curPresetSelect").value || "action_pose";
     const curText = $("curExtraPrompt").value.trim();
     const matched = items.find((x) => x.preset_id === curPreset && x.extra_prompt.trim() === curText);
     sel.value = matched ? matched.id : "";
+    state.curation.savedPromptId = sel.value;
   }
-  $("curDeletePromptBtn").disabled = !sel.value;
+  updateCurPromptButtons();
 }
 
 function updateCurMetaHint() {
@@ -1907,6 +1923,7 @@ function applyMetaToForm(meta) {
     $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
   }
   $("curExtraPrompt").value = meta.extra_prompt || "";
+  state.curation.savedPromptId = "";
   renderSavedPromptsSelect();
   updateCurMetaHint();
   return true;
@@ -1941,6 +1958,32 @@ async function saveCurrentPromptTemplate() {
   try {
     await saveSavedPromptsList(items, newId);
     toast(t(existingIdx >= 0 ? "toast.curTplUpdated" : "toast.curTplSaved", { name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function overwriteSelectedPromptTemplate() {
+  const sel = $("curSavedPromptSelect");
+  const targetId = sel.value;
+  if (!targetId) return;
+  const extraPrompt = $("curExtraPrompt").value.trim();
+  if (!extraPrompt) {
+    toast(t("toast.curEnterExtraPrompt"), "err");
+    return;
+  }
+  const presetId = $("curPresetSelect").value || "action_pose";
+  const items = getSavedPrompts().slice();
+  const idx = items.findIndex((x) => x.id === targetId);
+  if (idx < 0) return;
+  const found = items[idx];
+  if (presetId !== found.preset_id || extraPrompt !== found.extra_prompt.trim()) {
+    if (!confirm(t("confirm.overwriteTpl", { name: found.name }))) return;
+  }
+  items[idx] = { id: found.id, name: found.name, preset_id: presetId, extra_prompt: extraPrompt };
+  try {
+    await saveSavedPromptsList(items, found.id);
+    toast(t("toast.curTplUpdated", { name: found.name }));
   } catch (err) {
     toast(err.message, "err");
   }
@@ -2116,27 +2159,31 @@ function wireCurationEvents() {
     persistCurationPrefs();
   });
   $("curExtraPrompt").addEventListener("input", () => {
-    renderSavedPromptsSelect();
+    updateCurPromptButtons();
     updateCurMetaHint();
   });
   $("curExtraPrompt").addEventListener("change", persistCurationPrefs);
   $("curSavedPromptSelect").addEventListener("change", () => {
     const id = $("curSavedPromptSelect").value;
-    $("curDeletePromptBtn").disabled = !id;
-    if (!id) return;
-    const found = getSavedPrompts().find((x) => x.id === id);
-    if (!found) return;
-    const presets = state.curation.presets || [];
-    if (presets.some((p) => p.id === found.preset_id)) {
-      $("curPresetSelect").value = found.preset_id;
-      const p = presets.find((x) => x.id === found.preset_id);
-      $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
+    state.curation.savedPromptId = id;
+    if (id) {
+      const found = getSavedPrompts().find((x) => x.id === id);
+      if (found) {
+        const presets = state.curation.presets || [];
+        if (presets.some((p) => p.id === found.preset_id)) {
+          $("curPresetSelect").value = found.preset_id;
+          const p = presets.find((x) => x.id === found.preset_id);
+          $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
+        }
+        $("curExtraPrompt").value = found.extra_prompt;
+        updateCurMetaHint();
+        persistCurationPrefs();
+      }
     }
-    $("curExtraPrompt").value = found.extra_prompt;
-    updateCurMetaHint();
-    persistCurationPrefs();
+    updateCurPromptButtons();
   });
   $("curSavePromptBtn").addEventListener("click", saveCurrentPromptTemplate);
+  $("curOverwritePromptBtn").addEventListener("click", overwriteSelectedPromptTemplate);
   $("curDeletePromptBtn").addEventListener("click", deleteSelectedPromptTemplate);
   $("curRestoreMetaBtn").addEventListener("click", () => {
     if (applyMetaToForm(state.curation.meta)) {
