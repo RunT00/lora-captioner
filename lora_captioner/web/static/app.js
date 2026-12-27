@@ -582,6 +582,112 @@ function replaceItemInState(updated) {
 
 const WORKSPACE_PREFS_STORAGE_KEY = "lora_captioner.workspace_prefs";
 
+function createLocalPrefsBinder(storageKey, fieldIds) {
+  function load() {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === "object") ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  function save() {
+    try {
+      const data = {};
+      fieldIds.forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        data[id] = el.type === "checkbox" ? Boolean(el.checked) : el.value;
+      });
+      localStorage.setItem(storageKey, JSON.stringify(data));
+    } catch (_) {
+      // Ignore storage errors.
+    }
+  }
+  function restore(fallbacks = {}) {
+    const saved = load();
+    fieldIds.forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      const hasSaved = Object.prototype.hasOwnProperty.call(saved, id);
+      const val = hasSaved
+        ? saved[id]
+        : (Object.prototype.hasOwnProperty.call(fallbacks, id) ? fallbacks[id] : undefined);
+      if (val === undefined) return;
+      if (el.type === "checkbox") {
+        el.checked = Boolean(val);
+      } else {
+        el.value = String(val);
+      }
+    });
+  }
+  function bind() {
+    fieldIds.forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener("input", save);
+      el.addEventListener("change", save);
+    });
+  }
+  return { load, save, restore, bind };
+}
+
+const curationRunPrefs = createLocalPrefsBinder("lora_captioner.curation_run_prefs", [
+  "curBaseCsvPathInput",
+  "curPresetSelect",
+  "curMinSide",
+  "curMaxSide",
+  "curRunSharpThreshold",
+  "curConcurrency",
+  "curMaxTokens",
+  "curRunRecursiveCheck",
+  "curDisableReasoningCheck",
+  "curOverwriteCheck",
+  "curExtraPrompt",
+  "curAutoNextCheck",
+]);
+
+const curationExportPrefs = createLocalPrefsBinder("lora_captioner.curation_export_prefs", [
+  "curExportCopyMode",
+  "curExportCaptionsCheck",
+  "curBucketsCopyMode",
+]);
+
+const bulkEditPrefs = createLocalPrefsBinder("lora_captioner.bulk_edit_prefs", [
+  "bulkFindInput",
+  "bulkReplaceInput",
+  "bulkRemoveInput",
+  "bulkRegexCheck",
+]);
+
+const prepPrefs = createLocalPrefsBinder("lora_captioner.prep_prefs", [
+  "prepDhashThreshold",
+  "prepExactOnlyCheck",
+  "prepDropNoFaceCheck",
+  "prepDropMultiFaceCheck",
+  "prepFaceOnlyUnscannedCheck",
+  "prepMinFaceSim",
+  "prepMinFaceAreaPct",
+  "prepMaxAbsYaw",
+  "prepMinDetScore",
+  "prepTargetTotal",
+  "prepDefaultCap",
+  "prepLandscapeRatio",
+  "prepDropBlurPct",
+  "prepStrategySelect",
+  "prepExportDirInput",
+  "prepExportModeSelect",
+  "prepMaxSideInput",
+  "prepQualityInput",
+  "prepNamingSelect",
+  "prepWriteManifestCheck",
+  "prepMoveDupesDirInput",
+  "prepMoveExactOnlyCheck",
+  "prepMoveSidecarCheck",
+]);
+
 function loadWorkspacePrefs() {
   try {
     const raw = localStorage.getItem(WORKSPACE_PREFS_STORAGE_KEY);
@@ -1997,6 +2103,7 @@ function applyMetaToForm(meta) {
     $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
   }
   $("curExtraPrompt").value = meta.extra_prompt || "";
+  curationRunPrefs.save();
   state.curation.savedPromptId = "";
   renderSavedPromptsSelect();
   updateCurMetaHint();
@@ -2099,6 +2206,7 @@ async function startCurationJob(onlyRelPaths = null) {
     extra_prompt: $("curExtraPrompt").value.trim(),
     only_rel_paths: onlyRelPaths,
   };
+  curationRunPrefs.save();
   try {
     const job = await api("/api/curation/start", {
       method: "POST",
@@ -2295,14 +2403,21 @@ function wireCurationEvents() {
     const cfg = state.config || {};
     populateCurationPresetSelect();
     $("curCsvPathInput").value = state.curation.csvPath || cfg.curation_last_csv || "";
-    $("curMinSide").value = cfg.curation_min_side ?? 512;
-    $("curRunSharpThreshold").value = state.curation.sharpThreshold ?? cfg.curation_sharp_threshold ?? 25;
-    $("curRunRecursiveCheck").checked = $("recursiveCheck").checked;
-    $("curDisableReasoningCheck").checked = Boolean(cfg.curation_disable_reasoning);
-    $("curExtraPrompt").value = cfg.curation_extra_prompt || "";
-    $("curMaxSide").value = (typeof cfg.max_image_side === "number" && cfg.max_image_side >= 0) ? cfg.max_image_side : 1024;
-    $("curConcurrency").value = cfg.concurrency || 1;
-    $("curMaxTokens").value = Math.max(256, cfg.max_tokens || 1024);
+    curationRunPrefs.restore({
+      curPresetSelect: cfg.curation_preset || "action_pose",
+      curMinSide: cfg.curation_min_side ?? 512,
+      curRunSharpThreshold: state.curation.sharpThreshold ?? cfg.curation_sharp_threshold ?? 25,
+      curRunRecursiveCheck: $("recursiveCheck").checked,
+      curDisableReasoningCheck: Boolean(cfg.curation_disable_reasoning),
+      curExtraPrompt: cfg.curation_extra_prompt || "",
+      curMaxSide: (typeof cfg.max_image_side === "number" && cfg.max_image_side >= 0) ? cfg.max_image_side : 1024,
+      curConcurrency: cfg.concurrency || 1,
+      curMaxTokens: Math.max(256, cfg.max_tokens || 1024),
+    });
+    // Ensure preset dropdown stays valid if a saved ID no longer exists.
+    if (!$("curPresetSelect").value && state.curation.presets && state.curation.presets.length) {
+      $("curPresetSelect").value = state.curation.presets[0].id;
+    }
     renderSavedPromptsSelect();
     updateCurMetaHint();
     openModal("curationRunModal");
@@ -2326,6 +2441,7 @@ function wireCurationEvents() {
       if (state.folder && snap.csv_path) rememberCurationCsv(state.folder, snap.csv_path);
       const restored = applyMetaToForm(snap.meta);
       if (restored) {
+        curationRunPrefs.save();
         await persistCurationPrefs();
       }
       closeModal("curationRunModal");
@@ -2348,6 +2464,7 @@ function wireCurationEvents() {
     });
     $("curExportDirInput").value = state.curation.defaultExportDir || "";
     $("curBucketsOutDirInput").value = state.curation.defaultReviewDir || "";
+    curationExportPrefs.restore();
     $("curBucketsCleanAllCheck").checked = false;
     $("curExportResultBox").classList.add("hidden");
     $("curBucketsResultBox").classList.add("hidden");
@@ -3941,6 +4058,14 @@ function initPaneResizers() {
 async function init() {
   i18n.setLang(i18n.getLang());
   wireEvents();
+  curationRunPrefs.bind();
+  curationExportPrefs.bind();
+  bulkEditPrefs.bind();
+  prepPrefs.bind();
+  curationRunPrefs.restore();
+  curationExportPrefs.restore();
+  bulkEditPrefs.restore();
+  prepPrefs.restore();
   initPaneResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
