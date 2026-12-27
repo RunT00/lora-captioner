@@ -346,6 +346,7 @@ class ConfigUpdateBody(BaseModel):
     curation_disable_reasoning: Optional[bool] = None
     curation_last_csv: Optional[str] = None
     curation_saved_prompts: Optional[List[Dict[str, Any]]] = None
+    batch_saved_extra_instructions: Optional[List[Dict[str, Any]]] = None
 
 
 class CurationStartBody(BaseModel):

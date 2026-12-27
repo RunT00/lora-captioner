@@ -711,13 +711,25 @@ class CoreTests(unittest.TestCase):
                         {"id": "t1", "name": "自然光", "preset_id": "custom", "extra_prompt": "natural light"},
                         {"id": "t1", "name": "", "preset_id": "action_pose", "extra_prompt": "second prompt text"},
                         {"id": "empty", "name": "skip", "preset_id": "custom", "extra_prompt": "   "},
-                    ]
+                    ],
+                    batch_saved_extra_instructions=[
+                        {"id": "e1", "name": "Focus Lighting", "extra_instructions": "Focus on lighting and clothing."},
+                        {"id": "e1", "name": "", "extra_instructions": "Do not mention hair color or eye color."},
+                        {"id": "e_empty", "name": "skip", "extra_instructions": "   "},
+                    ],
                 )
             )
             self.assertEqual(len(saved["curation_saved_prompts"]), 2)
             self.assertEqual(saved["curation_saved_prompts"][0]["id"], "t1")
             self.assertEqual(saved["curation_saved_prompts"][1]["id"], "t1_2")
             self.assertTrue(saved["curation_saved_prompts"][1]["name"])
+            self.assertEqual(len(saved["batch_saved_extra_instructions"]), 2)
+            self.assertEqual(saved["batch_saved_extra_instructions"][0]["id"], "e1")
+            self.assertEqual(saved["batch_saved_extra_instructions"][0]["name"], "Focus Lighting")
+            self.assertEqual(saved["batch_saved_extra_instructions"][1]["id"], "e1_2")
+            self.assertTrue(saved["batch_saved_extra_instructions"][1]["name"])
+            cfg_reloaded = routes[(("GET",), "/api/config")]()
+            self.assertEqual(len(cfg_reloaded["batch_saved_extra_instructions"]), 2)
 
             routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=False))
             snap = routes[(("POST",), "/api/curation/load-csv")](

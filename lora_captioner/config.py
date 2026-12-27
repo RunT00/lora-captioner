@@ -67,6 +67,8 @@ class AppConfig:
     curation_disable_reasoning: bool = False
     curation_last_csv: str = ""
     curation_saved_prompts: List[Dict[str, str]] = field(default_factory=list)
+    # Persisted Batch Caption saved extra instructions
+    batch_saved_extra_instructions: List[Dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -114,6 +116,9 @@ class AppConfig:
         cfg.curation_disable_reasoning = bool(cfg.curation_disable_reasoning)
         cfg.curation_last_csv = str(cfg.curation_last_csv or "")
         cfg.curation_saved_prompts = normalize_saved_prompts(cfg.curation_saved_prompts)
+        cfg.batch_saved_extra_instructions = normalize_saved_extra_instructions(
+            cfg.batch_saved_extra_instructions
+        )
         return cfg
 
 
@@ -146,6 +151,38 @@ def normalize_saved_prompts(raw: Any) -> List[Dict[str, str]]:
                 "name": name[:60],
                 "preset_id": preset_id,
                 "extra_prompt": extra_prompt,
+            }
+        )
+    return result
+
+
+def normalize_saved_extra_instructions(raw: Any) -> List[Dict[str, str]]:
+    """Sanitize saved batch extra instruction templates stored in config.local.json."""
+    if not isinstance(raw, list):
+        return []
+    result: List[Dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        extra_instructions = str(item.get("extra_instructions") or "").strip()
+        if not extra_instructions:
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            name = extra_instructions.replace("\n", " ")[:16]
+        item_id = str(item.get("id") or f"extra_{idx + 1}").strip() or f"extra_{idx + 1}"
+        if item_id in seen_ids:
+            suffix = 2
+            while f"{item_id}_{suffix}" in seen_ids:
+                suffix += 1
+            item_id = f"{item_id}_{suffix}"
+        seen_ids.add(item_id)
+        result.append(
+            {
+                "id": item_id,
+                "name": name[:60],
+                "extra_instructions": extra_instructions,
             }
         )
     return result

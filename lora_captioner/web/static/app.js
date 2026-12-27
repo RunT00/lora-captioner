@@ -14,6 +14,7 @@ const state = {
   curJobTimer: null,
   activeJobKind: "caption",
   selectedPresetEditorId: "",
+  batchSavedExtraId: "",
   seenUpdatesCount: 0,
   curation: {
     loaded: false,
@@ -256,6 +257,127 @@ function restoreBatchFormPrefs() {
     $("batchOnlyMissingCheck").checked = prefs.only_missing;
   }
   syncBatchPresetFields({ keepCustomPrompt: true });
+  renderSavedBatchExtrasSelect();
+}
+
+function getSavedBatchExtras() {
+  return (state.config && Array.isArray(state.config.batch_saved_extra_instructions))
+    ? state.config.batch_saved_extra_instructions
+    : [];
+}
+
+function updateBatchExtraButtons() {
+  const sel = $("batchSavedExtraSelect");
+  const overwriteBtn = $("batchOverwriteExtraBtn");
+  const delBtn = $("batchDeleteExtraBtn");
+  if (!sel || !overwriteBtn || !delBtn) return;
+  const hasSelected = Boolean(sel.value);
+  const curText = ($("batchExtraInput") ? $("batchExtraInput").value : "").trim();
+  delBtn.disabled = !hasSelected;
+  overwriteBtn.disabled = !hasSelected || !curText;
+}
+
+function renderSavedBatchExtrasSelect(preferId = null) {
+  const sel = $("batchSavedExtraSelect");
+  if (!sel) return;
+  const items = getSavedBatchExtras();
+  sel.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = items.length ? t("batch.savedExtraCount", { n: items.length }) : t("batch.savedExtraEmpty");
+  sel.appendChild(placeholder);
+  items.forEach((it) => {
+    const opt = document.createElement("option");
+    opt.value = it.id;
+    opt.textContent = it.name;
+    sel.appendChild(opt);
+  });
+  if (preferId !== null) {
+    sel.value = (preferId && items.some((x) => x.id === preferId)) ? preferId : "";
+    state.batchSavedExtraId = sel.value;
+  } else if (state.batchSavedExtraId && items.some((x) => x.id === state.batchSavedExtraId)) {
+    sel.value = state.batchSavedExtraId;
+  } else {
+    const curText = ($("batchExtraInput") ? $("batchExtraInput").value : "").trim();
+    const matched = curText ? items.find((x) => x.extra_instructions.trim() === curText) : null;
+    sel.value = matched ? matched.id : "";
+    state.batchSavedExtraId = sel.value;
+  }
+  updateBatchExtraButtons();
+}
+
+async function saveSavedBatchExtrasList(nextList, selectId = "") {
+  const updated = await api("/api/config", {
+    method: "POST",
+    body: JSON.stringify({ batch_saved_extra_instructions: nextList }),
+  });
+  state.config = updated;
+  renderSavedBatchExtrasSelect(selectId);
+}
+
+async function saveCurrentBatchExtra() {
+  const extraText = $("batchExtraInput").value.trim();
+  if (!extraText) {
+    toast(t("toast.batchEnterExtra"), "err");
+    return;
+  }
+  const defaultName = extraText.replace(/\s+/g, " ").slice(0, 16);
+  const nameRaw = prompt(t("prompt.saveBatchExtra"), defaultName);
+  if (nameRaw === null) return;
+  const name = nameRaw.trim() || defaultName;
+  const items = getSavedBatchExtras().slice();
+  const existingIdx = items.findIndex((x) => x.name === name);
+  const newId = existingIdx >= 0 ? items[existingIdx].id : `extra_${Date.now().toString(36)}`;
+  const entry = { id: newId, name, extra_instructions: extraText };
+  if (existingIdx >= 0) items[existingIdx] = entry;
+  else items.unshift(entry);
+  try {
+    await saveSavedBatchExtrasList(items, newId);
+    toast(t(existingIdx >= 0 ? "toast.batchExtraUpdated" : "toast.batchExtraSaved", { name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function overwriteSelectedBatchExtra() {
+  const sel = $("batchSavedExtraSelect");
+  const targetId = sel.value;
+  if (!targetId) return;
+  const extraText = $("batchExtraInput").value.trim();
+  if (!extraText) {
+    toast(t("toast.batchEnterExtra"), "err");
+    return;
+  }
+  const items = getSavedBatchExtras().slice();
+  const idx = items.findIndex((x) => x.id === targetId);
+  if (idx < 0) return;
+  const found = items[idx];
+  if (extraText !== found.extra_instructions.trim()) {
+    if (!confirm(t("confirm.overwriteBatchExtra", { name: found.name }))) return;
+  }
+  items[idx] = { id: found.id, name: found.name, extra_instructions: extraText };
+  try {
+    await saveSavedBatchExtrasList(items, found.id);
+    toast(t("toast.batchExtraUpdated", { name: found.name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function deleteSelectedBatchExtra() {
+  const sel = $("batchSavedExtraSelect");
+  const targetId = sel.value;
+  if (!targetId) return;
+  const items = getSavedBatchExtras();
+  const found = items.find((x) => x.id === targetId);
+  if (!found) return;
+  if (!confirm(t("confirm.deleteBatchExtra", { name: found.name }))) return;
+  try {
+    await saveSavedBatchExtrasList(items.filter((x) => x.id !== targetId), "");
+    toast(t("toast.batchExtraDeleted", { name: found.name }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 function updateRecentFolders(list) {
@@ -952,6 +1074,22 @@ function wireEvents() {
   ["batchTriggerMode", "batchOverwriteCheck", "batchOnlyMissingCheck"].forEach((id) => {
     $(id).addEventListener("change", saveCurrentBatchFormPrefs);
   });
+  $("batchExtraInput").addEventListener("input", updateBatchExtraButtons);
+  $("batchSavedExtraSelect").addEventListener("change", () => {
+    const id = $("batchSavedExtraSelect").value;
+    state.batchSavedExtraId = id;
+    if (id) {
+      const found = getSavedBatchExtras().find((x) => x.id === id);
+      if (found) {
+        $("batchExtraInput").value = found.extra_instructions;
+        saveCurrentBatchFormPrefs();
+      }
+    }
+    updateBatchExtraButtons();
+  });
+  $("batchSaveExtraBtn").addEventListener("click", saveCurrentBatchExtra);
+  $("batchOverwriteExtraBtn").addEventListener("click", overwriteSelectedBatchExtra);
+  $("batchDeleteExtraBtn").addEventListener("click", deleteSelectedBatchExtra);
   $("batchSavePresetBtn").addEventListener("click", openPresetEditorFromBatch);
   $("batchManagePresetsBtn").addEventListener("click", openPresetManagerFromBatch);
   $("startBatchBtn").addEventListener("click", startBatchJob);
@@ -2406,6 +2544,7 @@ function rerenderForLanguage() {
     if (cur && cur.source === "custom") delBtn.textContent = t("presets.delete");
     else if (cur && cur.source === "override") delBtn.textContent = t("presets.restore");
   }
+  renderSavedBatchExtrasSelect();
   renderSavedPromptsSelect();
   updateCurMetaHint();
   if (state.config) {
@@ -3648,6 +3787,7 @@ async function init() {
     state.metadata.defaultRules = data.meta_default_rules || "";
     populatePresetSelects();
     populateCurationPresetSelect();
+    renderSavedBatchExtrasSelect();
     updateRecentFolders(data.config.recent_folders);
     const wsPrefs = loadWorkspacePrefs();
     if (typeof wsPrefs.triggerWord === "string" && wsPrefs.triggerWord) {
