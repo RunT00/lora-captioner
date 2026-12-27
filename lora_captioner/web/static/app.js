@@ -2908,7 +2908,7 @@ async function generateLoraMeta(useVlm) {
         trainer: $("metaTrainerInput").value.trim(),
         trigger_word: $("metaTriggerInput").value.trim(),
         use_vlm: useVlm,
-        max_samples: parseInt($("metaMaxSamplesInput").value, 10) || 0,
+        max_samples: Number.isNaN(parseInt($("metaMaxSamplesInput").value, 10)) ? 3 : Math.max(0, parseInt($("metaMaxSamplesInput").value, 10)),
         max_captions: Number.isNaN(parseInt($("metaMaxCapsInput").value, 10)) ? 30 : parseInt($("metaMaxCapsInput").value, 10),
         disable_reasoning: $("metaDisableReasoningCheck").checked,
         extra_instructions: $("metaExtraPromptInput").value.trim(),

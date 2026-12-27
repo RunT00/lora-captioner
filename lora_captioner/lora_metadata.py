@@ -334,7 +334,8 @@ def analyze_dataset_dirs(
 
 
 def pick_sample_images(samples_dir: Optional[Path], max_samples: int = 3) -> List[Path]:
-    if samples_dir is None or not samples_dir.is_dir() or max_samples <= 0:
+    """Select sample images from samples_dir. max_samples <= 0 selects all images."""
+    if samples_dir is None or not samples_dir.is_dir():
         return []
     subdirs = sorted(d for d in samples_dir.iterdir() if d.is_dir())
     picked: List[Path] = []
@@ -345,17 +346,19 @@ def pick_sample_images(samples_dir: Optional[Path], max_samples: int = 3) -> Lis
                 key=lambda p: (p.stat().st_mtime, p.name),
                 reverse=True,
             )
-            if imgs:
+            if max_samples <= 0:
+                picked.extend(imgs)
+            elif imgs:
                 picked.append(imgs[0])
-            if len(picked) >= max_samples:
-                break
+                if len(picked) >= max_samples:
+                    break
     else:
         imgs = sorted(
             (p for p in samples_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
             key=lambda p: (p.stat().st_mtime, p.name),
             reverse=True,
         )
-        picked = imgs[:max_samples]
+        picked = imgs if max_samples <= 0 else imgs[:max_samples]
     return picked
 
 
@@ -600,7 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-url", default=os.environ.get("VLM_API_URL", ""), help="OpenAI-compatible Vision API base URL.")
     p.add_argument("--api-key", default=os.environ.get("VLM_API_KEY", ""), help="API key (default: env VLM_API_KEY or config.local.json).")
     p.add_argument("--model", default=os.environ.get("VLM_MODEL", ""), help="Vision model ID (default: env VLM_MODEL or config.local.json).")
-    p.add_argument("--max-samples", type=int, default=3, help="Max sample images sent to VLM (default: 3).")
+    p.add_argument("--max-samples", type=int, default=3, help="Max sample images sent to VLM (default: 3; 0 = all images).")
     p.add_argument("--max-captions", type=int, default=30, help="Max dataset captions sent to VLM (default: 30; 0 = all captions).")
     p.add_argument("--timeout", type=int, default=120, help="VLM request timeout seconds (default: 120).")
     p.add_argument("--disable-reasoning", action="store_true", help="Send reasoning_effort=none & reasoning_budget_tokens=0.")

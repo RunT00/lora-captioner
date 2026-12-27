@@ -985,6 +985,21 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(checked["datasets_root"]["state"], "warn")
             self.assertEqual(checked["datasets_root"]["subdir_count"], 0)
 
+            # pick_sample_images treats max_samples=0 as all images (matching check-paths count)
+            from lora_captioner.lora_metadata import pick_sample_images
+            _make_sample_image(ws_match / "samples" / "s2.png", size=(64, 64), mode="RGB")
+            sub_s = ws_match / "samples" / "prompt_2"
+            sub_s.mkdir(parents=True)
+            _make_sample_image(sub_s / "s3.png", size=(64, 64), mode="RGB")
+            self.assertEqual(len(pick_sample_images(ws_match / "samples", max_samples=0)), 1)
+            sub_s1 = ws_match / "samples" / "prompt_1"
+            sub_s1.mkdir(parents=True)
+            _make_sample_image(sub_s1 / "s1a.png", size=(64, 64), mode="RGB")
+            _make_sample_image(sub_s1 / "s1b.png", size=(64, 64), mode="RGB")
+            self.assertEqual(len(pick_sample_images(ws_match / "samples", max_samples=0)), 3)
+            self.assertEqual(len(pick_sample_images(ws_match / "samples", max_samples=1)), 1)
+            self.assertEqual(len(pick_sample_images(ws_match / "samples", max_samples=2)), 2)
+
             matched = routes[(("POST",), "/api/lora/auto-match")](
                 LoraAutoMatchBody(
                     lora_path=str(st),
