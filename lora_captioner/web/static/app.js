@@ -14,6 +14,7 @@ const state = {
   curJobTimer: null,
   prepJobTimer: null,
   prepFaceJobTimer: null,
+  prepFaceInstallTimer: null,
   activeJobKind: "caption",
   selectedPresetEditorId: "",
   batchSavedExtraId: "",
@@ -4028,6 +4029,9 @@ function applyPrepSnapshot(snap) {
     showJobBanner(snap.face_job, "prep_face");
     startPrepFaceJobPolling();
   }
+  if (snap.face_install_job && snap.face_install_job.status === "running" && !state.prepFaceInstallTimer) {
+    startPrepFaceInstallPolling();
+  }
 }
 
 async function loadPrepState() {
@@ -4499,12 +4503,15 @@ function renderPrepFacePluginStatus() {
   const badge = $("prepFacePluginBadge");
   const hint = $("prepFaceHintText");
   const btn = $("prepRunFaceScanBtn");
+  const installRow = $("prepFaceInstallRow");
+  const installBtn = $("prepInstallFaceBtn");
   const refInfo = $("prepFaceRefInfo");
   const fb = state.prep.faceBackend;
   if (!badge) return;
   if (!fb) {
     badge.className = "prep-plugin-badge muted";
     badge.textContent = t("prep.faceChecking");
+    if (installRow) installRow.classList.add("hidden");
     return;
   }
   if (fb.available) {
@@ -4514,16 +4521,108 @@ function renderPrepFacePluginStatus() {
     badge.textContent = t("prep.faceReady", { prov });
     hint.textContent = t("prep.faceNote");
     btn.disabled = false;
+    if (installRow) installRow.classList.add("hidden");
   } else {
     badge.className = "prep-plugin-badge missing";
     badge.textContent = t("prep.faceMissing");
     hint.textContent = fb.message || t("prep.faceNote");
     btn.disabled = true;
+    if (installRow) installRow.classList.remove("hidden");
+    if (installBtn && !state.prepFaceInstallTimer) {
+      installBtn.disabled = false;
+      installBtn.textContent = t("prep.faceInstallBtn");
+    }
   }
   const refs = state.prep.faceRefPaths || [];
   refInfo.textContent = refs.length
     ? t("prep.faceRefManualInfo", { n: refs.length })
     : t("prep.faceRefAutoInfo");
+}
+
+async function startPrepFaceInstall() {
+  const fb = state.prep.faceBackend;
+  const pkgs = (fb && Array.isArray(fb.install_packages) && fb.install_packages.length)
+    ? fb.install_packages.join(", ")
+    : "insightface";
+  const py = (fb && fb.python_executable) || "python";
+  if (!window.confirm(t("prep.confirmInstallFace", { pkgs, py }))) return;
+
+  const installBtn = $("prepInstallFaceBtn");
+  const statusEl = $("prepFaceInstallStatus");
+  if (installBtn) {
+    installBtn.disabled = true;
+    installBtn.textContent = t("prep.faceInstalling");
+  }
+  if (statusEl) {
+    statusEl.textContent = t("prep.faceInstalling");
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    const res = await api("/api/prep/face/install", { method: "POST" });
+    if (res && res.already_installed && res.face_backend) {
+      state.prep.faceBackend = res.face_backend;
+      if (statusEl) statusEl.classList.add("hidden");
+      renderPrepFacePluginStatus();
+      toast(t("prep.toastFaceInstalled"));
+      return;
+    }
+    startPrepFaceInstallPolling();
+  } catch (err) {
+    if (installBtn) {
+      installBtn.disabled = false;
+      installBtn.textContent = t("prep.faceInstallBtn");
+    }
+    if (statusEl) {
+      statusEl.textContent = err.message;
+      statusEl.classList.remove("hidden");
+    }
+    toast(t("prep.toastFaceInstallFailed", { err: err.message }), "err");
+  }
+}
+
+function startPrepFaceInstallPolling() {
+  if (state.prepFaceInstallTimer) clearInterval(state.prepFaceInstallTimer);
+  const installBtn = $("prepInstallFaceBtn");
+  const statusEl = $("prepFaceInstallStatus");
+  if (installBtn) {
+    installBtn.disabled = true;
+    installBtn.textContent = t("prep.faceInstalling");
+  }
+  if (statusEl) statusEl.classList.remove("hidden");
+
+  state.prepFaceInstallTimer = setInterval(async () => {
+    try {
+      const { job, face_backend } = await api("/api/prep/face/install-job");
+      if (face_backend) state.prep.faceBackend = face_backend;
+      if (!job) {
+        clearInterval(state.prepFaceInstallTimer);
+        state.prepFaceInstallTimer = null;
+        renderPrepFacePluginStatus();
+        return;
+      }
+      if (job.status === "running") {
+        if (statusEl && job.current) statusEl.textContent = job.current;
+        return;
+      }
+      clearInterval(state.prepFaceInstallTimer);
+      state.prepFaceInstallTimer = null;
+      if (job.status === "done") {
+        if (statusEl) statusEl.classList.add("hidden");
+        renderPrepFacePluginStatus();
+        toast(t("prep.toastFaceInstalled"));
+      } else {
+        const err = job.last_error || job.current || "error";
+        if (statusEl) {
+          statusEl.textContent = err;
+          statusEl.classList.remove("hidden");
+        }
+        renderPrepFacePluginStatus();
+        toast(t("prep.toastFaceInstallFailed", { err: err.slice(0, 120) }), "err");
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, 1000);
 }
 
 async function startPrepFaceScan() {
@@ -4641,6 +4740,7 @@ function wirePrepEvents() {
   $("prepTopExportBtn").addEventListener("click", () => runPrepExport(false));
   $("prepRunScanBtn").addEventListener("click", startPrepScan);
   $("prepRunFaceScanBtn").addEventListener("click", startPrepFaceScan);
+  $("prepInstallFaceBtn").addEventListener("click", startPrepFaceInstall);
   $("prepClearFaceRefBtn").addEventListener("click", () => updatePrepFaceReference([], "clear"));
   $("prepApplySampleBtn").addEventListener("click", applyPrepSampling);
   $("prepExportBtn").addEventListener("click", () => runPrepExport(false));

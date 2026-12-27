@@ -73,7 +73,12 @@ from ..text_utils import (
 )
 from ..vlm_client import list_models
 from .. import lora_metadata as lora_meta
-from ..face_filter import DEFAULT_FACE_MODEL, probe_face_backend, run_face_scan
+from ..face_filter import (
+    DEFAULT_FACE_MODEL,
+    install_missing_face_packages,
+    probe_face_backend,
+    run_face_scan,
+)
 from ..prep import (
     PrepExportOptions,
     PrepItem,
@@ -274,6 +279,7 @@ class WorkspaceState:
         self.prep_scan_options: PrepScanOptions = PrepScanOptions()
         self.prep_sample_options: PrepSampleOptions = PrepSampleOptions()
         self.prep_face_job: Optional[JobState] = None
+        self.prep_face_install_job: Optional[JobState] = None
         self.prep_face_ref_paths: List[str] = []
         if initial_folder:
             p = Path(initial_folder).expanduser().resolve()
@@ -1073,6 +1079,7 @@ def create_app(
             ref_paths = list(state.prep_face_ref_paths)
             job_dict = state.prep_job.to_dict() if state.prep_job else None
             face_job_dict = state.prep_face_job.to_dict() if state.prep_face_job else None
+            face_install_dict = state.prep_face_install_job.to_dict() if state.prep_face_install_job else None
         snap = build_prep_snapshot(
             root=root,
             items=items,
@@ -1085,6 +1092,7 @@ def create_app(
         snap["default_dupes_dir"] = str(root.parent / f"{root.name}_dupes")
         snap["job"] = job_dict
         snap["face_job"] = face_job_dict
+        snap["face_install_job"] = face_install_dict
         return snap
 
     @app.get("/api/prep/state")
@@ -1338,6 +1346,53 @@ def create_app(
     @app.get("/api/prep/face/status")
     def api_prep_face_status(model_name: str = Query(default=DEFAULT_FACE_MODEL)) -> Dict[str, Any]:
         return probe_face_backend(model_name)
+
+    @app.post("/api/prep/face/install")
+    def api_prep_face_install() -> Dict[str, Any]:
+        backend = probe_face_backend()
+        if backend["available"]:
+            return {"status": "done", "already_installed": True, "face_backend": backend}
+        with state.lock:
+            if state.prep_face_install_job and state.prep_face_install_job.status == "running":
+                return state.prep_face_install_job.to_dict()
+            job = JobState(
+                job_id=uuid.uuid4().hex[:12],
+                folder="",
+                total=max(1, len(backend.get("missing") or [])),
+            )
+            state.prep_face_install_job = job
+
+        missing_snapshot = list(backend.get("missing") or [])
+
+        def _worker() -> None:
+            def _on_log(line: str) -> None:
+                with state.lock:
+                    job.current = line[:200]
+                    job.recent_updates.append({"line": line[:240]})
+
+            ok, output_tail, refreshed = install_missing_face_packages(
+                missing=missing_snapshot,
+                log_cb=_on_log,
+            )
+            with state.lock:
+                job.completed = job.total if ok else job.completed
+                job.done = job.total if ok else 0
+                job.failed = 0 if ok else 1
+                job.status = "done" if ok else "error"
+                if not ok:
+                    job.last_error = output_tail[-500:] if output_tail else "install failed"
+                else:
+                    job.current = tr("Face plugin installed and reloaded.", "扫脸插件安装完成并已重新加载。")
+                job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/prep/face/install-job")
+    def api_prep_face_install_job() -> Dict[str, Any]:
+        with state.lock:
+            job_dict = state.prep_face_install_job.to_dict() if state.prep_face_install_job else None
+        return {"job": job_dict, "face_backend": probe_face_backend()}
 
     @app.post("/api/prep/face/scan")
     def api_prep_face_scan(body: PrepFaceScanBody) -> Dict[str, Any]:

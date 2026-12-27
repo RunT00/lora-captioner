@@ -16,6 +16,7 @@ from lora_captioner.face_filter import (
     compute_centroid_embedding,
     cosine_similarity,
     estimate_framing_and_angle,
+    install_missing_face_packages,
     probe_face_backend,
     run_face_scan,
 )
@@ -67,6 +68,39 @@ class FaceFilterCoreTests(unittest.TestCase):
         self.assertFalse(status["available"])
         self.assertIn("insightface", status["missing"])
         self.assertIn(".[face]", status["install_hint"])
+
+    def test_install_missing_only_installs_allowlisted_packages(self) -> None:
+        class _FakeProc:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                self.stdout = iter(["Successfully installed insightface\n"])
+
+            def wait(self):
+                return 0
+
+        captured = {}
+
+        def _fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return _FakeProc(cmd, **kwargs)
+
+        with (
+            patch(
+                "lora_captioner.face_filter.probe_face_backend",
+                side_effect=[
+                    {"available": False, "missing": ["insightface", "not_allowed"], "providers": [], "model_name": "buffalo_l", "install_hint": "", "message": ""},
+                    {"available": True, "missing": [], "providers": ["CPUExecutionProvider"], "model_name": "buffalo_l", "install_hint": "", "message": ""},
+                ],
+            ),
+            patch("lora_captioner.face_filter.subprocess.Popen", side_effect=_fake_popen),
+        ):
+            ok, tail, refreshed = install_missing_face_packages(missing=["insightface", "not_allowed"])
+
+        self.assertTrue(ok)
+        self.assertTrue(refreshed["available"])
+        self.assertIn("insightface>=0.7.3", captured["cmd"])
+        self.assertNotIn("not_allowed", captured["cmd"])
+        self.assertIn("Successfully installed", tail)
 
     def test_sampling_filters_and_manifest_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,6 +244,31 @@ class FaceFilterApiTests(unittest.TestCase):
 
             relaxed = routes[(("POST",), "/api/prep/sample")](PrepSampleBody(drop_no_face=False))
             self.assertEqual(relaxed["counts"]["keep"], 2)
+
+            # Verify one-click install endpoint runs and reports refreshed status
+            with (
+                patch(
+                    "lora_captioner.web.app.probe_face_backend",
+                    side_effect=[
+                        {"available": False, "missing": ["insightface"], "install_packages": ["insightface>=0.7.3"], "providers": [], "model_name": "buffalo_l", "install_hint": "", "python_executable": "python", "message": "missing"},
+                        {"available": True, "missing": [], "install_packages": [], "providers": ["CPUExecutionProvider"], "model_name": "buffalo_l", "install_hint": "", "python_executable": "python", "message": ""},
+                    ],
+                ),
+                patch(
+                    "lora_captioner.web.app.install_missing_face_packages",
+                    return_value=(True, "ok", {"available": True, "missing": [], "providers": ["CPUExecutionProvider"]}),
+                ),
+            ):
+                started = routes[(("POST",), "/api/prep/face/install")]()
+                self.assertIn(started["status"], ("running", "done"))
+                deadline = time.time() + 5.0
+                while time.time() < deadline:
+                    ij = routes[(("GET",), "/api/prep/face/install-job")]()
+                    if ij["job"] and ij["job"]["status"] != "running":
+                        self.assertEqual(ij["job"]["status"], "done")
+                        self.assertTrue(ij["face_backend"]["available"])
+                        break
+                    time.sleep(0.05)
 
 
 if __name__ == "__main__":

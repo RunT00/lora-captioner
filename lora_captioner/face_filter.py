@@ -7,8 +7,11 @@ Install optional dependencies when enabling face screening:
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import math
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +25,11 @@ Image.MAX_IMAGE_PIXELS = None
 
 DEFAULT_FACE_MODEL = "buffalo_l"
 REQUIRED_MODULES = ("numpy", "onnxruntime", "insightface")
+INSTALL_SPECS = {
+    "numpy": "numpy>=1.24.0",
+    "onnxruntime": "onnxruntime>=1.16.0",
+    "insightface": "insightface>=0.7.3",
+}
 INSTALL_HINT = 'pip install -e ".[face]"'
 
 
@@ -70,21 +78,77 @@ def probe_face_backend(model_name: str = DEFAULT_FACE_MODEL) -> Dict[str, Any]:
             providers = []
 
     available = len(missing) == 0
+    install_packages = [INSTALL_SPECS.get(m, m) for m in missing]
     return {
         "available": available,
         "missing": missing,
+        "install_packages": install_packages,
         "providers": providers,
         "model_name": model_name or DEFAULT_FACE_MODEL,
         "install_hint": INSTALL_HINT,
+        "python_executable": sys.executable,
         "message": (
             ""
             if available
             else tr(
-                f"Optional face plugin not installed (missing: {', '.join(missing)}). Run: {INSTALL_HINT}",
-                f"尚未安装可选扫脸插件（缺少: {', '.join(missing)}）。可执行: {INSTALL_HINT}",
+                f"Optional face plugin not installed (missing: {', '.join(missing)}). Click Install below or run: {INSTALL_HINT}",
+                f"尚未安装可选扫脸插件（缺少: {', '.join(missing)}）。可点击下方「一键安装」，或手动执行: {INSTALL_HINT}",
             )
         ),
     }
+
+
+def install_missing_face_packages(
+    missing: Optional[Sequence[str]] = None,
+    log_cb: Optional[Callable[[str], None]] = None,
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """Install only missing optional face-plugin packages into the current Python interpreter.
+
+    Avoids upgrading already-installed numpy/onnxruntime-gpu wheels.
+    Returns (ok, output_tail, refreshed_backend_status).
+    """
+    status = probe_face_backend()
+    pkgs_missing = list(missing) if missing is not None else list(status["missing"])
+    # Restrict strictly to allow-listed module names
+    safe_missing = [m for m in pkgs_missing if m in INSTALL_SPECS]
+    if not safe_missing:
+        importlib.invalidate_caches()
+        return True, "", probe_face_backend()
+
+    specs = [INSTALL_SPECS[m] for m in safe_missing]
+    cmd = [sys.executable, "-m", "pip", "install", "--no-input", *specs]
+    if log_cb:
+        log_cb("Running: " + " ".join(cmd))
+
+    lines: List[str] = []
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.rstrip()
+            if line:
+                lines.append(line)
+                if log_cb:
+                    log_cb(line)
+        rc = proc.wait()
+    except Exception as exc:
+        err_msg = str(exc)
+        return False, err_msg, probe_face_backend()
+
+    importlib.invalidate_caches()
+    refreshed = probe_face_backend()
+    tail = "\n".join(lines[-20:])
+    if rc == 0 and refreshed["available"]:
+        return True, tail, refreshed
+    return False, tail or f"pip exited with code {rc}", refreshed
 
 
 def estimate_framing_and_angle(

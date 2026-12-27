@@ -152,6 +152,10 @@
             <span id="prepFacePluginBadge" class="prep-plugin-badge muted" data-i18n="prep.faceChecking">探测中</span>
           </div>
           <p id="prepFaceHintText" class="muted prep-note" data-i18n="prep.faceNote">基于 InsightFace / ArcFace 自动识别无脸背影、多人合照、非本人脸及头部朝向角（未安装不影响其他功能）。</p>
+          <div id="prepFaceInstallRow" class="row-gap hidden">
+            <button id="prepInstallFaceBtn" class="btn btn-accent flex-1" data-i18n="prep.faceInstallBtn">一键安装缺少的插件</button>
+          </div>
+          <div id="prepFaceInstallStatus" class="muted prep-note mono hidden" style="word-break:break-all;"></div>
           <div class="row-gap">
             <label class="inline-check"><input id="prepDropNoFaceCheck" type="checkbox" checked /><span data-i18n="prep.dropNoFace">剔除无脸</span></label>
             <label class="inline-check"><input id="prepDropMultiFaceCheck" type="checkbox" checked /><span data-i18n="prep.dropMultiFace">剔除多人</span></label>
@@ -259,7 +263,7 @@
         </section>
 
         <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secMoveDupes">5. 移动重复样本（复用 dedupe_images.py）</div>
+          <div class="prep-card-title" data-i18n="prep.secMoveDupes">5. 移动重复样本</div>
           <p class="muted prep-note" data-i18n="prep.moveDupesNote">将当前标记为重复的原图剪切移动到隔离目录（保留相对路径与同名防撞，并生成 dedupe_move_report.csv）。操作前会二次确认。</p>
           <label class="field">
             <span data-i18n="prep.moveDupesDir">隔离目录</span>
