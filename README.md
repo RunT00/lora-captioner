@@ -137,6 +137,7 @@ lora_captioner/
 ├── text_utils.py    # Output cleanup, trigger enforcement, atomic writes, QC, bulk edits
 ├── engine.py        # Stateless batch captioning engine
 ├── curation.py      # Built-in sharpness/VLM QC engine, bucketing, triage, CSV/meta I/O, export
+├── lora_metadata.py # Trainer-agnostic safetensors metadata inspector, VLM summarizer & atomic writer
 ├── i18n.py          # Request-scoped bilingual backend message helper (en / zh-CN)
 ├── cli.py           # CLI entry point
 └── web/             # FastAPI backend + vanilla HTML/CSS/JS workbench (i18n.js for zh-CN/en)

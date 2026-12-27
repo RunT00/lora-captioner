@@ -72,7 +72,7 @@ from ..text_utils import (
     write_caption_atomic,
 )
 from ..vlm_client import list_models
-from scripts import auto_lora_metadata as lora_meta
+from .. import lora_metadata as lora_meta
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PROTECTED_SAFETENSORS_META_KEYS = frozenset(

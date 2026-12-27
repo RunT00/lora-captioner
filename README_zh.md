@@ -137,6 +137,7 @@ lora_captioner/
 ├── text_utils.py    # 输出清洗、Trigger 硬拼接、原子写 .txt、质检与批量编辑
 ├── engine.py        # 无状态批量打标引擎
 ├── curation.py      # 内置锐度/VLM 质检引擎、分桶、标记、CSV/meta 读写与导出
+├── lora_metadata.py # 通用 safetensors metadata 解析、VLM 总结与原子写入器
 ├── i18n.py          # 请求级双语后端提示辅助（en / zh-CN）
 ├── cli.py           # CLI 入口
 └── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 工作台（含 i18n.js 中英双语）
