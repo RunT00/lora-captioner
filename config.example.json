@@ -7,7 +7,7 @@
   "image_format": "JPEG",
   "jpeg_quality": 90,
   "temperature": 0.2,
-  "max_tokens": 512,
+  "max_tokens": 2048,
   "concurrency": 1,
   "retries": 2,
   "default_preset": "krea2_character",

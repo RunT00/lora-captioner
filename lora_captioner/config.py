@@ -51,7 +51,7 @@ class AppConfig:
     image_format: str = "JPEG"  # JPEG or PNG
     jpeg_quality: int = 90
     temperature: float = 0.2
-    max_tokens: int = 512
+    max_tokens: int = 2048
     concurrency: int = 1
     retries: int = 2
     default_preset: str = "krea2_character"
@@ -98,7 +98,7 @@ class AppConfig:
         cfg.image_format = "PNG" if fmt == "PNG" else "JPEG"
         cfg.jpeg_quality = min(100, max(30, int(cfg.jpeg_quality or 90)))
         cfg.temperature = float(cfg.temperature if cfg.temperature is not None else 0.2)
-        cfg.max_tokens = max(32, int(cfg.max_tokens or 512))
+        cfg.max_tokens = max(32, int(cfg.max_tokens or 2048))
         cfg.concurrency = max(1, min(16, int(cfg.concurrency or 1)))
         cfg.retries = max(0, min(5, int(cfg.retries or 0)))
         if cfg.trigger_mode not in ("prefix", "placeholder", "none"):

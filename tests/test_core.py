@@ -276,7 +276,7 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(last_payload["temperature"], 0.0)
                 self.assertEqual(last_payload["max_tokens"], 768)
                 cfg_after = routes[(("GET",), "/api/config")]()
-                self.assertEqual(cfg_after["max_tokens"], 512)
+                self.assertEqual(cfg_after["max_tokens"], 2048)
                 self.assertEqual(cfg_after["temperature"], 0.2)
 
     def test_curation_metrics_resume_matrix_and_export(self) -> None:
