@@ -1156,8 +1156,46 @@
     },
   };
 
-  // Optional localized display names/descriptions for built-in caption presets
+  // Localized display names/descriptions for built-in caption presets
   const CAPTION_PRESET_I18N = {
+    "zh-CN": {
+      krea2_action: {
+        name: "Krea 2 · 动作 / 姿势（自然语言）",
+        description: "适用于 Krea 2 动作/姿势 LoRA：详尽写出外貌、服装、景别、角度、环境与光线，把核心动作留给触发词吸收。",
+      },
+      krea2_character: {
+        name: "Krea 2 · 人物 / 角色（自然语言）",
+        description: "适用于 Krea 2 角色 LoRA：描述服装、姿势、表情、场景与光线，将固定身份特征留给触发词。",
+      },
+      krea2_style: {
+        name: "Krea 2 · 画风 / 风格（自然语言）",
+        description: "适用于 Krea 2 画风 LoRA：描述画面内容、构图与光线，避免写死整体画风词。",
+      },
+      krea2_object: {
+        name: "Krea 2 · 物体 / 概念（自然语言）",
+        description: "适用于 Krea 2 物体/道具 LoRA：突出角度、摆放位置、周围环境与打光。",
+      },
+      moss_action: {
+        name: "MOSS-Image · 动作 / 姿势（自然语言）",
+        description: "适用于 MOSS-Image 动作 LoRA（Qwen 编码器）：详尽客观写清景别、角度、外貌、服装、场景、光线，并保留可见文字原文。",
+      },
+      moss_character: {
+        name: "MOSS-Image · 人物 / 角色（自然语言）",
+        description: "适用于 MOSS-Image 角色 LoRA（Qwen 编码器）：连贯自然语言段落，引号原样保留画面可见文字。",
+      },
+      moss_style: {
+        name: "MOSS-Image · 画风 / 版式（自然语言）",
+        description: "适用于 MOSS-Image 画风/设计 LoRA：准确描述内容与版式、原样保留可见文字，避免泛风格词。",
+      },
+      moss_detailed: {
+        name: "MOSS-Image · 详尽通用（自然语言）",
+        description: "适用于 MOSS-Image 通用微调：完整客观描述主体、姿势、材质、场景、光线与文字。",
+      },
+      general_natural: {
+        name: "通用 · 精简自然语言",
+        description: "适用于通用自然语言底模的 2–3 句精简客观描述。",
+      },
+    },
     en: {
       krea2_action: {
         name: "Krea 2 · Action / Pose (natural)",
@@ -1198,8 +1236,30 @@
     },
   };
 
-  // Optional localized display names/descriptions for built-in curation presets
+  // Localized display names/descriptions for built-in curation presets
   const CURATION_PRESET_I18N = {
+    "zh-CN": {
+      action_pose: {
+        name: "动作 / 姿势清晰度",
+        description: "适用于动作/姿势 LoRA：判定目标动作是否清晰无遮挡，并统计景别与角度多样性。",
+      },
+      character_portrait: {
+        name: "人物 / 角色主体",
+        description: "适用于角色 LoRA：检查面部/主体清晰度、自然光线与是否严重遮挡。",
+      },
+      style_aesthetic: {
+        name: "画风 / 光影 / 构图",
+        description: "适用于画风、氛围或光影 LoRA：检查风格一致性、光线与构图质量。",
+      },
+      object_product: {
+        name: "物体 / 服装 / 道具",
+        description: "适用于物体、服装或道具 LoRA：检查形状完整性、细节与材质清晰度。",
+      },
+      custom: {
+        name: "自定义筛选标准",
+        description: "完全按你在「额外筛选标准」中填写的目标自由判定 target_match 与 target_score。",
+      },
+    },
     en: {
       action_pose: {
         name: "Action / Pose Clarity",
