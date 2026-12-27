@@ -13,6 +13,7 @@ const state = {
   jobTimer: null,
   curJobTimer: null,
   prepJobTimer: null,
+  prepFaceJobTimer: null,
   activeJobKind: "caption",
   selectedPresetEditorId: "",
   batchSavedExtraId: "",
@@ -32,8 +33,10 @@ const state = {
     dirQuotas: {},
     defaultExportDir: "",
     lastExportDir: "",
+    faceRefPaths: [],
+    faceBackend: null,
     scanOptions: { dhash_threshold: 6, exact_only: false },
-    sampleOptions: { target_total: 0, default_dir_cap: 0, landscape_ratio_pct: 0, drop_blur_pct: 0, strategy: "fps" },
+    sampleOptions: { target_total: 0, default_dir_cap: 0, landscape_ratio_pct: 0, drop_blur_pct: 0, strategy: "fps", drop_no_face: true, drop_multi_face: true, min_face_sim: 0, min_face_area_pct: 0, max_abs_yaw: 0 },
   },
   curation: {
     loaded: false,
@@ -1126,7 +1129,9 @@ function wireEvents() {
   $("cancelJobBtn").addEventListener("click", async () => {
     const endpoint = state.activeJobKind === "curation"
       ? "/api/curation/cancel"
-      : (state.activeJobKind === "prep" ? "/api/prep/cancel" : "/api/jobs/cancel");
+      : (state.activeJobKind === "prep"
+        ? "/api/prep/cancel"
+        : (state.activeJobKind === "prep_face" ? "/api/prep/face/cancel" : "/api/jobs/cancel"));
     await api(endpoint, { method: "POST" });
     toast(t("toast.cancelSent"));
   });
@@ -3903,6 +3908,11 @@ async function init() {
       showJobBanner(data.prep_job);
       startPrepJobPolling();
     }
+    if (data.prep_face_job && data.prep_face_job.status === "running") {
+      state.activeJobKind = "prep_face";
+      showJobBanner(data.prep_face_job);
+      startPrepFaceJobPolling();
+    }
   } catch (err) {
     toast(t("err.initFailed", { msg: err.message }), "err");
   }
@@ -3913,6 +3923,13 @@ async function init() {
 function prepBadgeInfo(item) {
   if (!item) return { cls: "", label: "" };
   if (item.error || item.status === "error") return { cls: "skip", label: t("prep.badgeError") };
+  if (item.status === "face_filtered") {
+    if (item.face_flag === "no_face") return { cls: "face-bad", label: t("prep.badgeNoFace") };
+    if (item.face_flag === "multi_face") return { cls: "face-bad", label: t("prep.badgeMultiFace", { n: item.significant_face_count || item.face_count || 2 }) };
+    if (item.face_flag === "low_sim") return { cls: "face-bad", label: t("prep.badgeLowSim", { sim: (item.face_sim ?? 0).toFixed(2) }) };
+    if (item.face_flag === "small_face") return { cls: "face-bad", label: t("prep.badgeSmallFace") };
+    if (item.face_flag === "high_yaw") return { cls: "face-bad", label: t("prep.badgeHighYaw") };
+  }
   if (item.status === "keep") return { cls: "keep", label: t("prep.badgeKeep") };
   if (item.status === "dup") {
     if (item.dup_kind === "exact") return { cls: "dup_exact", label: t("prep.badgeDupExact") };
@@ -3939,6 +3956,8 @@ function applyPrepSnapshot(snap) {
   p.clusters = snap.clusters || [];
   p.counts = snap.counts || {};
   p.defaultExportDir = snap.default_export_dir || "";
+  p.faceRefPaths = Array.isArray(snap.face_ref_paths) ? snap.face_ref_paths : [];
+  if (snap.face_backend) p.faceBackend = snap.face_backend;
   if (snap.scan_options) {
     p.scanOptions = snap.scan_options;
     $("prepDhashThreshold").value = snap.scan_options.dhash_threshold ?? 6;
@@ -3955,6 +3974,11 @@ function applyPrepSnapshot(snap) {
     $("prepLandscapeRatio").value = snap.sample_options.landscape_ratio_pct ?? 0;
     $("prepDropBlurPct").value = snap.sample_options.drop_blur_pct ?? 0;
     $("prepStrategySelect").value = snap.sample_options.strategy || "fps";
+    $("prepDropNoFaceCheck").checked = Boolean(snap.sample_options.drop_no_face);
+    $("prepDropMultiFaceCheck").checked = Boolean(snap.sample_options.drop_multi_face);
+    $("prepMinFaceSim").value = snap.sample_options.min_face_sim ?? 0;
+    $("prepMinFaceAreaPct").value = snap.sample_options.min_face_area_pct ?? 0;
+    $("prepMaxAbsYaw").value = snap.sample_options.max_abs_yaw ?? 0;
   }
   if (!$("prepExportDirInput").value.trim() && p.defaultExportDir) {
     $("prepExportDirInput").value = p.defaultExportDir;
@@ -3971,6 +3995,11 @@ function applyPrepSnapshot(snap) {
     state.activeJobKind = "prep";
     showJobBanner(snap.job);
     startPrepJobPolling();
+  }
+  if (snap.face_job && snap.face_job.status === "running" && !state.prepFaceJobTimer) {
+    state.activeJobKind = "prep_face";
+    showJobBanner(snap.face_job);
+    startPrepFaceJobPolling();
   }
 }
 
@@ -3990,7 +4019,9 @@ function renderPrepAll() {
   $("prepCountClusters").textContent = c.clusters || 0;
   $("prepCountKeep").textContent = c.keep || 0;
   $("prepCountDup").textContent = c.dup_total || 0;
+  $("prepCountFace").textContent = c.face_filtered || 0;
   $("prepCountAll").textContent = c.total || 0;
+  renderPrepFacePluginStatus();
   if (!p.scanned) {
     $("prepSummaryStrip").textContent = t("prep.emptySummary");
   } else {
@@ -4126,6 +4157,7 @@ function renderPrepSideList() {
   const filtered = p.items.filter((it) => {
     if (p.filter === "keep" && it.status !== "keep") return false;
     if (p.filter === "dup" && it.status !== "dup") return false;
+    if (p.filter === "face" && it.status !== "face_filtered") return false;
     if (q && !it.rel_path.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -4173,6 +4205,7 @@ function renderPrepStage() {
   const singleEl = $("prepSingleView");
   const keepBtn = $("prepKeepBtn");
   const skipBtn = $("prepSkipBtn");
+  const faceRefBtn = $("prepFaceRefBtn");
   const promoteBtn = $("prepPromoteBtn");
   const clearBtn = $("prepClearBtn");
 
@@ -4181,6 +4214,7 @@ function renderPrepStage() {
   singleEl.classList.add("hidden");
   keepBtn.classList.add("hidden");
   skipBtn.classList.add("hidden");
+  faceRefBtn.classList.add("hidden");
   promoteBtn.classList.add("hidden");
   clearBtn.classList.add("hidden");
 
@@ -4277,12 +4311,23 @@ function renderPrepStage() {
     return;
   }
   const mb = (it.size_bytes / (1024 * 1024)).toFixed(2);
+  let faceMeta = "";
+  if (it.face_scanned) {
+    const simStr = it.face_sim !== null && it.face_sim !== undefined ? ` sim ${Number(it.face_sim).toFixed(2)}` : "";
+    const poseStr = it.face_est_angle ? ` · ${it.face_est_angle}` : "";
+    const frameStr = it.face_est_framing ? `/${it.face_est_framing}` : "";
+    faceMeta = ` · faces:${it.face_count}${simStr}${poseStr}${frameStr}`;
+  }
   $("prepStageTitle").textContent = it.rel_path;
-  $("prepStageMeta").textContent = `${it.width}×${it.height} · ${mb}MB · sharp ${it.sharpness} · ${prepBadgeInfo(it).label}`;
+  $("prepStageMeta").textContent = `${it.width}×${it.height} · ${mb}MB · sharp ${it.sharpness}${faceMeta} · ${prepBadgeInfo(it).label}`;
   $("prepPreviewImg").src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
   singleEl.classList.remove("hidden");
   keepBtn.classList.remove("hidden");
   skipBtn.classList.remove("hidden");
+  if (it.face_scanned && it.face_count > 0) {
+    faceRefBtn.textContent = it.is_face_ref ? t("prep.faceRemoveRef") : t("prep.faceSetRef");
+    faceRefBtn.classList.remove("hidden");
+  }
   if (it.cluster_id && !it.is_cluster_primary) promoteBtn.classList.remove("hidden");
   if (it.manual_override) clearBtn.classList.remove("hidden");
 }
@@ -4360,6 +4405,11 @@ async function applyPrepSampling() {
         strategy: $("prepStrategySelect").value || "fps",
         excluded_dirs: state.prep.excludedDirs,
         dir_quotas: state.prep.dirQuotas,
+        drop_no_face: $("prepDropNoFaceCheck").checked,
+        drop_multi_face: $("prepDropMultiFaceCheck").checked,
+        min_face_sim: Math.max(0, Math.min(1, parseFloat($("prepMinFaceSim").value) || 0)),
+        min_face_area_pct: Math.max(0, Math.min(100, parseFloat($("prepMinFaceAreaPct").value) || 0)),
+        max_abs_yaw: Math.max(0, Math.min(180, parseFloat($("prepMaxAbsYaw").value) || 0)),
       }),
     });
     applyPrepSnapshot(snap);
@@ -4419,11 +4469,112 @@ async function runPrepExport(overwrite = false) {
   }
 }
 
+function renderPrepFacePluginStatus() {
+  const badge = $("prepFacePluginBadge");
+  const hint = $("prepFaceHintText");
+  const btn = $("prepRunFaceScanBtn");
+  const refInfo = $("prepFaceRefInfo");
+  const fb = state.prep.faceBackend;
+  if (!badge) return;
+  if (!fb) {
+    badge.className = "prep-plugin-badge muted";
+    badge.textContent = t("prep.faceChecking");
+    return;
+  }
+  if (fb.available) {
+    const prov = (fb.providers || []).some((x) => x.includes("CUDA")) ? "CUDA"
+      : ((fb.providers || []).some((x) => x.includes("Dml")) ? "DML" : "CPU");
+    badge.className = "prep-plugin-badge ok";
+    badge.textContent = t("prep.faceReady", { prov });
+    hint.textContent = t("prep.faceNote");
+    btn.disabled = false;
+  } else {
+    badge.className = "prep-plugin-badge missing";
+    badge.textContent = t("prep.faceMissing");
+    hint.textContent = fb.message || t("prep.faceNote");
+    btn.disabled = true;
+  }
+  const refs = state.prep.faceRefPaths || [];
+  refInfo.textContent = refs.length
+    ? t("prep.faceRefManualInfo", { n: refs.length })
+    : t("prep.faceRefAutoInfo");
+}
+
+async function startPrepFaceScan() {
+  if (!state.prep.scanned) {
+    toast(t("prep.faceScanFirst"), "err");
+    return;
+  }
+  try {
+    const job = await api("/api/prep/face/scan", {
+      method: "POST",
+      body: JSON.stringify({
+        min_det_score: Math.max(0.1, Math.min(0.99, parseFloat($("prepMinDetScore").value) || 0.5)),
+        only_unscanned: $("prepFaceOnlyUnscannedCheck").checked,
+        drop_no_face: $("prepDropNoFaceCheck").checked,
+        drop_multi_face: $("prepDropMultiFaceCheck").checked,
+        min_face_sim: Math.max(0, Math.min(1, parseFloat($("prepMinFaceSim").value) || 0)),
+        min_face_area_pct: Math.max(0, Math.min(100, parseFloat($("prepMinFaceAreaPct").value) || 0)),
+        max_abs_yaw: Math.max(0, Math.min(180, parseFloat($("prepMaxAbsYaw").value) || 0)),
+      }),
+    });
+    state.activeJobKind = "prep_face";
+    showJobBanner(job);
+    startPrepFaceJobPolling();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function startPrepFaceJobPolling() {
+  if (state.prepFaceJobTimer) clearInterval(state.prepFaceJobTimer);
+  state.activeJobKind = "prep_face";
+  state.prepFaceJobTimer = setInterval(async () => {
+    try {
+      const { job } = await api("/api/prep/face/job");
+      showJobBanner(job);
+      if (!job) {
+        clearInterval(state.prepFaceJobTimer);
+        state.prepFaceJobTimer = null;
+        return;
+      }
+      if (job.status !== "running") {
+        clearInterval(state.prepFaceJobTimer);
+        state.prepFaceJobTimer = null;
+        await loadPrepState();
+        if (job.status === "done") {
+          const c = state.prep.counts || {};
+          toast(t("prep.toastFaceDone", { scanned: c.face_scanned || 0, keep: c.keep || 0 }));
+        } else {
+          toast(t("prep.toastScanStatus", { status: t(`job.status.${job.status}`) }), job.status === "error" ? "err" : "ok");
+        }
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, 1000);
+}
+
+async function updatePrepFaceReference(relPaths, mode) {
+  try {
+    const snap = await api("/api/prep/face/reference", {
+      method: "POST",
+      body: JSON.stringify({ rel_paths: relPaths, mode }),
+    });
+    applyPrepSnapshot(snap);
+    toast(t("prep.toastFaceRefUpdated"));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
 function wirePrepEvents() {
   $("modePrepBtn").addEventListener("click", () => setMode("prep"));
   $("prepTopScanBtn").addEventListener("click", startPrepScan);
   $("prepTopExportBtn").addEventListener("click", () => runPrepExport(false));
   $("prepRunScanBtn").addEventListener("click", startPrepScan);
+  $("prepRunFaceScanBtn").addEventListener("click", startPrepFaceScan);
+  $("prepClearFaceRefBtn").addEventListener("click", () => updatePrepFaceReference([], "clear"));
   $("prepApplySampleBtn").addEventListener("click", applyPrepSampling);
   $("prepExportBtn").addEventListener("click", () => runPrepExport(false));
 
@@ -4477,6 +4628,12 @@ function wirePrepEvents() {
   });
   $("prepClearBtn").addEventListener("click", () => {
     if (state.prep.selectedPath) sendPrepDecision([state.prep.selectedPath], "clear");
+  });
+  $("prepFaceRefBtn").addEventListener("click", () => {
+    const rel = state.prep.selectedPath;
+    if (!rel) return;
+    const isRef = state.prep.faceRefPaths.includes(rel);
+    updatePrepFaceReference([rel], isRef ? "remove" : "add");
   });
 }
 

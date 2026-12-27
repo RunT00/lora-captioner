@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageOps
 
+from .face_filter import compute_centroid_embedding, cosine_similarity, probe_face_backend
 from .i18n import tr
 from .image_utils import resolve_safe_path
 
@@ -161,10 +162,25 @@ class PrepItem:
     dup_kind: str = "unique"  # unique | exact | near
     hamming_to_keep: int = 0
     is_cluster_primary: bool = False
-    # Decision status: keep | dup | sampled_out | excluded_dir | manual_skip | error
+    # Decision status: keep | dup | face_filtered | sampled_out | excluded_dir | manual_skip | error
     status: str = "keep"
     manual_override: str = ""  # "" | "keep" | "skip"
     error: str = ""
+    # Optional face-screening metadata (populated only when user runs the face plugin)
+    face_scanned: bool = False
+    face_count: int = 0
+    significant_face_count: int = 0
+    face_area_ratio: float = 0.0
+    face_det_score: float = 0.0
+    face_yaw: float = 0.0
+    face_pitch: float = 0.0
+    face_est_framing: str = ""
+    face_est_angle: str = ""
+    face_sim: Optional[float] = None
+    face_embedding: Optional[List[float]] = None
+    face_flag: str = ""  # "" | ok | no_face | multi_face | low_sim | small_face | high_yaw | error
+    face_error: str = ""
+    is_face_ref: bool = False
 
     @property
     def area(self) -> int:
@@ -191,6 +207,19 @@ class PrepItem:
             "status": self.status,
             "manual_override": self.manual_override,
             "error": self.error,
+            "face_scanned": self.face_scanned,
+            "face_count": self.face_count,
+            "significant_face_count": self.significant_face_count,
+            "face_area_ratio": self.face_area_ratio,
+            "face_det_score": self.face_det_score,
+            "face_yaw": self.face_yaw,
+            "face_pitch": self.face_pitch,
+            "face_est_framing": self.face_est_framing,
+            "face_est_angle": self.face_est_angle,
+            "face_sim": self.face_sim,
+            "face_flag": self.face_flag,
+            "face_error": self.face_error,
+            "is_face_ref": self.is_face_ref,
         }
 
 
@@ -209,6 +238,12 @@ class PrepSampleOptions:
     strategy: str = "fps"  # fps | sharpness
     excluded_dirs: List[str] = field(default_factory=list)
     dir_quotas: Dict[str, int] = field(default_factory=dict)
+    # Optional face filtering controls (active only for items with face_scanned=True)
+    drop_no_face: bool = False
+    drop_multi_face: bool = False
+    min_face_sim: float = 0.0
+    min_face_area_pct: float = 0.0
+    max_abs_yaw: float = 0.0
 
 
 @dataclass
@@ -466,11 +501,76 @@ def _select_from_group(
     return selected, dropped
 
 
+def recompute_face_similarities(
+    items: Sequence[PrepItem],
+    ref_rel_paths: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """Update `face_sim` and `is_face_ref` across scanned items using explicit refs or auto centroid."""
+    explicit_set = {p.replace("\\", "/") for p in (ref_rel_paths or []) if p}
+    ref_embs: List[List[float]] = []
+    used_refs: List[str] = []
+
+    if explicit_set:
+        for it in items:
+            if it.rel_path in explicit_set and it.face_scanned and it.face_embedding:
+                ref_embs.append(it.face_embedding)
+                used_refs.append(it.rel_path)
+
+    if not ref_embs:
+        # Auto centroid: prefer clean single-face detections with solid confidence
+        auto_cands = [
+            it
+            for it in items
+            if it.face_scanned
+            and it.significant_face_count == 1
+            and it.face_det_score >= 0.60
+            and it.face_embedding
+            and not it.face_error
+        ]
+        if not auto_cands:
+            auto_cands = [it for it in items if it.face_scanned and it.face_embedding and not it.face_error]
+        ref_embs = [it.face_embedding for it in auto_cands if it.face_embedding]
+
+    centroid = compute_centroid_embedding(ref_embs)
+    used_set = set(used_refs)
+    for it in items:
+        it.is_face_ref = it.rel_path in used_set
+        if not it.face_scanned or not it.face_embedding or centroid is None:
+            it.face_sim = None
+        else:
+            it.face_sim = round(cosine_similarity(it.face_embedding, centroid), 4)
+    return used_refs
+
+
+def _evaluate_face_flag(it: PrepItem, options: PrepSampleOptions) -> Tuple[str, bool]:
+    """Return (flag, should_filter_out) for a face-scanned item."""
+    if not it.face_scanned:
+        return "", False
+    if it.face_error:
+        return "error", False
+    if it.face_count == 0:
+        return "no_face", bool(options.drop_no_face)
+    if it.significant_face_count >= 2:
+        if options.drop_multi_face:
+            return "multi_face", True
+        return "multi_face", False
+    min_area = max(0.0, float(options.min_face_area_pct or 0.0)) / 100.0
+    if min_area > 0 and it.face_area_ratio < min_area:
+        return "small_face", True
+    max_yaw = max(0.0, float(options.max_abs_yaw or 0.0))
+    if max_yaw > 0 and abs(it.face_yaw) > max_yaw:
+        return "high_yaw", True
+    min_sim = float(options.min_face_sim or 0.0)
+    if min_sim > 0 and it.face_sim is not None and it.face_sim < min_sim:
+        return "low_sim", True
+    return "ok", False
+
+
 def apply_sampling_rules(
     items: Sequence[PrepItem],
     options: PrepSampleOptions,
 ) -> None:
-    """Recompute item statuses in-place respecting manual overrides, clusters, exclusions, and quotas."""
+    """Recompute item statuses in-place respecting manual overrides, clusters, face rules, exclusions, and quotas."""
     excluded_set = set(options.excluded_dirs or [])
     default_cap = max(0, int(options.default_dir_cap or 0))
     target_total = max(0, int(options.target_total or 0))
@@ -479,6 +579,8 @@ def apply_sampling_rules(
     # Reset auto statuses while preserving errors and manual overrides
     base_candidates: Dict[str, List[PrepItem]] = defaultdict(list)
     for it in items:
+        flag, filter_out = _evaluate_face_flag(it, options)
+        it.face_flag = flag
         if it.error:
             it.status = "error"
             continue
@@ -493,6 +595,9 @@ def apply_sampling_rules(
             continue
         if it.dup_kind in ("exact", "near") and not it.is_cluster_primary:
             it.status = "dup"
+            continue
+        if filter_out:
+            it.status = "face_filtered"
             continue
         it.status = "keep"
         base_candidates[it.group_dir].append(it)
@@ -573,12 +678,20 @@ def build_prep_snapshot(
     recursive: bool,
     scan_options: PrepScanOptions,
     sample_options: PrepSampleOptions,
+    face_ref_paths: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     counts: Dict[str, int] = {
         "total": len(items),
         "keep": 0,
         "dup_exact": 0,
         "dup_near": 0,
+        "face_filtered": 0,
+        "face_scanned": 0,
+        "face_no_face": 0,
+        "face_multi": 0,
+        "face_low_sim": 0,
+        "face_small": 0,
+        "face_high_yaw": 0,
         "sampled_out": 0,
         "excluded_dir": 0,
         "manual_skip": 0,
@@ -591,6 +704,18 @@ def build_prep_snapshot(
     cluster_map: Dict[str, List[PrepItem]] = defaultdict(list)
 
     for it in items:
+        if it.face_scanned:
+            counts["face_scanned"] += 1
+            if it.face_flag == "no_face":
+                counts["face_no_face"] += 1
+            elif it.face_flag == "multi_face":
+                counts["face_multi"] += 1
+            elif it.face_flag == "low_sim":
+                counts["face_low_sim"] += 1
+            elif it.face_flag == "small_face":
+                counts["face_small"] += 1
+            elif it.face_flag == "high_yaw":
+                counts["face_high_yaw"] += 1
         if it.status == "keep":
             counts["keep"] += 1
             if it.orientation in ("portrait", "landscape", "square"):
@@ -665,6 +790,8 @@ def build_prep_snapshot(
         "items": [it.to_public_dict() for it in items],
         "scan_options": asdict(scan_options),
         "sample_options": asdict(sample_options),
+        "face_ref_paths": list(face_ref_paths or []),
+        "face_backend": probe_face_backend(),
     }
 
 
@@ -820,6 +947,13 @@ def export_prep_selection(
                 "orientation": it.orientation,
                 "sharpness": it.sharpness,
                 "out_bytes": sz,
+                "face_count": it.face_count if it.face_scanned else "",
+                "face_area_ratio": it.face_area_ratio if it.face_scanned else "",
+                "face_yaw": it.face_yaw if it.face_scanned else "",
+                "face_pitch": it.face_pitch if it.face_scanned else "",
+                "face_sim": "" if it.face_sim is None else it.face_sim,
+                "est_framing": it.face_est_framing,
+                "est_angle": it.face_est_angle,
             }
         )
 
@@ -839,6 +973,13 @@ def export_prep_selection(
             "orientation",
             "sharpness",
             "out_bytes",
+            "face_count",
+            "face_area_ratio",
+            "face_yaw",
+            "face_pitch",
+            "face_sim",
+            "est_framing",
+            "est_angle",
         ]
         with tmp_m.open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=fields)

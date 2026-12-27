@@ -73,6 +73,7 @@ from ..text_utils import (
 )
 from ..vlm_client import list_models
 from .. import lora_metadata as lora_meta
+from ..face_filter import DEFAULT_FACE_MODEL, probe_face_backend, run_face_scan
 from ..prep import (
     PrepExportOptions,
     PrepItem,
@@ -82,6 +83,7 @@ from ..prep import (
     apply_sampling_rules,
     build_prep_snapshot,
     export_prep_selection,
+    recompute_face_similarities,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -268,6 +270,8 @@ class WorkspaceState:
         self.prep_items: List[PrepItem] = []
         self.prep_scan_options: PrepScanOptions = PrepScanOptions()
         self.prep_sample_options: PrepSampleOptions = PrepSampleOptions()
+        self.prep_face_job: Optional[JobState] = None
+        self.prep_face_ref_paths: List[str] = []
         if initial_folder:
             p = Path(initial_folder).expanduser().resolve()
             if p.exists() and p.is_dir():
@@ -422,6 +426,27 @@ class PrepSampleBody(BaseModel):
     strategy: str = "fps"  # fps | sharpness
     excluded_dirs: List[str] = Field(default_factory=list)
     dir_quotas: Dict[str, int] = Field(default_factory=dict)
+    drop_no_face: bool = False
+    drop_multi_face: bool = False
+    min_face_sim: float = 0.0
+    min_face_area_pct: float = 0.0
+    max_abs_yaw: float = 0.0
+
+
+class PrepFaceScanBody(BaseModel):
+    model_name: str = DEFAULT_FACE_MODEL
+    min_det_score: float = 0.50
+    only_unscanned: bool = True
+    drop_no_face: bool = True
+    drop_multi_face: bool = True
+    min_face_sim: float = 0.0
+    min_face_area_pct: float = 0.0
+    max_abs_yaw: float = 0.0
+
+
+class PrepFaceRefBody(BaseModel):
+    rel_paths: List[str] = Field(default_factory=list)
+    mode: str = "set"  # set | add | remove | clear
 
 
 class PrepDecisionBody(BaseModel):
@@ -579,6 +604,7 @@ def create_app(
             "job": state.job.to_dict() if state.job else None,
             "curation_job": state.curation_job.to_dict() if state.curation_job else None,
             "prep_job": state.prep_job.to_dict() if state.prep_job else None,
+            "prep_face_job": state.prep_face_job.to_dict() if state.prep_face_job else None,
             "meta_default_rules": lora_meta.DEFAULT_VLM_RULES,
         }
 
@@ -684,6 +710,7 @@ def create_app(
                 state.prep_items = []
                 state.prep_folder = None
                 state.prep_sample_options = PrepSampleOptions()
+                state.prep_face_ref_paths = []
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
         items = [_build_item_payload(root, p, state.trigger_word) for p in images]
@@ -1033,16 +1060,20 @@ def create_app(
             items = list(state.prep_items) if same else []
             scan_opts = state.prep_scan_options
             sample_opts = state.prep_sample_options
+            ref_paths = list(state.prep_face_ref_paths)
             job_dict = state.prep_job.to_dict() if state.prep_job else None
+            face_job_dict = state.prep_face_job.to_dict() if state.prep_face_job else None
         snap = build_prep_snapshot(
             root=root,
             items=items,
             recursive=state.recursive,
             scan_options=scan_opts,
             sample_options=sample_opts,
+            face_ref_paths=ref_paths,
         )
         snap["default_export_dir"] = str(PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep")
         snap["job"] = job_dict
+        snap["face_job"] = face_job_dict
         return snap
 
     @app.get("/api/prep/state")
@@ -1177,6 +1208,11 @@ def create_app(
                 strategy="sharpness" if body.strategy == "sharpness" else "fps",
                 excluded_dirs=[str(x) for x in (body.excluded_dirs or [])],
                 dir_quotas={str(k): max(0, int(v)) for k, v in (body.dir_quotas or {}).items()},
+                drop_no_face=bool(body.drop_no_face),
+                drop_multi_face=bool(body.drop_multi_face),
+                min_face_sim=max(0.0, min(1.0, float(body.min_face_sim or 0.0))),
+                min_face_area_pct=max(0.0, min(100.0, float(body.min_face_area_pct or 0.0))),
+                max_abs_yaw=max(0.0, min(180.0, float(body.max_abs_yaw or 0.0))),
             )
             state.prep_sample_options = sample_opts
             apply_sampling_rules(state.prep_items, sample_opts)
@@ -1256,6 +1292,162 @@ def create_app(
             return export_prep_selection(root, items_snapshot, opts)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/prep/face/status")
+    def api_prep_face_status(model_name: str = Query(default=DEFAULT_FACE_MODEL)) -> Dict[str, Any]:
+        return probe_face_backend(model_name)
+
+    @app.post("/api/prep/face/scan")
+    def api_prep_face_scan(body: PrepFaceScanBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        backend = probe_face_backend(body.model_name or DEFAULT_FACE_MODEL)
+        if not backend["available"]:
+            raise HTTPException(status_code=400, detail=backend["message"])
+
+        with state.lock:
+            if state.prep_face_job and state.prep_face_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "A face screening scan is already running.",
+                        "当前已有扫脸筛选任务正在运行。",
+                    ),
+                )
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run the dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            # Scan non-error items (skip non-primary duplicates to save time unless already unique)
+            targets = [
+                it.rel_path
+                for it in state.prep_items
+                if not it.error
+                and (it.dup_kind == "unique" or it.is_cluster_primary)
+                and (not body.only_unscanned or not it.face_scanned)
+            ]
+            if not targets:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "No images need face screening (uncheck 'Only unscanned' to rescan).",
+                        "没有需要扫脸的图片（可取消勾选「仅未扫描」后重跑）。",
+                    ),
+                )
+            state.prep_sample_options.drop_no_face = bool(body.drop_no_face)
+            state.prep_sample_options.drop_multi_face = bool(body.drop_multi_face)
+            state.prep_sample_options.min_face_sim = max(0.0, min(1.0, float(body.min_face_sim or 0.0)))
+            state.prep_sample_options.min_face_area_pct = max(0.0, min(100.0, float(body.min_face_area_pct or 0.0)))
+            state.prep_sample_options.max_abs_yaw = max(0.0, min(180.0, float(body.max_abs_yaw or 0.0)))
+
+            job = JobState(
+                job_id=uuid.uuid4().hex[:12],
+                folder=str(root),
+                total=len(targets),
+            )
+            state.prep_face_job = job
+
+        min_det = max(0.1, min(0.99, float(body.min_det_score or 0.5)))
+        model_name = body.model_name or DEFAULT_FACE_MODEL
+
+        def _worker() -> None:
+            def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
+                with state.lock:
+                    job.completed = done_n
+                    job.total = total_n
+                    job.current = rel_path
+                    if status == "done":
+                        job.done += 1
+                    elif status == "failed":
+                        job.failed += 1
+                        job.last_error = rel_path
+
+            try:
+                results, cancelled = run_face_scan(
+                    root=root,
+                    rel_paths=targets,
+                    min_det_score=min_det,
+                    model_name=model_name,
+                    cancel_event=job.cancel_event,
+                    progress_cb=_progress,
+                )
+                with state.lock:
+                    by_rel = {it.rel_path: it for it in state.prep_items}
+                    for rel, fres in results.items():
+                        it = by_rel.get(rel)
+                        if not it:
+                            continue
+                        it.face_scanned = True
+                        it.face_count = fres.face_count
+                        it.significant_face_count = fres.significant_face_count
+                        it.face_area_ratio = fres.face_area_ratio
+                        it.face_det_score = fres.det_score
+                        it.face_yaw = fres.yaw
+                        it.face_pitch = fres.pitch
+                        it.face_est_framing = fres.est_framing
+                        it.face_est_angle = fres.est_angle
+                        it.face_embedding = fres.embedding
+                        it.face_error = fres.error
+                    if state.prep_folder == root:
+                        state.prep_face_ref_paths = recompute_face_similarities(
+                            state.prep_items, state.prep_face_ref_paths
+                        )
+                        apply_sampling_rules(state.prep_items, state.prep_sample_options)
+                    job.status = "cancelled" if (cancelled or job.cancel_event.is_set()) else "done"
+                    job.finished_at = time.time()
+            except Exception as exc:
+                with state.lock:
+                    job.status = "error"
+                    job.last_error = str(exc)
+                    job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/prep/face/job")
+    def api_prep_face_job() -> Dict[str, Any]:
+        with state.lock:
+            return {"job": state.prep_face_job.to_dict() if state.prep_face_job else None}
+
+    @app.post("/api/prep/face/cancel")
+    def api_prep_face_cancel() -> Dict[str, Any]:
+        with state.lock:
+            if not state.prep_face_job or state.prep_face_job.status != "running":
+                return {
+                    "ok": False,
+                    "message": tr("No face scan is currently running.", "当前没有运行中的扫脸任务。"),
+                }
+            state.prep_face_job.cancel_event.set()
+            return {"ok": True}
+
+    @app.post("/api/prep/face/reference")
+    def api_prep_face_reference(body: PrepFaceRefBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        mode = (body.mode or "set").strip().lower()
+        if mode not in ("set", "add", "remove", "clear"):
+            raise HTTPException(status_code=400, detail=tr(f"Invalid mode: {mode}", f"非法模式: {mode}"))
+        with state.lock:
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run the dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            norm = [p.replace("\\", "/") for p in (body.rel_paths or []) if p]
+            cur = list(state.prep_face_ref_paths)
+            if mode == "clear":
+                cur = []
+            elif mode == "set":
+                cur = norm
+            elif mode == "add":
+                for p in norm:
+                    if p not in cur:
+                        cur.append(p)
+            elif mode == "remove":
+                rm = set(norm)
+                cur = [p for p in cur if p not in rm]
+            state.prep_face_ref_paths = recompute_face_similarities(state.prep_items, cur)
+            apply_sampling_rules(state.prep_items, state.prep_sample_options)
+        return _prep_snapshot_response(root)
 
     # ---------------- Curation Workbench API ----------------
 

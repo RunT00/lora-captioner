@@ -76,6 +76,7 @@
           <button class="tab active" data-prep-filter="clusters"><span data-i18n="prep.filter.clusters">聚类</span> <span id="prepCountClusters">0</span></button>
           <button class="tab" data-prep-filter="keep"><span data-i18n="prep.filter.keep">保留</span> <span id="prepCountKeep">0</span></button>
           <button class="tab" data-prep-filter="dup"><span data-i18n="prep.filter.dup">重复</span> <span id="prepCountDup">0</span></button>
+          <button class="tab" data-prep-filter="face"><span data-i18n="prep.filter.face">人脸筛</span> <span id="prepCountFace">0</span></button>
           <button class="tab" data-prep-filter="all"><span data-i18n="prep.filter.all">全部</span> <span id="prepCountAll">0</span></button>
         </div>
         <input id="prepSearchInput" class="search-input" type="text" placeholder="搜索文件名或子目录..." data-i18n-placeholder="prep.searchPlaceholder" />
@@ -105,6 +106,7 @@
         <div class="viewer-nav">
           <button id="prepKeepBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.markKeep">保留</button>
           <button id="prepSkipBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.markSkip">跳过</button>
+          <button id="prepFaceRefBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.faceSetRef">设为参考脸</button>
           <button id="prepPromoteBtn" class="btn btn-primary btn-sm hidden" data-i18n="prep.promote">设为主副本</button>
           <button id="prepClearBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.clearOverride">恢复自动</button>
         </div>
@@ -145,7 +147,43 @@
         </section>
 
         <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secSample">2. 跨套均衡抽样（可选）</div>
+          <div class="prep-card-head">
+            <div class="prep-card-title" data-i18n="prep.secFace">2. 人脸筛查（可选插件）</div>
+            <span id="prepFacePluginBadge" class="prep-plugin-badge muted" data-i18n="prep.faceChecking">探测中</span>
+          </div>
+          <p id="prepFaceHintText" class="muted prep-note" data-i18n="prep.faceNote">基于 InsightFace / ArcFace 自动识别无脸背影、多人合照、非本人脸及头部朝向角（未安装不影响其他功能）。</p>
+          <div class="row-gap">
+            <label class="inline-check"><input id="prepDropNoFaceCheck" type="checkbox" checked /><span data-i18n="prep.dropNoFace">剔除无脸</span></label>
+            <label class="inline-check"><input id="prepDropMultiFaceCheck" type="checkbox" checked /><span data-i18n="prep.dropMultiFace">剔除多人</span></label>
+            <label class="inline-check"><input id="prepFaceOnlyUnscannedCheck" type="checkbox" checked /><span data-i18n="prep.faceOnlyUnscanned">仅未扫</span></label>
+          </div>
+          <div class="prep-form-grid">
+            <label class="field">
+              <span data-i18n="prep.minFaceSim">最小相似度 (0=不限)</span>
+              <input id="prepMinFaceSim" type="number" min="0" max="1" step="0.05" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.minFaceAreaPct">最小脸占比 %</span>
+              <input id="prepMinFaceAreaPct" type="number" min="0" max="100" step="0.5" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.maxAbsYaw">最大偏航角 ° (0=不限)</span>
+              <input id="prepMaxAbsYaw" type="number" min="0" max="180" step="5" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.minDetScore">检测置信度</span>
+              <input id="prepMinDetScore" type="number" min="0.1" max="0.99" step="0.05" value="0.5" />
+            </label>
+          </div>
+          <div class="row-gap">
+            <button id="prepRunFaceScanBtn" class="btn btn-primary flex-1" data-i18n="prep.runFaceScan">运行扫脸筛查</button>
+            <button id="prepClearFaceRefBtn" class="btn btn-ghost btn-sm" title="清空手动参考脸，恢复自动质心" data-i18n="prep.faceAutoRef">自动质心</button>
+          </div>
+          <div id="prepFaceRefInfo" class="muted prep-note"></div>
+        </section>
+
+        <section class="prep-card">
+          <div class="prep-card-title" data-i18n="prep.secSample">3. 跨套均衡抽样（可选）</div>
           <div class="prep-form-grid">
             <label class="field">
               <span data-i18n="prep.targetTotal">总目标张数 (0=不限)</span>
@@ -175,7 +213,7 @@
         </section>
 
         <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secExport">3. 导出轻量副本（原图只读）</div>
+          <div class="prep-card-title" data-i18n="prep.secExport">4. 导出轻量副本（原图只读）</div>
           <label class="field">
             <span data-i18n="prep.exportDir">输出目录</span>
             <div class="row-gap">
