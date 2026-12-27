@@ -57,6 +57,8 @@ const state = {
     existingMeta: {},
     pendingExtraKv: {},
     embeddedConfigKeys: [],
+    drafts: {},
+    inspectSeq: 0,
     lastPathChecks: null,
     pathCheckSeq: 0,
     pathCheckTimer: null,
@@ -2518,6 +2520,9 @@ function renderMetaFileList() {
       cfgPill.title = (it.embedded_config_keys || []).join(", ");
       pills.appendChild(cfgPill);
     }
+    if (m.drafts && m.drafts[normalizeLoraKey(it.path)]) {
+      pills.appendChild(mk(t("meta.statusUnsaved"), "warn"));
+    }
     card.appendChild(topRow);
     card.appendChild(pills);
     card.addEventListener("click", () => inspectLoraFile(it.path));
@@ -2575,6 +2580,30 @@ function isMetaDirty() {
   return false;
 }
 
+function syncCurrentMetaDraft() {
+  const m = state.metadata;
+  if (!m.selectedPath) return;
+  if (!m.drafts) m.drafts = {};
+  const key = normalizeLoraKey(m.selectedPath);
+  if (isMetaDirty()) {
+    m.drafts[key] = {
+      fields: {
+        "modelspec.title": $("metaTitleInput").value,
+        trigger_word: $("metaTriggerInput").value,
+        recommended_weight: $("metaWeightInput").value,
+        "modelspec.resolution": $("metaResInput").value,
+        "modelspec.description": $("metaDescInput").value,
+        "modelspec.usage_hint": $("metaUsageInput").value,
+      },
+      pendingExtraKv: Object.assign({}, m.pendingExtraKv || {}),
+      stripConfig: Boolean($("metaStripConfigCheck").checked && m.embeddedConfigKeys.length > 0),
+      genStatus: $("metaGenStatusBox").textContent || "—",
+    };
+  } else {
+    delete m.drafts[key];
+  }
+}
+
 function updateMetaSaveStatus() {
   const badge = $("metaSaveStatusBadge");
   if (!badge) return;
@@ -2584,10 +2613,16 @@ function updateMetaSaveStatus() {
     badge.textContent = "";
     return;
   }
+  const key = normalizeLoraKey(state.metadata.selectedPath);
+  const hadDraft = Boolean(state.metadata.drafts && state.metadata.drafts[key]);
   const dirty = isMetaDirty();
+  syncCurrentMetaDraft();
   badge.classList.remove("hidden", "saved", "dirty");
   badge.classList.add(dirty ? "dirty" : "saved");
   badge.textContent = t(dirty ? "meta.statusUnsaved" : "meta.statusSaved");
+  if (hadDraft !== dirty) {
+    renderMetaFileList();
+  }
 }
 
 const META_PATH_CHECK_UI = [
@@ -2701,6 +2736,7 @@ function removeLoraFromList(filePath) {
   const m = state.metadata;
   m.items = m.items.filter((x) => x.path !== filePath);
   const removedKey = normalizeLoraKey(filePath);
+  if (m.drafts) delete m.drafts[removedKey];
   if (Array.isArray(m.scanRoots)) {
     m.scanRoots = m.scanRoots.filter((r) => normalizeLoraKey(r) !== removedKey);
   }
@@ -2830,35 +2866,54 @@ async function scanLoraPath() {
 }
 
 async function inspectLoraFile(filePath, options = {}) {
-  const { silent = false } = options;
+  const { silent = false, discardDraft = false } = options;
+  const m = state.metadata;
+  if (!m.drafts) m.drafts = {};
+  if (discardDraft) {
+    delete m.drafts[normalizeLoraKey(filePath)];
+  } else if (m.selectedPath) {
+    syncCurrentMetaDraft();
+  }
+  const reqSeq = (m.inspectSeq || 0) + 1;
+  m.inspectSeq = reqSeq;
   try {
     const res = await api("/api/lora/inspect", {
       method: "POST",
       body: JSON.stringify({ path: filePath }),
     });
-    const m = state.metadata;
+    if (reqSeq !== m.inspectSeq) return;
     const prevSelected = m.selectedPath;
+    const normKey = normalizeLoraKey(res.path);
+    const draft = discardDraft ? null : (m.drafts[normKey] || null);
     m.selectedPath = res.path;
     m.existingMeta = res.existing_meta || {};
-    m.pendingExtraKv = {};
+    m.pendingExtraKv = draft ? Object.assign({}, draft.pendingExtraKv || {}) : {};
     m.embeddedConfigKeys = res.embedded_config_keys || [];
     $("metaCurrentName").textContent = res.name;
     const ranks = (res.detected_ranks || []).join("/");
     $("metaCurrentSub").textContent = `${res.size_mb} MB · ${res.tensor_count} tensors${ranks ? ` · rank ${ranks}` : ""}${res.has_text_encoder_weights ? " · TE" : ""}`;
-    $("metaTitleInput").value = m.existingMeta["modelspec.title"] || "";
-    $("metaTriggerInput").value = m.existingMeta.trigger_word || "";
-    $("metaWeightInput").value = m.existingMeta.recommended_weight || "";
-    $("metaResInput").value = m.existingMeta["modelspec.resolution"] || "";
+    if (draft && draft.fields) {
+      $("metaTitleInput").value = draft.fields["modelspec.title"] ?? "";
+      $("metaTriggerInput").value = draft.fields.trigger_word ?? "";
+      $("metaWeightInput").value = draft.fields.recommended_weight ?? "";
+      $("metaResInput").value = draft.fields["modelspec.resolution"] ?? "";
+      $("metaDescInput").value = draft.fields["modelspec.description"] ?? "";
+      $("metaUsageInput").value = draft.fields["modelspec.usage_hint"] ?? "";
+    } else {
+      $("metaTitleInput").value = m.existingMeta["modelspec.title"] || "";
+      $("metaTriggerInput").value = m.existingMeta.trigger_word || "";
+      $("metaWeightInput").value = m.existingMeta.recommended_weight || "";
+      $("metaResInput").value = m.existingMeta["modelspec.resolution"] || "";
+      $("metaDescInput").value = m.existingMeta["modelspec.description"] || "";
+      $("metaUsageInput").value = m.existingMeta["modelspec.usage_hint"] || "";
+    }
     $("metaArchReadonly").value = m.existingMeta["modelspec.architecture"] || "";
-    $("metaDescInput").value = m.existingMeta["modelspec.description"] || "";
-    $("metaUsageInput").value = m.existingMeta["modelspec.usage_hint"] || "";
-    $("metaStripConfigCheck").checked = false;
+    $("metaStripConfigCheck").checked = Boolean(draft && draft.stripConfig && m.embeddedConfigKeys.length > 0);
     $("metaStripConfigCheck").disabled = m.embeddedConfigKeys.length === 0;
     const badge = $("metaConfigBadge");
     badge.textContent = m.embeddedConfigKeys.join(", ");
     badge.classList.toggle("hidden", m.embeddedConfigKeys.length === 0);
-    $("metaGenStatusBox").textContent = "—";
-    const normKey = normalizeLoraKey(res.path);
+    $("metaGenStatusBox").textContent = draft ? (draft.genStatus || "—") : "—";
     const savedForLora = state.metadata.perLora && state.metadata.perLora[normKey];
     if (savedForLora) {
       $("metaWorkspaceInput").value = savedForLora.workspace || "";
@@ -2892,6 +2947,9 @@ async function generateLoraMeta(useVlm) {
     toast(t("meta.toastSelectFirst"), "err");
     return;
   }
+  const targetPath = m.selectedPath;
+  const targetKey = normalizeLoraKey(targetPath);
+  const valInputVal = $("metaValDatasetInput").value.trim();
   const btn = useVlm ? $("metaGenerateVlmBtn") : $("metaExtractFactsBtn");
   const origText = btn.textContent;
   btn.disabled = true;
@@ -2900,10 +2958,10 @@ async function generateLoraMeta(useVlm) {
     const res = await api("/api/lora/generate-meta", {
       method: "POST",
       body: JSON.stringify({
-        lora_path: m.selectedPath,
+        lora_path: targetPath,
         workspace: $("metaWorkspaceInput").value.trim(),
         dataset: $("metaDatasetInput").value.trim(),
-        val_dataset: $("metaValDatasetInput").value.trim(),
+        val_dataset: valInputVal,
         samples_dir: $("metaSamplesInput").value.trim(),
         trainer: $("metaTrainerInput").value.trim(),
         trigger_word: $("metaTriggerInput").value.trim(),
@@ -2914,16 +2972,8 @@ async function generateLoraMeta(useVlm) {
         extra_instructions: $("metaExtraPromptInput").value.trim(),
       }),
     });
-    if (res.title) $("metaTitleInput").value = res.title;
-    if (res.description) $("metaDescInput").value = res.description;
-    if (res.usage_hint) $("metaUsageInput").value = res.usage_hint;
-    if (res.trigger_word) $("metaTriggerInput").value = res.trigger_word;
-    if (res.resolution) $("metaResInput").value = res.resolution;
-    m.pendingExtraKv = res.extra_kv || {};
-    renderMetaExtraKv();
-    updateMetaSaveStatus();
     const valCount = res.val_images || 0;
-    const hasValInput = Boolean($("metaValDatasetInput").value.trim());
+    const hasValInput = Boolean(valInputVal);
     const statusParts = [
       `config=${res.config_found ? "✓" : "—"}`,
       `train_captions=${res.caption_count}`,
@@ -2931,7 +2981,34 @@ async function generateLoraMeta(useVlm) {
     if (valCount > 0 || hasValInput) statusParts.push(`val_images=${valCount}`);
     statusParts.push(`samples=${res.sample_count}`);
     statusParts.push(`VLM=${res.used_vlm ? "✓" : "—"}`);
-    $("metaGenStatusBox").textContent = statusParts.join(" · ");
+    const statusText = statusParts.join(" · ");
+    if (normalizeLoraKey(m.selectedPath) === targetKey) {
+      if (res.title) $("metaTitleInput").value = res.title;
+      if (res.description) $("metaDescInput").value = res.description;
+      if (res.usage_hint) $("metaUsageInput").value = res.usage_hint;
+      if (res.trigger_word) $("metaTriggerInput").value = res.trigger_word;
+      if (res.resolution) $("metaResInput").value = res.resolution;
+      m.pendingExtraKv = res.extra_kv || {};
+      $("metaGenStatusBox").textContent = statusText;
+      renderMetaExtraKv();
+      updateMetaSaveStatus();
+    } else {
+      if (!m.drafts) m.drafts = {};
+      const prevDraft = m.drafts[targetKey] || { fields: {}, pendingExtraKv: {}, stripConfig: false };
+      const fields = Object.assign({}, prevDraft.fields || {});
+      if (res.title) fields["modelspec.title"] = res.title;
+      if (res.description) fields["modelspec.description"] = res.description;
+      if (res.usage_hint) fields["modelspec.usage_hint"] = res.usage_hint;
+      if (res.trigger_word) fields.trigger_word = res.trigger_word;
+      if (res.resolution) fields["modelspec.resolution"] = res.resolution;
+      m.drafts[targetKey] = {
+        fields,
+        pendingExtraKv: Object.assign({}, res.extra_kv || {}),
+        stripConfig: Boolean(prevDraft.stripConfig),
+        genStatus: statusText,
+      };
+      renderMetaFileList();
+    }
     toast(
       valCount > 0
         ? t("meta.toastGeneratedWithVal", { caps: res.caption_count, samps: res.sample_count, val: valCount })
@@ -2981,6 +3058,7 @@ async function saveLoraMeta() {
     });
     m.existingMeta = res.metadata || {};
     m.pendingExtraKv = {};
+    if (m.drafts) delete m.drafts[normalizeLoraKey(m.selectedPath)];
     m.embeddedConfigKeys = (res.summary && res.summary.embedded_config_keys) || [];
     $("metaStripConfigCheck").checked = false;
     $("metaStripConfigCheck").disabled = m.embeddedConfigKeys.length === 0;
@@ -3266,7 +3344,7 @@ function wireMetadataEvents() {
     });
   });
   $("metaReloadOneBtn").addEventListener("click", () => {
-    if (state.metadata.selectedPath) inspectLoraFile(state.metadata.selectedPath);
+    if (state.metadata.selectedPath) inspectLoraFile(state.metadata.selectedPath, { discardDraft: true });
   });
   $("metaExtractFactsBtn").addEventListener("click", () => {
     recordMetaHistory("workspace", $("metaWorkspaceInput").value);
@@ -3286,9 +3364,101 @@ function wireMetadataEvents() {
   $("metaRefreshBtn").addEventListener("click", refreshLoraList);
 }
 
+const LAYOUT_WIDTHS_STORAGE_KEY = "lora_captioner.layout_widths";
+
+function loadLayoutWidths() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_WIDTHS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLayoutWidths(widths) {
+  try {
+    localStorage.setItem(LAYOUT_WIDTHS_STORAGE_KEY, JSON.stringify(widths || {}));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function initPaneResizers() {
+  const saved = loadLayoutWidths();
+  const minLeft = 180;
+  const minRight = 220;
+  const minCenter = 260;
+
+  document.querySelectorAll(".workspace").forEach((ws) => {
+    const id = ws.id;
+    const entry = (saved[id] && typeof saved[id] === "object") ? saved[id] : {};
+    if (Number.isFinite(entry.left)) ws.style.setProperty("--left-w", `${Math.max(minLeft, entry.left)}px`);
+    if (Number.isFinite(entry.right)) ws.style.setProperty("--right-w", `${Math.max(minRight, entry.right)}px`);
+
+    ws.querySelectorAll(":scope > .pane-resizer").forEach((handle) => {
+      const side = handle.dataset.resize; // "left" | "right"
+      handle.addEventListener("dblclick", () => {
+        ws.style.removeProperty(side === "left" ? "--left-w" : "--right-w");
+        const cur = loadLayoutWidths();
+        if (cur[id]) {
+          delete cur[id][side];
+          saveLayoutWidths(cur);
+        }
+      });
+
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const rect = ws.getBoundingClientRect();
+        const leftEl = ws.querySelector(":scope > .sidebar");
+        const rightEl = ws.querySelector(":scope > .editor");
+        const startX = e.clientX;
+        const startLeft = leftEl ? leftEl.getBoundingClientRect().width : 300;
+        const startRight = rightEl ? rightEl.getBoundingClientRect().width : 360;
+        let lastW = side === "left" ? startLeft : startRight;
+
+        handle.classList.add("dragging");
+        document.body.classList.add("col-resizing");
+        handle.setPointerCapture(e.pointerId);
+
+        const onMove = (ev) => {
+          const dx = ev.clientX - startX;
+          if (side === "left") {
+            const maxLeft = Math.max(minLeft, rect.width - startRight - minCenter - 10);
+            lastW = Math.round(Math.min(maxLeft, Math.max(minLeft, startLeft + dx)));
+            ws.style.setProperty("--left-w", `${lastW}px`);
+          } else {
+            const maxRight = Math.max(minRight, rect.width - startLeft - minCenter - 10);
+            lastW = Math.round(Math.min(maxRight, Math.max(minRight, startRight - dx)));
+            ws.style.setProperty("--right-w", `${lastW}px`);
+          }
+        };
+
+        const onUp = () => {
+          handle.classList.remove("dragging");
+          document.body.classList.remove("col-resizing");
+          handle.removeEventListener("pointermove", onMove);
+          handle.removeEventListener("pointerup", onUp);
+          handle.removeEventListener("pointercancel", onUp);
+          const cur = loadLayoutWidths();
+          cur[id] = Object.assign({}, cur[id], { [side]: lastW });
+          saveLayoutWidths(cur);
+        };
+
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+      });
+    });
+  });
+}
+
 async function init() {
   i18n.setLang(i18n.getLang());
   wireEvents();
+  initPaneResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
     const data = await api("/api/bootstrap");

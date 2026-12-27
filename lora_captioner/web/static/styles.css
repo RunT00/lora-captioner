@@ -15,7 +15,16 @@
   --radius: 8px;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
 
 html, body {
   margin: 0;
@@ -180,19 +189,49 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 
 /* Main Workspace */
 .workspace {
+  --left-w: 300px;
+  --right-w: 390px;
   flex: 1;
   display: grid;
-  grid-template-columns: 300px minmax(360px, 1fr) 390px;
+  grid-template-columns: var(--left-w) 5px minmax(260px, 1fr) 5px var(--right-w);
   min-height: 0;
+}
+.pane-resizer {
+  position: relative;
+  cursor: col-resize;
+  background: var(--bg);
+  z-index: 10;
+  touch-action: none;
+}
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border);
+  transition: background 0.12s, width 0.12s, left 0.12s;
+}
+.pane-resizer:hover::after,
+.pane-resizer.dragging::after {
+  left: 1px;
+  width: 3px;
+  background: var(--primary);
+}
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* Sidebar */
 .sidebar {
   background: var(--panel);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
 }
 .sidebar-controls {
   padding: 10px;
@@ -320,12 +359,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 /* Editor */
 .editor {
   background: var(--panel);
-  border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 12px;
   gap: 10px;
   min-height: 0;
+  min-width: 0;
 }
 .editor-header { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
 .editor-trigger-row { display: flex; align-items: center; gap: 6px; }
@@ -556,7 +595,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 .flex-1 { flex: 1; }
 
 /* Curation Workbench */
-.curation-workspace { grid-template-columns: 360px minmax(340px, 1fr) 390px; }
+.curation-workspace { --left-w: 360px; --right-w: 390px; }
 .curation-controls { gap: 7px; }
 .chip-grid { display: flex; flex-wrap: wrap; gap: 4px; }
 .cur-decision-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
@@ -764,16 +803,16 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 }
 
 @media (max-width: 1120px) {
-  .workspace { grid-template-columns: 240px 1fr 320px; }
-  .curation-workspace { grid-template-columns: 270px 1fr 310px; }
-  .metadata-workspace { grid-template-columns: 250px 1fr 290px; }
+  .workspace { --left-w: 240px; --right-w: 320px; }
+  .curation-workspace { --left-w: 270px; --right-w: 310px; }
+  .metadata-workspace { --left-w: 250px; --right-w: 290px; }
   .form-grid { grid-template-columns: 1fr; }
   .preset-manager { grid-template-columns: 1fr; }
   .preset-list { max-height: 160px; }
 }
 
 /* ---------------- LoRA Metadata Workbench ---------------- */
-.metadata-workspace { grid-template-columns: 290px 1fr 330px; }
+.metadata-workspace { --left-w: 290px; --right-w: 330px; }
 .meta-controls { display: flex; flex-direction: column; gap: 8px; }
 .meta-scan-row { display: flex; gap: 6px; }
 .meta-scan-row input { flex: 1; min-width: 0; }
@@ -835,8 +874,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   background: var(--bg);
-  border-right: 1px solid var(--border);
 }
 .meta-editor-header {
   padding: 10px 16px;
