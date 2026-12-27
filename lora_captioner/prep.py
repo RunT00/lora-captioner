@@ -1,0 +1,858 @@
+"""Dataset preprocessing engine: exact/near deduplication, balanced sampling, and resized export.
+
+Uses only Python stdlib + Pillow.
+Source images on disk are strictly read-only and never modified.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import os
+import shutil
+import threading
+import time
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from PIL import Image, ImageOps
+
+from .i18n import tr
+from .image_utils import resolve_safe_path
+
+Image.MAX_IMAGE_PIXELS = None
+
+EXACT_BUCKET = "dup_exact"
+NEAR_BUCKET = "dup_near"
+
+
+class _UnionFind:
+    def __init__(self, n: int) -> None:
+        self.parent = list(range(n))
+
+    def find(self, x: int) -> int:
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+
+    def union(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.parent[ra] = rb
+
+
+def compute_sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def hamming_distance(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def compute_dhash(gray: Image.Image) -> int:
+    small = gray.resize((9, 8), Image.Resampling.BILINEAR)
+    px = small.tobytes()
+    bits = 0
+    for y in range(8):
+        row = y * 9
+        for x in range(8):
+            bits = (bits << 1) | (1 if px[row + x + 1] > px[row + x] else 0)
+    return bits
+
+
+def compute_sharpness(gray: Image.Image) -> float:
+    w, h = gray.size
+    if w < 4 or h < 4:
+        return 0.0
+    scale = min(1.0, 512.0 / max(w, h))
+    if scale < 1.0:
+        gray = gray.resize((max(4, int(w * scale)), max(4, int(h * scale))), Image.Resampling.BILINEAR)
+    px = gray.tobytes()
+    gw, gh = gray.size
+    x0, x1 = max(1, int(gw * 0.15)), min(gw - 1, int(gw * 0.85))
+    y0, y1 = max(1, int(gh * 0.15)), min(gh - 1, int(gh * 0.85))
+    vals: List[int] = []
+    for y in range(y0, y1, 2):
+        row_off = y * gw
+        for x in range(x0, x1, 2):
+            idx = row_off + x
+            lap = 4 * px[idx] - px[idx - 1] - px[idx + 1] - px[idx - gw] - px[idx + gw]
+            vals.append(lap)
+    if not vals:
+        return 0.0
+    mean = sum(vals) / len(vals)
+    return sum((v - mean) ** 2 for v in vals) / len(vals)
+
+
+def _apply_exif_orient_num(img: Image.Image, orient: int) -> Image.Image:
+    if orient == 2:
+        return img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if orient == 3:
+        return img.transpose(Image.Transpose.ROTATE_180)
+    if orient == 4:
+        return img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    if orient == 5:
+        return img.transpose(Image.Transpose.TRANSPOSE)
+    if orient == 6:
+        return img.transpose(Image.Transpose.ROTATE_270)
+    if orient == 7:
+        return img.transpose(Image.Transpose.TRANSVERSE)
+    if orient == 8:
+        return img.transpose(Image.Transpose.ROTATE_90)
+    return img
+
+
+def inspect_image_fast(path: Path) -> Dict[str, Any]:
+    """Read dimensions, EXIF-corrected orientation, 64-bit dHash, and center-ROI sharpness fast."""
+    with Image.open(path) as im:
+        exif = im.getexif() if hasattr(im, "getexif") else None
+        orient = int(exif.get(274, 1) or 1) if exif else 1
+        raw_w, raw_h = im.size
+        if orient in (5, 6, 7, 8):
+            w, h = raw_h, raw_w
+        else:
+            w, h = raw_w, raw_h
+
+        # Fast DCT draft decode for large JPEGs keeps memory/CPU low on 50-100MP photos.
+        if (im.format or "").upper() == "JPEG":
+            im.draft("L", (1024, 1024))
+        gray = im.convert("L")
+        if orient != 1:
+            gray = _apply_exif_orient_num(gray, orient)
+        if max(gray.size) > 1024:
+            gray.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+
+        dh = compute_dhash(gray)
+        sharp = compute_sharpness(gray)
+
+    orientation = "portrait" if w < h else ("landscape" if w > h else "square")
+    return {
+        "width": w,
+        "height": h,
+        "orientation": orientation,
+        "dhash": dh,
+        "sharpness": round(sharp, 2),
+    }
+
+
+@dataclass
+class PrepItem:
+    rel_path: str
+    group_dir: str
+    size_bytes: int
+    width: int = 0
+    height: int = 0
+    orientation: str = "square"
+    sharpness: float = 0.0
+    sha256: str = ""
+    dhash_hex: str = ""
+    dhash_int: Optional[int] = None
+    cluster_id: str = ""
+    dup_kind: str = "unique"  # unique | exact | near
+    hamming_to_keep: int = 0
+    is_cluster_primary: bool = False
+    # Decision status: keep | dup | sampled_out | excluded_dir | manual_skip | error
+    status: str = "keep"
+    manual_override: str = ""  # "" | "keep" | "skip"
+    error: str = ""
+
+    @property
+    def area(self) -> int:
+        return self.width * self.height
+
+    def quality_key(self) -> Tuple[int, float, int, str]:
+        return (self.area, self.sharpness, self.size_bytes, self.rel_path)
+
+    def to_public_dict(self) -> Dict[str, Any]:
+        return {
+            "rel_path": self.rel_path,
+            "name": os.path.basename(self.rel_path),
+            "group_dir": self.group_dir,
+            "size_bytes": self.size_bytes,
+            "width": self.width,
+            "height": self.height,
+            "orientation": self.orientation,
+            "sharpness": self.sharpness,
+            "dhash_hex": self.dhash_hex,
+            "cluster_id": self.cluster_id,
+            "dup_kind": self.dup_kind,
+            "hamming_to_keep": self.hamming_to_keep,
+            "is_cluster_primary": self.is_cluster_primary,
+            "status": self.status,
+            "manual_override": self.manual_override,
+            "error": self.error,
+        }
+
+
+@dataclass
+class PrepScanOptions:
+    dhash_threshold: int = 6
+    exact_only: bool = False
+
+
+@dataclass
+class PrepSampleOptions:
+    target_total: int = 0
+    default_dir_cap: int = 0
+    landscape_ratio_pct: float = 0.0
+    drop_blur_pct: float = 0.0
+    strategy: str = "fps"  # fps | sharpness
+    excluded_dirs: List[str] = field(default_factory=list)
+    dir_quotas: Dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class PrepExportOptions:
+    output_dir: str
+    mode: str = "resize"  # resize | copy | hardlink
+    max_side: int = 1536
+    jpeg_quality: int = 95
+    naming: str = "group_seq"  # group_seq | preserve
+    write_manifest: bool = True
+    overwrite: bool = False
+
+
+def _group_dir_for(rel_path: str) -> str:
+    parent = os.path.dirname(rel_path.replace("\\", "/"))
+    return parent if parent else "."
+
+
+def analyze_images(
+    root: Path,
+    image_paths: Sequence[Path],
+    options: Optional[PrepScanOptions] = None,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, int, str, str], None]] = None,
+) -> Tuple[List[PrepItem], bool]:
+    """Scan images, detect exact (SHA-256) and near (dHash) duplicate clusters.
+
+    Returns (items, was_cancelled).
+    """
+    opts = options or PrepScanOptions()
+    threshold = max(0, min(20, int(opts.dhash_threshold)))
+    total = len(image_paths)
+
+    items: List[PrepItem] = []
+    size_groups: Dict[int, List[int]] = defaultdict(list)
+
+    for idx, p in enumerate(image_paths):
+        if cancel_event and cancel_event.is_set():
+            return [], True
+        rel = p.relative_to(root).as_posix()
+        try:
+            sz = p.stat().st_size
+        except OSError as exc:
+            items.append(
+                PrepItem(
+                    rel_path=rel,
+                    group_dir=_group_dir_for(rel),
+                    size_bytes=0,
+                    status="error",
+                    error=str(exc),
+                )
+            )
+            continue
+        item = PrepItem(rel_path=rel, group_dir=_group_dir_for(rel), size_bytes=sz)
+        items.append(item)
+        size_groups[sz].append(len(items) - 1)
+
+    # Phase 1: SHA-256 only for colliding sizes (fast exact dedupe)
+    for sz, idxs in size_groups.items():
+        if cancel_event and cancel_event.is_set():
+            return [], True
+        if len(idxs) == 1:
+            items[idxs[0]].sha256 = f"uniq_{sz}_{idxs[0]}"
+            continue
+        for i in idxs:
+            if cancel_event and cancel_event.is_set():
+                return [], True
+            p = root / items[i].rel_path
+            try:
+                items[i].sha256 = compute_sha256(p)
+            except OSError as exc:
+                items[i].status = "error"
+                items[i].error = str(exc)
+
+    # Phase 2: Fast decode dimensions, dHash, sharpness
+    for i, item in enumerate(items):
+        if cancel_event and cancel_event.is_set():
+            return [], True
+        if item.error:
+            if progress_cb:
+                progress_cb(i + 1, total, item.rel_path, "failed")
+            continue
+        p = root / item.rel_path
+        try:
+            info = inspect_image_fast(p)
+            item.width = info["width"]
+            item.height = info["height"]
+            item.orientation = info["orientation"]
+            item.dhash_int = info["dhash"]
+            item.dhash_hex = f"{info['dhash']:016x}"
+            item.sharpness = info["sharpness"]
+            if progress_cb:
+                progress_cb(i + 1, total, item.rel_path, "done")
+        except Exception as exc:
+            item.status = "error"
+            item.error = str(exc)
+            if progress_cb:
+                progress_cb(i + 1, total, item.rel_path, "failed")
+
+    # Phase 3: Exact + near duplicate clustering via Union-Find
+    valid_idxs = [i for i, it in enumerate(items) if not it.error]
+    uf = _UnionFind(len(items))
+
+    sha_buckets: Dict[str, List[int]] = defaultdict(list)
+    for i in valid_idxs:
+        sha_buckets[items[i].sha256].append(i)
+    for idxs in sha_buckets.values():
+        if len(idxs) > 1:
+            first = idxs[0]
+            for j in idxs[1:]:
+                uf.union(first, j)
+
+    if not opts.exact_only and threshold > 0:
+        hashed_idxs = [i for i in valid_idxs if items[i].dhash_int is not None]
+        # Simple O(N^2) integer XOR bit_count is very fast in Python 3.11+ for a few thousand images.
+        # For > 8000 images, bucket by 16-bit prefix slices (pigeonhole principle isn't exact for d>3,
+        # so we still do direct comparison up to reasonable scale with early exact grouping).
+        exact_reps: List[int] = []
+        seen_dh: Dict[int, int] = {}
+        for i in hashed_idxs:
+            dh = int(items[i].dhash_int)
+            if dh in seen_dh:
+                uf.union(seen_dh[dh], i)
+            else:
+                seen_dh[dh] = i
+                exact_reps.append(i)
+        n_rep = len(exact_reps)
+        hashes = [int(items[i].dhash_int) for i in exact_reps]
+        for a in range(n_rep):
+            ha = hashes[a]
+            ia = exact_reps[a]
+            for b in range(a + 1, n_rep):
+                if (ha ^ hashes[b]).bit_count() <= threshold:
+                    uf.union(ia, exact_reps[b])
+
+    clusters_map: Dict[int, List[int]] = defaultdict(list)
+    for i in valid_idxs:
+        clusters_map[uf.find(i)].append(i)
+
+    # Sort multi-member clusters deterministically by size desc then primary name
+    multi_clusters = [idxs for idxs in clusters_map.values() if len(idxs) > 1]
+    multi_clusters.sort(key=lambda idxs: (-len(idxs), items[idxs[0]].rel_path))
+
+    for c_num, idxs in enumerate(multi_clusters, 1):
+        cid = f"c{c_num:04d}"
+        idxs.sort(key=lambda i: (-items[i].area, -items[i].sharpness, -items[i].size_bytes, items[i].rel_path))
+        primary_idx = idxs[0]
+        primary = items[primary_idx]
+        primary.cluster_id = cid
+        primary.is_cluster_primary = True
+        primary.dup_kind = "unique"
+        primary.hamming_to_keep = 0
+        primary.status = "keep"
+
+        for j in idxs[1:]:
+            it = items[j]
+            it.cluster_id = cid
+            it.is_cluster_primary = False
+            if it.sha256 == primary.sha256:
+                it.dup_kind = "exact"
+                it.hamming_to_keep = 0
+            else:
+                it.dup_kind = "near"
+                if it.dhash_int is not None and primary.dhash_int is not None:
+                    it.hamming_to_keep = hamming_distance(it.dhash_int, primary.dhash_int)
+            it.status = "dup"
+
+    return items, False
+
+
+def _fps_pick(
+    candidates: List[PrepItem],
+    count: int,
+    already: List[PrepItem],
+    strategy: str,
+) -> List[PrepItem]:
+    if count <= 0 or not candidates:
+        return []
+    if len(candidates) <= count:
+        return list(candidates)
+
+    if strategy == "sharpness":
+        ranked = sorted(candidates, key=lambda x: x.quality_key(), reverse=True)
+        return ranked[:count]
+
+    remaining = list(candidates)
+    chosen: List[PrepItem] = []
+    if not already:
+        remaining.sort(key=lambda x: (x.sharpness, x.area), reverse=True)
+        chosen.append(remaining.pop(0))
+    while len(chosen) < count and remaining:
+        refs = already + chosen
+        best_idx = 0
+        best_score = (-1, -1.0, -1)
+        for idx, cand in enumerate(remaining):
+            if cand.dhash_int is None:
+                min_d = 0
+            else:
+                dists = [
+                    hamming_distance(cand.dhash_int, r.dhash_int)
+                    for r in refs
+                    if r.dhash_int is not None
+                ]
+                min_d = min(dists) if dists else 64
+            score = (min_d, cand.sharpness, cand.area)
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+        chosen.append(remaining.pop(best_idx))
+    return chosen
+
+
+def _select_from_group(
+    group_items: List[PrepItem],
+    quota: int,
+    landscape_ratio_pct: float,
+    drop_blur_pct: float,
+    strategy: str,
+) -> Tuple[set[str], set[str]]:
+    """Return (selected_rel_paths, dropped_rel_paths) for a single directory group."""
+    if not group_items:
+        return set(), set()
+
+    pool = list(group_items)
+    dropped_blur: set[str] = set()
+    blur_pct = max(0.0, min(80.0, float(drop_blur_pct or 0.0)))
+    if blur_pct > 0 and len(pool) >= 4:
+        drop_n = int(len(pool) * (blur_pct / 100.0))
+        if drop_n > 0:
+            ranked_low = sorted(pool, key=lambda x: (x.sharpness, x.area))
+            for it in ranked_low[:drop_n]:
+                dropped_blur.add(it.rel_path)
+            pool = [it for it in pool if it.rel_path not in dropped_blur]
+
+    if quota <= 0 or len(pool) <= quota:
+        return {it.rel_path for it in pool}, dropped_blur
+
+    l_ratio = max(0.0, min(100.0, float(landscape_ratio_pct or 0.0))) / 100.0
+    if l_ratio > 0:
+        landscapes = [it for it in pool if it.orientation == "landscape"]
+        others = [it for it in pool if it.orientation != "landscape"]
+        target_l = min(len(landscapes), round(quota * l_ratio))
+        target_o = quota - target_l
+        if target_o > len(others):
+            target_o = len(others)
+            target_l = min(len(landscapes), quota - target_o)
+        picked_l = _fps_pick(landscapes, target_l, [], strategy)
+        picked_o = _fps_pick(others, target_o, picked_l, strategy)
+        picked = picked_l + picked_o
+    else:
+        picked = _fps_pick(pool, quota, [], strategy)
+
+    selected = {it.rel_path for it in picked}
+    dropped = dropped_blur | {it.rel_path for it in pool if it.rel_path not in selected}
+    return selected, dropped
+
+
+def apply_sampling_rules(
+    items: Sequence[PrepItem],
+    options: PrepSampleOptions,
+) -> None:
+    """Recompute item statuses in-place respecting manual overrides, clusters, exclusions, and quotas."""
+    excluded_set = set(options.excluded_dirs or [])
+    default_cap = max(0, int(options.default_dir_cap or 0))
+    target_total = max(0, int(options.target_total or 0))
+    strategy = "sharpness" if options.strategy == "sharpness" else "fps"
+
+    # Reset auto statuses while preserving errors and manual overrides
+    base_candidates: Dict[str, List[PrepItem]] = defaultdict(list)
+    for it in items:
+        if it.error:
+            it.status = "error"
+            continue
+        if it.group_dir in excluded_set and it.manual_override != "keep":
+            it.status = "excluded_dir"
+            continue
+        if it.manual_override == "skip":
+            it.status = "manual_skip"
+            continue
+        if it.manual_override == "keep":
+            it.status = "keep"
+            continue
+        if it.dup_kind in ("exact", "near") and not it.is_cluster_primary:
+            it.status = "dup"
+            continue
+        it.status = "keep"
+        base_candidates[it.group_dir].append(it)
+
+    # First apply per-directory caps (manual dir quota overrides default_dir_cap)
+    after_dir_cap: Dict[str, List[PrepItem]] = {}
+    for gdir, g_items in base_candidates.items():
+        manual_q = options.dir_quotas.get(gdir)
+        if manual_q is not None and int(manual_q) >= 0:
+            quota = int(manual_q)
+        else:
+            quota = default_cap
+        # Manual quota == 0 means unlimited unless explicitly excluded via excluded_dirs
+        sel_paths, _ = _select_from_group(
+            g_items,
+            quota=quota,
+            landscape_ratio_pct=options.landscape_ratio_pct,
+            drop_blur_pct=options.drop_blur_pct,
+            strategy=strategy,
+        )
+        kept_group: List[PrepItem] = []
+        for it in g_items:
+            if it.rel_path in sel_paths:
+                it.status = "keep"
+                kept_group.append(it)
+            else:
+                it.status = "sampled_out"
+        if kept_group:
+            after_dir_cap[gdir] = kept_group
+
+    # If target_total is set, rebalance across remaining groups proportionally with max fairness
+    if target_total > 0:
+        manual_kept_count = sum(1 for it in items if it.manual_override == "keep" and not it.error)
+        remaining_budget = max(0, target_total - manual_kept_count)
+        total_avail = sum(len(v) for v in after_dir_cap.values())
+        if total_avail > remaining_budget:
+            if remaining_budget == 0:
+                for g_items in after_dir_cap.values():
+                    for it in g_items:
+                        it.status = "sampled_out"
+            else:
+                # Water-filling / proportional allocation so small sets are not crushed
+                group_names = sorted(after_dir_cap.keys())
+                alloc: Dict[str, int] = {g: 0 for g in group_names}
+                caps = {g: len(after_dir_cap[g]) for g in group_names}
+                left = remaining_budget
+                while left > 0:
+                    active = [g for g in group_names if alloc[g] < caps[g]]
+                    if not active:
+                        break
+                    share = max(1, left // len(active))
+                    progressed = False
+                    for g in active:
+                        if left <= 0:
+                            break
+                        give = min(share, caps[g] - alloc[g], left)
+                        if give > 0:
+                            alloc[g] += give
+                            left -= give
+                            progressed = True
+                    if not progressed:
+                        break
+                for g in group_names:
+                    sel_paths, _ = _select_from_group(
+                        after_dir_cap[g],
+                        quota=alloc[g],
+                        landscape_ratio_pct=options.landscape_ratio_pct,
+                        drop_blur_pct=0.0,  # already applied above
+                        strategy=strategy,
+                    )
+                    for it in after_dir_cap[g]:
+                        it.status = "keep" if it.rel_path in sel_paths else "sampled_out"
+
+
+def build_prep_snapshot(
+    root: Path,
+    items: Sequence[PrepItem],
+    recursive: bool,
+    scan_options: PrepScanOptions,
+    sample_options: PrepSampleOptions,
+) -> Dict[str, Any]:
+    counts: Dict[str, int] = {
+        "total": len(items),
+        "keep": 0,
+        "dup_exact": 0,
+        "dup_near": 0,
+        "sampled_out": 0,
+        "excluded_dir": 0,
+        "manual_skip": 0,
+        "error": 0,
+        "portrait": 0,
+        "landscape": 0,
+        "square": 0,
+    }
+    group_map: Dict[str, Dict[str, Any]] = {}
+    cluster_map: Dict[str, List[PrepItem]] = defaultdict(list)
+
+    for it in items:
+        if it.status == "keep":
+            counts["keep"] += 1
+            if it.orientation in ("portrait", "landscape", "square"):
+                counts[it.orientation] += 1
+        elif it.status == "dup":
+            if it.dup_kind == "exact":
+                counts["dup_exact"] += 1
+            else:
+                counts["dup_near"] += 1
+        elif it.status in counts:
+            counts[it.status] += 1
+
+        if it.cluster_id:
+            cluster_map[it.cluster_id].append(it)
+
+        g = group_map.setdefault(
+            it.group_dir,
+            {
+                "group_dir": it.group_dir,
+                "total": 0,
+                "unique": 0,
+                "keep": 0,
+                "dup": 0,
+                "portrait": 0,
+                "landscape": 0,
+                "excluded": it.group_dir in set(sample_options.excluded_dirs or []),
+                "quota": sample_options.dir_quotas.get(it.group_dir, 0),
+            },
+        )
+        g["total"] += 1
+        if not it.error and (it.dup_kind == "unique" or it.is_cluster_primary):
+            g["unique"] += 1
+        if it.status == "keep":
+            g["keep"] += 1
+            if it.orientation == "portrait":
+                g["portrait"] += 1
+            elif it.orientation == "landscape":
+                g["landscape"] += 1
+        elif it.status == "dup":
+            g["dup"] += 1
+
+    clusters: List[Dict[str, Any]] = []
+    for cid in sorted(cluster_map.keys()):
+        members = sorted(
+            cluster_map[cid],
+            key=lambda m: (0 if m.is_cluster_primary else 1, -m.area, -m.sharpness, m.rel_path),
+        )
+        has_exact = any(m.dup_kind == "exact" for m in members)
+        has_near = any(m.dup_kind == "near" for m in members)
+        kind = "exact" if has_exact and not has_near else ("near" if has_near and not has_exact else "mixed")
+        clusters.append(
+            {
+                "cluster_id": cid,
+                "kind": kind,
+                "count": len(members),
+                "keep_count": sum(1 for m in members if m.status == "keep"),
+                "members": [m.to_public_dict() for m in members],
+            }
+        )
+
+    counts["clusters"] = len(clusters)
+    counts["dup_total"] = counts["dup_exact"] + counts["dup_near"]
+
+    groups = [group_map[k] for k in sorted(group_map.keys())]
+    return {
+        "folder": str(root),
+        "recursive": recursive,
+        "scanned": len(items) > 0,
+        "counts": counts,
+        "groups": groups,
+        "clusters": clusters,
+        "items": [it.to_public_dict() for it in items],
+        "scan_options": asdict(scan_options),
+        "sample_options": asdict(sample_options),
+    }
+
+
+def _safe_group_slug(group_dir: str, idx: int) -> str:
+    return f"g{idx:02d}"
+
+
+def _write_resized_jpeg(src: Path, dst: Path, max_side: int, quality: int) -> Tuple[int, int]:
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            if im.mode == "P":
+                im = im.convert("RGBA")
+            bg.paste(im, mask=im.split()[-1] if "A" in im.mode else None)
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        if max_side > 0 and max(im.size) > max_side:
+            im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        w, h = im.size
+        im.save(tmp, format="JPEG", quality=max(60, min(100, int(quality))), subsampling=0, optimize=True)
+    os.replace(tmp, dst)
+    return w, h
+
+
+def _copy_or_link(src: Path, dst: Path, mode: str) -> None:
+    if dst.exists():
+        dst.unlink()
+    if mode == "hardlink":
+        try:
+            os.link(src, dst)
+            return
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+
+
+def export_prep_selection(
+    root: Path,
+    items: Sequence[PrepItem],
+    options: PrepExportOptions,
+) -> Dict[str, Any]:
+    """Export all `keep` items to a separate output directory without touching source images."""
+    raw_out = (options.output_dir or "").strip().strip('"')
+    if not raw_out:
+        raise ValueError(tr("Output directory is required.", "请填写导出目录。"))
+    out_dir = Path(raw_out).expanduser().resolve()
+    root_resolved = root.expanduser().resolve()
+
+    if out_dir == root_resolved:
+        raise ValueError(
+            tr(
+                "Output directory cannot be the same as the source folder.",
+                "导出目录不能与源图片目录相同。",
+            )
+        )
+    try:
+        out_dir.relative_to(root_resolved)
+        raise ValueError(
+            tr(
+                "Output directory cannot be placed inside the source folder.",
+                "导出目录不能位于源图片目录内部。",
+            )
+        )
+    except ValueError as exc:
+        if "cannot be placed inside" in str(exc) or "不能位于源图片目录内部" in str(exc):
+            raise
+
+    kept = [it for it in items if it.status == "keep" and not it.error]
+    if not kept:
+        raise ValueError(tr("No images are currently marked as Keep.", "当前没有标记为保留的图片。"))
+
+    if out_dir.exists():
+        existing = list(out_dir.iterdir())
+        if existing and not options.overwrite:
+            return {
+                "status": "conflict",
+                "output_dir": str(out_dir),
+                "existing_count": len(existing),
+                "message": tr(
+                    f"Output directory is not empty ({len(existing)} entries). Confirm overwrite to continue.",
+                    f"导出目录非空（已有 {len(existing)} 项），请确认覆盖后继续。",
+                ),
+            }
+        if existing and options.overwrite:
+            for entry in existing:
+                if entry.is_dir():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mode = options.mode if options.mode in ("resize", "copy", "hardlink") else "resize"
+    naming = options.naming if options.naming in ("group_seq", "preserve") else "group_seq"
+    max_side = max(0, int(options.max_side or 0))
+    quality = max(60, min(100, int(options.jpeg_quality or 95)))
+
+    # Stable group ordering for clean filenames
+    groups_sorted = sorted({it.group_dir for it in kept})
+    group_slug = {g: _safe_group_slug(g, idx) for idx, g in enumerate(groups_sorted, 1)}
+    group_seq_counter: Dict[str, int] = defaultdict(int)
+
+    manifest_rows: List[Dict[str, Any]] = []
+    total_bytes = 0
+    exported_count = 0
+
+    for it in sorted(kept, key=lambda x: (x.group_dir, x.rel_path)):
+        src = resolve_safe_path(root_resolved, it.rel_path)
+        if not src.exists():
+            continue
+        if naming == "preserve":
+            dst_rel = Path(it.rel_path)
+            if mode == "resize":
+                dst_rel = dst_rel.with_suffix(".jpg")
+            dst = out_dir / dst_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            group_seq_counter[it.group_dir] += 1
+            seq = group_seq_counter[it.group_dir]
+            ext = ".jpg" if mode == "resize" else (src.suffix.lower() or ".jpg")
+            dst = out_dir / f"{group_slug[it.group_dir]}_{seq:03d}{ext}"
+
+        # Avoid accidental collision on preserve mode with mixed extensions
+        if dst.exists():
+            stem = dst.stem
+            suffix = dst.suffix
+            n = 2
+            while dst.exists():
+                dst = dst.with_name(f"{stem}_{n}{suffix}")
+                n += 1
+
+        if mode == "resize":
+            out_w, out_h = _write_resized_jpeg(src, dst, max_side=max_side, quality=quality)
+        else:
+            _copy_or_link(src, dst, mode)
+            out_w, out_h = it.width, it.height
+
+        sz = dst.stat().st_size
+        total_bytes += sz
+        exported_count += 1
+        manifest_rows.append(
+            {
+                "dst_name": dst.relative_to(out_dir).as_posix(),
+                "group_id": group_slug[it.group_dir],
+                "src_group_dir": it.group_dir,
+                "src_rel_path": it.rel_path,
+                "width": it.width,
+                "height": it.height,
+                "out_width": out_w,
+                "out_height": out_h,
+                "orientation": it.orientation,
+                "sharpness": it.sharpness,
+                "out_bytes": sz,
+            }
+        )
+
+    manifest_path = ""
+    if options.write_manifest:
+        m_path = out_dir / "prep_manifest.csv"
+        tmp_m = m_path.with_name(".prep_manifest.csv.tmp")
+        fields = [
+            "dst_name",
+            "group_id",
+            "src_group_dir",
+            "src_rel_path",
+            "width",
+            "height",
+            "out_width",
+            "out_height",
+            "orientation",
+            "sharpness",
+            "out_bytes",
+        ]
+        with tmp_m.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(manifest_rows)
+        os.replace(tmp_m, m_path)
+        manifest_path = str(m_path)
+
+    return {
+        "status": "ok",
+        "output_dir": str(out_dir),
+        "exported_count": exported_count,
+        "total_bytes": total_bytes,
+        "mode": mode,
+        "naming": naming,
+        "manifest_path": manifest_path,
+    }

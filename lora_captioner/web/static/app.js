@@ -1,5 +1,5 @@
 const state = {
-  mode: "caption", // caption | curation | metadata
+  mode: "caption", // prep | curation | caption | metadata
   config: null,
   presets: [],
   folder: "",
@@ -12,10 +12,29 @@ const state = {
   dirty: false,
   jobTimer: null,
   curJobTimer: null,
+  prepJobTimer: null,
   activeJobKind: "caption",
   selectedPresetEditorId: "",
   batchSavedExtraId: "",
   seenUpdatesCount: 0,
+  prep: {
+    loaded: false,
+    scanned: false,
+    items: [],
+    groups: [],
+    clusters: [],
+    counts: {},
+    filter: "clusters", // clusters | keep | dup | all
+    search: "",
+    selectedClusterId: "",
+    selectedPath: "",
+    excludedDirs: [],
+    dirQuotas: {},
+    defaultExportDir: "",
+    lastExportDir: "",
+    scanOptions: { dhash_threshold: 6, exact_only: false },
+    sampleOptions: { target_total: 0, default_dir_cap: 0, landscape_ratio_pct: 0, drop_blur_pct: 0, strategy: "fps" },
+  },
   curation: {
     loaded: false,
     items: [],
@@ -655,6 +674,11 @@ async function openFolder(folderPath, options = {}) {
     } else {
       state.curation.loaded = false;
     }
+    if (state.mode === "prep") {
+      await loadPrepState();
+    } else {
+      state.prep.loaded = false;
+    }
   } catch (err) {
     if (!silent) toast(err.message, "err");
   }
@@ -677,6 +701,11 @@ async function refreshCurrentFolder() {
       await loadCurationForCurrentFolder();
     } else {
       state.curation.loaded = false;
+    }
+    if (state.mode === "prep") {
+      await loadPrepState();
+    } else {
+      state.prep.loaded = false;
     }
     toast(t("toast.refreshedFolder", { n: state.items.length }));
   } finally {
@@ -1095,7 +1124,9 @@ function wireEvents() {
   $("batchManagePresetsBtn").addEventListener("click", openPresetManagerFromBatch);
   $("startBatchBtn").addEventListener("click", startBatchJob);
   $("cancelJobBtn").addEventListener("click", async () => {
-    const endpoint = state.activeJobKind === "curation" ? "/api/curation/cancel" : "/api/jobs/cancel";
+    const endpoint = state.activeJobKind === "curation"
+      ? "/api/curation/cancel"
+      : (state.activeJobKind === "prep" ? "/api/prep/cancel" : "/api/jobs/cancel");
     await api(endpoint, { method: "POST" });
     toast(t("toast.cancelSent"));
   });
@@ -1178,6 +1209,7 @@ function wireEvents() {
     }
   });
 
+  wirePrepEvents();
   wireCurationEvents();
   wireMetadataEvents();
 }
@@ -1189,7 +1221,7 @@ const MODE_STORAGE_KEY = "lora_captioner.mode";
 function getSavedMode() {
   try {
     const v = localStorage.getItem(MODE_STORAGE_KEY);
-    return (v === "curation" || v === "metadata") ? v : "caption";
+    return (v === "prep" || v === "curation" || v === "metadata") ? v : "caption";
   } catch (_) {
     return "caption";
   }
@@ -1197,7 +1229,7 @@ function getSavedMode() {
 
 function saveMode(mode) {
   try {
-    const v = (mode === "curation" || mode === "metadata") ? mode : "caption";
+    const v = (mode === "prep" || mode === "curation" || mode === "metadata") ? mode : "caption";
     localStorage.setItem(MODE_STORAGE_KEY, v);
   } catch (_) {
     // Ignore storage errors (e.g. private browsing restrictions).
@@ -1206,14 +1238,17 @@ function saveMode(mode) {
 
 function setMode(mode, options = {}) {
   const { persist = true, load = true } = options;
-  state.mode = (mode === "curation" || mode === "metadata") ? mode : "caption";
+  state.mode = (mode === "prep" || mode === "curation" || mode === "metadata") ? mode : "caption";
   if (persist) saveMode(state.mode);
+  $("modePrepBtn").classList.toggle("active", state.mode === "prep");
   $("modeCaptionBtn").classList.toggle("active", state.mode === "caption");
   $("modeCurationBtn").classList.toggle("active", state.mode === "curation");
   $("modeMetadataBtn").classList.toggle("active", state.mode === "metadata");
+  $("prepWorkspace").classList.toggle("hidden", state.mode !== "prep");
   $("captionWorkspace").classList.toggle("hidden", state.mode !== "caption");
   $("curationWorkspace").classList.toggle("hidden", state.mode !== "curation");
   $("metadataWorkspace").classList.toggle("hidden", state.mode !== "metadata");
+  $("prepTopActions").classList.toggle("hidden", state.mode !== "prep");
   $("captionTopActions").classList.toggle("hidden", state.mode !== "caption");
   $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
   $("metadataTopActions").classList.toggle("hidden", state.mode !== "metadata");
@@ -1223,6 +1258,8 @@ function setMode(mode, options = {}) {
   if (topbarDivider) topbarDivider.classList.toggle("hidden", state.mode === "metadata");
   if (load && state.mode === "curation" && state.folder) {
     loadCurationForCurrentFolder();
+  } else if (load && state.mode === "prep" && state.folder) {
+    loadPrepState();
   }
 }
 
@@ -2606,6 +2643,9 @@ function rerenderForLanguage() {
   }
   updateCharCount();
 
+  if (state.prep.loaded) {
+    renderPrepAll();
+  }
   if (state.curation.loaded) {
     $("curProgressSummary").textContent = t("cur.progressSummary", {
       checked: state.curation.checkedCount,
@@ -3858,9 +3898,586 @@ async function init() {
       showJobBanner(data.curation_job);
       startCurationJobPolling();
     }
+    if (data.prep_job && data.prep_job.status === "running") {
+      state.activeJobKind = "prep";
+      showJobBanner(data.prep_job);
+      startPrepJobPolling();
+    }
   } catch (err) {
     toast(t("err.initFailed", { msg: err.message }), "err");
   }
+}
+
+// ---------------- Preprocessing / Dedupe Workbench ----------------
+
+function prepBadgeInfo(item) {
+  if (!item) return { cls: "", label: "" };
+  if (item.error || item.status === "error") return { cls: "skip", label: t("prep.badgeError") };
+  if (item.status === "keep") return { cls: "keep", label: t("prep.badgeKeep") };
+  if (item.status === "dup") {
+    if (item.dup_kind === "exact") return { cls: "dup_exact", label: t("prep.badgeDupExact") };
+    return { cls: "dup_near", label: t("prep.badgeDupNear", { d: item.hamming_to_keep || 0 }) };
+  }
+  if (item.status === "sampled_out") return { cls: "skip", label: t("prep.badgeSampledOut") };
+  if (item.status === "excluded_dir") return { cls: "skip", label: t("prep.badgeExcluded") };
+  if (item.status === "manual_skip") return { cls: "skip", label: t("prep.badgeSkip") };
+  return { cls: "", label: item.status || "" };
+}
+
+function prepClusterKindLabel(kind) {
+  if (kind === "exact") return t("prep.clusterKindExact");
+  if (kind === "near") return t("prep.clusterKindNear");
+  return t("prep.clusterKindMixed");
+}
+
+function applyPrepSnapshot(snap) {
+  const p = state.prep;
+  p.loaded = true;
+  p.scanned = Boolean(snap.scanned);
+  p.items = snap.items || [];
+  p.groups = snap.groups || [];
+  p.clusters = snap.clusters || [];
+  p.counts = snap.counts || {};
+  p.defaultExportDir = snap.default_export_dir || "";
+  if (snap.scan_options) {
+    p.scanOptions = snap.scan_options;
+    $("prepDhashThreshold").value = snap.scan_options.dhash_threshold ?? 6;
+    $("prepExactOnlyCheck").checked = Boolean(snap.scan_options.exact_only);
+  }
+  if (snap.sample_options) {
+    p.sampleOptions = snap.sample_options;
+    p.excludedDirs = Array.isArray(snap.sample_options.excluded_dirs) ? [...snap.sample_options.excluded_dirs] : [];
+    p.dirQuotas = (snap.sample_options.dir_quotas && typeof snap.sample_options.dir_quotas === "object")
+      ? { ...snap.sample_options.dir_quotas }
+      : {};
+    $("prepTargetTotal").value = snap.sample_options.target_total ?? 0;
+    $("prepDefaultCap").value = snap.sample_options.default_dir_cap ?? 0;
+    $("prepLandscapeRatio").value = snap.sample_options.landscape_ratio_pct ?? 0;
+    $("prepDropBlurPct").value = snap.sample_options.drop_blur_pct ?? 0;
+    $("prepStrategySelect").value = snap.sample_options.strategy || "fps";
+  }
+  if (!$("prepExportDirInput").value.trim() && p.defaultExportDir) {
+    $("prepExportDirInput").value = p.defaultExportDir;
+  }
+  if (p.filter === "clusters") {
+    if (!p.selectedClusterId || !p.clusters.some((c) => c.cluster_id === p.selectedClusterId)) {
+      p.selectedClusterId = p.clusters[0] ? p.clusters[0].cluster_id : "";
+    }
+  } else if (p.selectedPath && !p.items.some((it) => it.rel_path === p.selectedPath)) {
+    p.selectedPath = "";
+  }
+  renderPrepAll();
+  if (snap.job && snap.job.status === "running" && !state.prepJobTimer) {
+    state.activeJobKind = "prep";
+    showJobBanner(snap.job);
+    startPrepJobPolling();
+  }
+}
+
+async function loadPrepState() {
+  if (!state.folder) return;
+  try {
+    const snap = await api("/api/prep/state");
+    applyPrepSnapshot(snap);
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function renderPrepAll() {
+  const p = state.prep;
+  const c = p.counts || {};
+  $("prepCountClusters").textContent = c.clusters || 0;
+  $("prepCountKeep").textContent = c.keep || 0;
+  $("prepCountDup").textContent = c.dup_total || 0;
+  $("prepCountAll").textContent = c.total || 0;
+  if (!p.scanned) {
+    $("prepSummaryStrip").textContent = t("prep.emptySummary");
+  } else {
+    $("prepSummaryStrip").textContent = t("prep.summaryLine", {
+      total: c.total || 0,
+      keep: c.keep || 0,
+      p: c.portrait || 0,
+      l: c.landscape || 0,
+      dup: c.dup_total || 0,
+      ex: c.dup_exact || 0,
+      nr: c.dup_near || 0,
+      clusters: c.clusters || 0,
+    });
+  }
+  renderPrepGroups();
+  renderPrepSideList();
+  renderPrepStage();
+}
+
+function renderPrepGroups() {
+  const box = $("prepGroupsBox");
+  box.innerHTML = "";
+  if (!state.prep.groups.length) {
+    const hint = document.createElement("div");
+    hint.className = "empty-hint";
+    hint.style.padding = "10px 6px";
+    hint.textContent = t("prep.groupsEmpty");
+    box.appendChild(hint);
+    return;
+  }
+  state.prep.groups.forEach((g) => {
+    const row = document.createElement("div");
+    const isExcl = state.prep.excludedDirs.includes(g.group_dir);
+    row.className = `prep-group-row${isExcl ? " excluded" : ""}`;
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isExcl;
+    chk.title = t("prep.groupExcludeTitle");
+    chk.addEventListener("change", () => {
+      if (chk.checked) {
+        if (!state.prep.excludedDirs.includes(g.group_dir)) state.prep.excludedDirs.push(g.group_dir);
+      } else {
+        state.prep.excludedDirs = state.prep.excludedDirs.filter((d) => d !== g.group_dir);
+      }
+      row.classList.toggle("excluded", chk.checked);
+    });
+
+    const name = document.createElement("span");
+    name.className = "prep-group-name";
+    name.textContent = g.group_dir;
+    name.title = g.group_dir;
+
+    const meta = document.createElement("span");
+    meta.className = "prep-group-meta";
+    meta.textContent = `${g.keep}/${g.unique}`;
+
+    const qInput = document.createElement("input");
+    qInput.type = "number";
+    qInput.min = "0";
+    qInput.step = "1";
+    qInput.className = "prep-group-quota";
+    qInput.title = t("prep.groupQuotaTitle");
+    qInput.value = String(state.prep.dirQuotas[g.group_dir] ?? 0);
+    qInput.addEventListener("change", () => {
+      const val = Math.max(0, parseInt(qInput.value, 10) || 0);
+      if (val > 0) state.prep.dirQuotas[g.group_dir] = val;
+      else delete state.prep.dirQuotas[g.group_dir];
+    });
+
+    row.append(chk, name, meta, qInput);
+    box.appendChild(row);
+  });
+}
+
+function renderPrepSideList() {
+  const list = $("prepSideList");
+  list.innerHTML = "";
+  const p = state.prep;
+  const q = (p.search || "").trim().toLowerCase();
+
+  if (!p.scanned) {
+    const hint = document.createElement("div");
+    hint.className = "empty-hint";
+    hint.textContent = t("prep.emptyHint");
+    list.appendChild(hint);
+    return;
+  }
+
+  if (p.filter === "clusters") {
+    const clusters = p.clusters.filter((cl) => {
+      if (!q) return true;
+      return cl.cluster_id.toLowerCase().includes(q)
+        || cl.members.some((m) => m.rel_path.toLowerCase().includes(q));
+    });
+    if (!clusters.length) {
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent = q ? t("prep.noMatch") : t("prep.noClusters");
+      list.appendChild(hint);
+      return;
+    }
+    clusters.forEach((cl) => {
+      const el = document.createElement("div");
+      el.className = `prep-cluster-item${cl.cluster_id === p.selectedClusterId ? " active" : ""}`;
+      const left = document.createElement("div");
+      left.className = "prep-cluster-left";
+      const thumb = document.createElement("img");
+      thumb.className = "prep-cluster-thumb";
+      const primary = cl.members[0];
+      if (primary) thumb.src = `/api/thumb?path=${encodeURIComponent(primary.rel_path)}`;
+      const info = document.createElement("div");
+      info.className = "prep-cluster-info";
+      const title = document.createElement("div");
+      title.className = "prep-cluster-title";
+      title.textContent = `${cl.cluster_id} · ${prepClusterKindLabel(cl.kind)}`;
+      const sub = document.createElement("div");
+      sub.className = "prep-cluster-sub";
+      sub.textContent = t("prep.clusterMeta", { count: cl.count, keep: cl.keep_count });
+      info.append(title, sub);
+      left.append(thumb, info);
+      el.appendChild(left);
+      el.addEventListener("click", () => {
+        p.selectedClusterId = cl.cluster_id;
+        renderPrepSideList();
+        renderPrepStage();
+      });
+      list.appendChild(el);
+    });
+    return;
+  }
+
+  const filtered = p.items.filter((it) => {
+    if (p.filter === "keep" && it.status !== "keep") return false;
+    if (p.filter === "dup" && it.status !== "dup") return false;
+    if (q && !it.rel_path.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    const hint = document.createElement("div");
+    hint.className = "empty-hint";
+    hint.textContent = t("prep.noMatch");
+    list.appendChild(hint);
+    return;
+  }
+
+  const limit = Math.min(filtered.length, 400);
+  for (let i = 0; i < limit; i++) {
+    const it = filtered[i];
+    const card = document.createElement("div");
+    card.className = `thumb-card${it.rel_path === p.selectedPath ? " active" : ""}`;
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
+    img.alt = it.name;
+    const tag = document.createElement("span");
+    const bi = prepBadgeInfo(it);
+    const tagCls = bi.cls === "dup_exact" ? "dup-exact" : (bi.cls === "dup_near" ? "dup" : bi.cls);
+    tag.className = `prep-thumb-tag ${tagCls}`;
+    tag.textContent = bi.label;
+    const cap = document.createElement("div");
+    cap.className = "thumb-name";
+    cap.textContent = it.name;
+    cap.title = it.rel_path;
+    card.append(img, tag, cap);
+    card.addEventListener("click", () => {
+      p.selectedPath = it.rel_path;
+      renderPrepSideList();
+      renderPrepStage();
+    });
+    list.appendChild(card);
+  }
+}
+
+function renderPrepStage() {
+  const p = state.prep;
+  const emptyEl = $("prepEmptyStage");
+  const clusterEl = $("prepClusterView");
+  const singleEl = $("prepSingleView");
+  const keepBtn = $("prepKeepBtn");
+  const skipBtn = $("prepSkipBtn");
+  const promoteBtn = $("prepPromoteBtn");
+  const clearBtn = $("prepClearBtn");
+
+  emptyEl.classList.add("hidden");
+  clusterEl.classList.add("hidden");
+  singleEl.classList.add("hidden");
+  keepBtn.classList.add("hidden");
+  skipBtn.classList.add("hidden");
+  promoteBtn.classList.add("hidden");
+  clearBtn.classList.add("hidden");
+
+  if (!p.scanned) {
+    $("prepStageTitle").textContent = t("prep.stageIdle");
+    $("prepStageMeta").textContent = "";
+    emptyEl.classList.remove("hidden");
+    return;
+  }
+
+  if (p.filter === "clusters") {
+    const cl = p.clusters.find((c) => c.cluster_id === p.selectedClusterId);
+    if (!cl) {
+      $("prepStageTitle").textContent = t("prep.noClusters");
+      $("prepStageMeta").textContent = "";
+      emptyEl.classList.remove("hidden");
+      return;
+    }
+    $("prepStageTitle").textContent = t("prep.clusterTitle", {
+      id: cl.cluster_id,
+      kind: prepClusterKindLabel(cl.kind),
+    });
+    $("prepStageMeta").textContent = t("prep.clusterMeta", { count: cl.count, keep: cl.keep_count });
+    clusterEl.innerHTML = "";
+    cl.members.forEach((m) => {
+      const card = document.createElement("div");
+      const stateCls = m.status === "keep" ? "is-keep" : (m.status === "dup" ? "is-dup" : "");
+      card.className = `prep-member-card ${stateCls}`;
+
+      const wrap = document.createElement("div");
+      wrap.className = "prep-member-img-wrap";
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.src = `/api/thumb?path=${encodeURIComponent(m.rel_path)}`;
+      img.alt = m.name;
+      wrap.appendChild(img);
+      const badge = document.createElement("span");
+      const bi = prepBadgeInfo(m);
+      badge.className = `prep-member-badge ${bi.cls}`;
+      badge.textContent = bi.label;
+      wrap.appendChild(badge);
+      wrap.addEventListener("click", () => {
+        p.filter = "all";
+        p.selectedPath = m.rel_path;
+        document.querySelectorAll("[data-prep-filter]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.prepFilter === "all");
+        });
+        renderPrepSideList();
+        renderPrepStage();
+      });
+
+      const meta = document.createElement("div");
+      meta.className = "prep-member-meta";
+      const name = document.createElement("div");
+      name.className = "prep-member-name";
+      name.textContent = m.rel_path;
+      name.title = m.rel_path;
+      const dims = document.createElement("div");
+      dims.className = "muted mono";
+      const mb = (m.size_bytes / (1024 * 1024)).toFixed(2);
+      dims.textContent = `${m.width}×${m.height} · ${mb}MB · sharp ${m.sharpness}`;
+      const actions = document.createElement("div");
+      actions.className = "prep-member-actions";
+      if (!m.is_cluster_primary) {
+        const prom = document.createElement("button");
+        prom.className = "btn btn-primary btn-sm";
+        prom.textContent = t("prep.promote");
+        prom.addEventListener("click", () => sendPrepDecision([m.rel_path], "promote"));
+        actions.appendChild(prom);
+      }
+      const toggle = document.createElement("button");
+      toggle.className = "btn btn-ghost btn-sm";
+      if (m.status === "keep") {
+        toggle.textContent = t("prep.markSkip");
+        toggle.addEventListener("click", () => sendPrepDecision([m.rel_path], "skip"));
+      } else {
+        toggle.textContent = t("prep.markKeep");
+        toggle.addEventListener("click", () => sendPrepDecision([m.rel_path], "keep"));
+      }
+      actions.appendChild(toggle);
+      meta.append(name, dims, actions);
+      card.append(wrap, meta);
+      clusterEl.appendChild(card);
+    });
+    clusterEl.classList.remove("hidden");
+    return;
+  }
+
+  const it = p.items.find((x) => x.rel_path === p.selectedPath);
+  if (!it) {
+    $("prepStageTitle").textContent = t("viewer.noneSelected");
+    $("prepStageMeta").textContent = "";
+    emptyEl.classList.remove("hidden");
+    return;
+  }
+  const mb = (it.size_bytes / (1024 * 1024)).toFixed(2);
+  $("prepStageTitle").textContent = it.rel_path;
+  $("prepStageMeta").textContent = `${it.width}×${it.height} · ${mb}MB · sharp ${it.sharpness} · ${prepBadgeInfo(it).label}`;
+  $("prepPreviewImg").src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  singleEl.classList.remove("hidden");
+  keepBtn.classList.remove("hidden");
+  skipBtn.classList.remove("hidden");
+  if (it.cluster_id && !it.is_cluster_primary) promoteBtn.classList.remove("hidden");
+  if (it.manual_override) clearBtn.classList.remove("hidden");
+}
+
+async function startPrepScan() {
+  if (!state.folder) {
+    toast(t("prep.openFolderFirst"), "err");
+    return;
+  }
+  try {
+    const job = await api("/api/prep/scan", {
+      method: "POST",
+      body: JSON.stringify({
+        folder: state.folder,
+        recursive: $("recursiveCheck").checked,
+        dhash_threshold: Math.max(0, Math.min(20, parseInt($("prepDhashThreshold").value, 10) || 6)),
+        exact_only: $("prepExactOnlyCheck").checked,
+      }),
+    });
+    state.activeJobKind = "prep";
+    showJobBanner(job);
+    startPrepJobPolling();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function startPrepJobPolling() {
+  if (state.prepJobTimer) clearInterval(state.prepJobTimer);
+  state.activeJobKind = "prep";
+  state.prepJobTimer = setInterval(async () => {
+    try {
+      const { job } = await api("/api/prep/job");
+      showJobBanner(job);
+      if (!job) {
+        clearInterval(state.prepJobTimer);
+        state.prepJobTimer = null;
+        return;
+      }
+      if (job.status !== "running") {
+        clearInterval(state.prepJobTimer);
+        state.prepJobTimer = null;
+        await loadPrepState();
+        if (job.status === "done") {
+          const c = state.prep.counts || {};
+          toast(t("prep.toastScanDone", {
+            keep: c.keep || 0,
+            total: c.total || 0,
+            clusters: c.clusters || 0,
+            dup: c.dup_total || 0,
+          }));
+        } else {
+          toast(t("prep.toastScanStatus", { status: t(`job.status.${job.status}`) }), job.status === "error" ? "err" : "ok");
+        }
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, 1000);
+}
+
+async function applyPrepSampling() {
+  if (!state.prep.scanned) {
+    toast(t("prep.emptySummary"), "err");
+    return;
+  }
+  try {
+    const snap = await api("/api/prep/sample", {
+      method: "POST",
+      body: JSON.stringify({
+        target_total: Math.max(0, parseInt($("prepTargetTotal").value, 10) || 0),
+        default_dir_cap: Math.max(0, parseInt($("prepDefaultCap").value, 10) || 0),
+        landscape_ratio_pct: Math.max(0, Math.min(100, parseFloat($("prepLandscapeRatio").value) || 0)),
+        drop_blur_pct: Math.max(0, Math.min(80, parseFloat($("prepDropBlurPct").value) || 0)),
+        strategy: $("prepStrategySelect").value || "fps",
+        excluded_dirs: state.prep.excludedDirs,
+        dir_quotas: state.prep.dirQuotas,
+      }),
+    });
+    applyPrepSnapshot(snap);
+    toast(t("prep.toastSampled", { keep: (snap.counts && snap.counts.keep) || 0 }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function sendPrepDecision(relPaths, action) {
+  if (!relPaths || !relPaths.length) return;
+  try {
+    const snap = await api("/api/prep/decision", {
+      method: "POST",
+      body: JSON.stringify({ rel_paths: relPaths, action }),
+    });
+    applyPrepSnapshot(snap);
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function runPrepExport(overwrite = false) {
+  if (!state.prep.scanned) {
+    toast(t("prep.emptySummary"), "err");
+    return;
+  }
+  const outDir = $("prepExportDirInput").value.trim() || state.prep.defaultExportDir;
+  try {
+    const res = await api("/api/prep/export", {
+      method: "POST",
+      body: JSON.stringify({
+        output_dir: outDir,
+        mode: $("prepExportModeSelect").value || "resize",
+        max_side: Math.max(0, parseInt($("prepMaxSideInput").value, 10) || 0),
+        jpeg_quality: Math.max(60, Math.min(100, parseInt($("prepQualityInput").value, 10) || 95)),
+        naming: $("prepNamingSelect").value || "group_seq",
+        write_manifest: $("prepWriteManifestCheck").checked,
+        overwrite,
+      }),
+    });
+    if (res.status === "conflict") {
+      if (window.confirm(t("prep.confirmOverwrite", { count: res.existing_count || 0 }))) {
+        await runPrepExport(true);
+      }
+      return;
+    }
+    const mb = ((res.total_bytes || 0) / (1024 * 1024)).toFixed(1);
+    state.prep.lastExportDir = res.output_dir || outDir;
+    const box = $("prepExportResult");
+    box.textContent = t("prep.exportResultText", { n: res.exported_count || 0, mb, dir: state.prep.lastExportDir });
+    box.classList.remove("hidden");
+    $("prepExportJumpRow").classList.remove("hidden");
+    toast(t("prep.toastExported", { n: res.exported_count || 0, mb }));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function wirePrepEvents() {
+  $("modePrepBtn").addEventListener("click", () => setMode("prep"));
+  $("prepTopScanBtn").addEventListener("click", startPrepScan);
+  $("prepTopExportBtn").addEventListener("click", () => runPrepExport(false));
+  $("prepRunScanBtn").addEventListener("click", startPrepScan);
+  $("prepApplySampleBtn").addEventListener("click", applyPrepSampling);
+  $("prepExportBtn").addEventListener("click", () => runPrepExport(false));
+
+  $("prepPickExportDirBtn").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/pick-folder", { method: "POST" });
+      if (res && res.folder) $("prepExportDirInput").value = res.folder;
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  });
+
+  $("prepOpenForCurationBtn").addEventListener("click", async () => {
+    const dir = state.prep.lastExportDir;
+    if (!dir) return;
+    $("recursiveCheck").checked = $("prepNamingSelect").value === "preserve";
+    await openFolder(dir);
+    setMode("curation");
+  });
+  $("prepOpenForCaptionBtn").addEventListener("click", async () => {
+    const dir = state.prep.lastExportDir;
+    if (!dir) return;
+    $("recursiveCheck").checked = $("prepNamingSelect").value === "preserve";
+    await openFolder(dir);
+    setMode("caption");
+  });
+
+  document.querySelectorAll("[data-prep-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-prep-filter]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.prep.filter = btn.dataset.prepFilter;
+      renderPrepSideList();
+      renderPrepStage();
+    });
+  });
+
+  $("prepSearchInput").addEventListener("input", (e) => {
+    state.prep.search = e.target.value;
+    renderPrepSideList();
+  });
+
+  $("prepKeepBtn").addEventListener("click", () => {
+    if (state.prep.selectedPath) sendPrepDecision([state.prep.selectedPath], "keep");
+  });
+  $("prepSkipBtn").addEventListener("click", () => {
+    if (state.prep.selectedPath) sendPrepDecision([state.prep.selectedPath], "skip");
+  });
+  $("prepPromoteBtn").addEventListener("click", () => {
+    if (state.prep.selectedPath) sendPrepDecision([state.prep.selectedPath], "promote");
+  });
+  $("prepClearBtn").addEventListener("click", () => {
+    if (state.prep.selectedPath) sendPrepDecision([state.prep.selectedPath], "clear");
+  });
 }
 
 init();

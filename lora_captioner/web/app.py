@@ -73,6 +73,16 @@ from ..text_utils import (
 )
 from ..vlm_client import list_models
 from .. import lora_metadata as lora_meta
+from ..prep import (
+    PrepExportOptions,
+    PrepItem,
+    PrepSampleOptions,
+    PrepScanOptions,
+    analyze_images,
+    apply_sampling_rules,
+    build_prep_snapshot,
+    export_prep_selection,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PROTECTED_SAFETENSORS_META_KEYS = frozenset(
@@ -252,6 +262,12 @@ class WorkspaceState:
         self.curation_csv_path: Optional[Path] = None
         self.curation_selection_path: Optional[Path] = None
         self.curation_sharp_threshold: float = max(0.0, float(self.cfg.curation_sharp_threshold))
+        self.prep_job: Optional[JobState] = None
+        self.prep_folder: Optional[Path] = None
+        self.prep_recursive: bool = False
+        self.prep_items: List[PrepItem] = []
+        self.prep_scan_options: PrepScanOptions = PrepScanOptions()
+        self.prep_sample_options: PrepSampleOptions = PrepSampleOptions()
         if initial_folder:
             p = Path(initial_folder).expanduser().resolve()
             if p.exists() and p.is_dir():
@@ -389,6 +405,38 @@ class CurationExportBucketsBody(BaseModel):
     only_buckets: Optional[List[str]] = None
     overwrite: bool = False
     clean_all: bool = False
+
+
+class PrepScanBody(BaseModel):
+    folder: Optional[str] = None
+    recursive: Optional[bool] = None
+    dhash_threshold: int = 6
+    exact_only: bool = False
+
+
+class PrepSampleBody(BaseModel):
+    target_total: int = 0
+    default_dir_cap: int = 0
+    landscape_ratio_pct: float = 0.0
+    drop_blur_pct: float = 0.0
+    strategy: str = "fps"  # fps | sharpness
+    excluded_dirs: List[str] = Field(default_factory=list)
+    dir_quotas: Dict[str, int] = Field(default_factory=dict)
+
+
+class PrepDecisionBody(BaseModel):
+    rel_paths: List[str] = Field(default_factory=list)
+    action: str = "keep"  # keep | skip | clear | promote
+
+
+class PrepExportBody(BaseModel):
+    output_dir: str = ""
+    mode: str = "resize"  # resize | copy | hardlink
+    max_side: int = 1536
+    jpeg_quality: int = 95
+    naming: str = "group_seq"  # group_seq | preserve
+    write_manifest: bool = True
+    overwrite: bool = False
 
 
 class UpsertPresetBody(BaseModel):
@@ -530,6 +578,7 @@ def create_app(
             "recursive": state.recursive,
             "job": state.job.to_dict() if state.job else None,
             "curation_job": state.curation_job.to_dict() if state.curation_job else None,
+            "prep_job": state.prep_job.to_dict() if state.prep_job else None,
             "meta_default_rules": lora_meta.DEFAULT_VLM_RULES,
         }
 
@@ -631,6 +680,10 @@ def create_app(
         state.trigger_word = body.trigger_word or ""
         if not same_folder:
             state.curation_csv_path, state.curation_selection_path = default_curation_paths(root)
+            if state.prep_folder != root:
+                state.prep_items = []
+                state.prep_folder = None
+                state.prep_sample_options = PrepSampleOptions()
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
         items = [_build_item_payload(root, p, state.trigger_word) for p in images]
@@ -967,6 +1020,242 @@ def create_app(
                 detail=tr(f"Bulk edit failed: {exc}", f"批量编辑失败: {exc}"),
             ) from exc
         return result
+
+    # ---------------- Preprocessing / Dedupe Workbench API ----------------
+
+    def _prep_snapshot_response(root: Path) -> Dict[str, Any]:
+        with state.lock:
+            same = (
+                state.prep_folder is not None
+                and state.prep_folder == root
+                and state.prep_recursive == state.recursive
+            )
+            items = list(state.prep_items) if same else []
+            scan_opts = state.prep_scan_options
+            sample_opts = state.prep_sample_options
+            job_dict = state.prep_job.to_dict() if state.prep_job else None
+        snap = build_prep_snapshot(
+            root=root,
+            items=items,
+            recursive=state.recursive,
+            scan_options=scan_opts,
+            sample_options=sample_opts,
+        )
+        snap["default_export_dir"] = str(PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep")
+        snap["job"] = job_dict
+        return snap
+
+    @app.get("/api/prep/state")
+    def api_prep_state() -> Dict[str, Any]:
+        root = state.require_folder()
+        return _prep_snapshot_response(root)
+
+    @app.post("/api/prep/scan")
+    def api_prep_scan(body: PrepScanBody) -> Dict[str, Any]:
+        with state.lock:
+            if state.prep_job and state.prep_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "A preprocessing scan is already running. Wait for it to finish or stop it first.",
+                        "当前已有预处理去重扫描正在运行，请先等待完成或停止。",
+                    ),
+                )
+            if body.folder:
+                root = Path(body.folder).expanduser().resolve()
+                if not root.exists() or not root.is_dir():
+                    raise HTTPException(
+                        status_code=404,
+                        detail=tr(f"Directory does not exist: {root}", f"目录不存在: {root}"),
+                    )
+                state.folder = root
+            else:
+                root = state.require_folder()
+
+            recursive = state.recursive if body.recursive is None else bool(body.recursive)
+            state.recursive = recursive
+            images = scan_images(root, recursive=recursive)
+            if not images:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "No supported images found in this folder (enable Subfolders if images are nested).",
+                        "当前目录未找到支持的图片（若图片在子目录中，请勾选「子目录」）。",
+                    ),
+                )
+
+            scan_opts = PrepScanOptions(
+                dhash_threshold=max(0, min(20, int(body.dhash_threshold))),
+                exact_only=bool(body.exact_only),
+            )
+            sample_opts = (
+                state.prep_sample_options
+                if state.prep_folder == root and state.prep_recursive == recursive
+                else PrepSampleOptions()
+            )
+            state.prep_scan_options = scan_opts
+            state.prep_sample_options = sample_opts
+
+            job = JobState(
+                job_id=uuid.uuid4().hex[:12],
+                folder=str(root),
+                total=len(images),
+            )
+            state.prep_job = job
+
+        def _worker() -> None:
+            def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
+                with state.lock:
+                    job.completed = done_n
+                    job.total = total_n
+                    job.current = rel_path
+                    if status == "done":
+                        job.done += 1
+                    elif status == "failed":
+                        job.failed += 1
+                        job.last_error = rel_path
+                    elif status == "skipped":
+                        job.skipped += 1
+
+            try:
+                analyzed, cancelled = analyze_images(
+                    root=root,
+                    image_paths=images,
+                    options=scan_opts,
+                    cancel_event=job.cancel_event,
+                    progress_cb=_progress,
+                )
+                with state.lock:
+                    if cancelled or job.cancel_event.is_set():
+                        job.status = "cancelled"
+                    else:
+                        apply_sampling_rules(analyzed, sample_opts)
+                        state.prep_folder = root
+                        state.prep_recursive = recursive
+                        state.prep_items = analyzed
+                        job.status = "done"
+                    job.finished_at = time.time()
+            except Exception as exc:
+                with state.lock:
+                    job.status = "error"
+                    job.last_error = str(exc)
+                    job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/prep/job")
+    def api_prep_job() -> Dict[str, Any]:
+        with state.lock:
+            return {"job": state.prep_job.to_dict() if state.prep_job else None}
+
+    @app.post("/api/prep/cancel")
+    def api_prep_cancel() -> Dict[str, Any]:
+        with state.lock:
+            if not state.prep_job or state.prep_job.status != "running":
+                return {
+                    "ok": False,
+                    "message": tr("No preprocessing scan is currently running.", "当前没有运行中的预处理扫描。"),
+                }
+            state.prep_job.cancel_event.set()
+            return {"ok": True}
+
+    @app.post("/api/prep/sample")
+    def api_prep_sample(body: PrepSampleBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            sample_opts = PrepSampleOptions(
+                target_total=max(0, int(body.target_total or 0)),
+                default_dir_cap=max(0, int(body.default_dir_cap or 0)),
+                landscape_ratio_pct=max(0.0, min(100.0, float(body.landscape_ratio_pct or 0.0))),
+                drop_blur_pct=max(0.0, min(80.0, float(body.drop_blur_pct or 0.0))),
+                strategy="sharpness" if body.strategy == "sharpness" else "fps",
+                excluded_dirs=[str(x) for x in (body.excluded_dirs or [])],
+                dir_quotas={str(k): max(0, int(v)) for k, v in (body.dir_quotas or {}).items()},
+            )
+            state.prep_sample_options = sample_opts
+            apply_sampling_rules(state.prep_items, sample_opts)
+        return _prep_snapshot_response(root)
+
+    @app.post("/api/prep/decision")
+    def api_prep_decision(body: PrepDecisionBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        action = (body.action or "").strip().lower()
+        if action not in ("keep", "skip", "clear", "promote"):
+            raise HTTPException(
+                status_code=400,
+                detail=tr(f"Invalid action: {action}", f"非法操作: {action}"),
+            )
+        with state.lock:
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            by_rel = {it.rel_path: it for it in state.prep_items}
+            if action == "promote":
+                if not body.rel_paths:
+                    raise HTTPException(status_code=400, detail=tr("No image specified.", "未指定图片。"))
+                target = by_rel.get(body.rel_paths[0].replace("\\", "/"))
+                if not target:
+                    raise HTTPException(status_code=404, detail=tr("Image not found in scan results.", "扫描结果中未找到该图片。"))
+                if target.cluster_id:
+                    cid = target.cluster_id
+                    for it in state.prep_items:
+                        if it.cluster_id != cid:
+                            continue
+                        if it.rel_path == target.rel_path:
+                            it.is_cluster_primary = True
+                            it.dup_kind = "unique"
+                            it.hamming_to_keep = 0
+                            it.manual_override = "keep"
+                        else:
+                            it.is_cluster_primary = False
+                            it.dup_kind = "exact" if it.sha256 == target.sha256 else "near"
+                            if it.manual_override == "keep":
+                                it.manual_override = ""
+                else:
+                    target.manual_override = "keep"
+            else:
+                for rel in body.rel_paths:
+                    it = by_rel.get(rel.replace("\\", "/"))
+                    if not it:
+                        continue
+                    it.manual_override = "" if action == "clear" else action
+            apply_sampling_rules(state.prep_items, state.prep_sample_options)
+        return _prep_snapshot_response(root)
+
+    @app.post("/api/prep/export")
+    def api_prep_export(body: PrepExportBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            items_snapshot = list(state.prep_items)
+        out_dir = (body.output_dir or "").strip() or str(
+            PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep"
+        )
+        opts = PrepExportOptions(
+            output_dir=out_dir,
+            mode=body.mode,
+            max_side=body.max_side,
+            jpeg_quality=body.jpeg_quality,
+            naming=body.naming,
+            write_manifest=body.write_manifest,
+            overwrite=body.overwrite,
+        )
+        try:
+            return export_prep_selection(root, items_snapshot, opts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ---------------- Curation Workbench API ----------------
 

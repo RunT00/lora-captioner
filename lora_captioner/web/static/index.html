@@ -15,8 +15,9 @@
     </div>
 
     <div class="mode-switch" role="tablist" aria-label="工作模式" data-i18n-aria-label="mode.aria">
-      <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption">打标画廊</button>
+      <button id="modePrepBtn" class="mode-btn" data-mode="prep" data-i18n="mode.prep">预处理</button>
       <button id="modeCurationBtn" class="mode-btn" data-mode="curation" data-i18n="mode.curation">筛选工作台</button>
+      <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption">打标画廊</button>
       <button id="modeMetadataBtn" class="mode-btn" data-mode="metadata" data-i18n="mode.metadata">LoRA 元数据</button>
     </div>
 
@@ -35,6 +36,10 @@
     <span class="topbar-divider" aria-hidden="true"></span>
 
     <div class="top-actions">
+      <span id="prepTopActions" class="top-action-group hidden">
+        <button id="prepTopScanBtn" class="btn btn-accent" data-i18n="topbar.prepScan">扫描去重</button>
+        <button id="prepTopExportBtn" class="btn btn-ghost" data-i18n="topbar.prepExport">导出副本</button>
+      </span>
       <span id="captionTopActions" class="top-action-group">
         <button id="openBatchModalBtn" class="btn btn-accent" data-i18n="topbar.batchCaption">批量打标</button>
         <button id="openToolsModalBtn" class="btn btn-ghost" data-i18n="topbar.qcBulk">批量改词</button>
@@ -63,6 +68,160 @@
     </div>
     <button id="cancelJobBtn" class="btn btn-danger btn-sm" data-i18n="job.stop">停止</button>
   </section>
+
+  <main id="prepWorkspace" class="workspace hidden">
+    <aside class="sidebar prep-sidebar">
+      <div class="sidebar-controls">
+        <div class="filter-tabs prep-filter-tabs">
+          <button class="tab active" data-prep-filter="clusters"><span data-i18n="prep.filter.clusters">聚类</span> <span id="prepCountClusters">0</span></button>
+          <button class="tab" data-prep-filter="keep"><span data-i18n="prep.filter.keep">保留</span> <span id="prepCountKeep">0</span></button>
+          <button class="tab" data-prep-filter="dup"><span data-i18n="prep.filter.dup">重复</span> <span id="prepCountDup">0</span></button>
+          <button class="tab" data-prep-filter="all"><span data-i18n="prep.filter.all">全部</span> <span id="prepCountAll">0</span></button>
+        </div>
+        <input id="prepSearchInput" class="search-input" type="text" placeholder="搜索文件名或子目录..." data-i18n-placeholder="prep.searchPlaceholder" />
+        <div id="prepSummaryStrip" class="prep-summary-strip muted" data-i18n="prep.emptySummary">尚未扫描。打开文件夹后点击「开始扫描」。</div>
+      </div>
+
+      <details id="prepGroupsDetails" class="prep-groups-details" open>
+        <summary><span data-i18n="prep.groupsTitle">子目录分组与限额</span></summary>
+        <div id="prepGroupsBox" class="prep-groups-box">
+          <div class="empty-hint" style="padding:10px 6px;" data-i18n="prep.groupsEmpty">扫描后显示各子目录统计</div>
+        </div>
+      </details>
+
+      <div id="prepSideList" class="thumb-grid prep-side-list">
+        <div class="empty-hint" data-i18n="prep.emptyHint">打开数据集目录并点击「扫描去重」（原图严格只读）</div>
+      </div>
+    </aside>
+
+    <div class="pane-resizer" data-resize="left" role="separator" aria-orientation="vertical"></div>
+
+    <section class="viewer prep-viewer">
+      <div class="viewer-toolbar">
+        <div class="viewer-meta">
+          <strong id="prepStageTitle" data-i18n="prep.stageIdle">未开始预处理</strong>
+          <span id="prepStageMeta" class="muted"></span>
+        </div>
+        <div class="viewer-nav">
+          <button id="prepKeepBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.markKeep">保留</button>
+          <button id="prepSkipBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.markSkip">跳过</button>
+          <button id="prepPromoteBtn" class="btn btn-primary btn-sm hidden" data-i18n="prep.promote">设为主副本</button>
+          <button id="prepClearBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.clearOverride">恢复自动</button>
+        </div>
+      </div>
+
+      <div id="prepStageBody" class="prep-stage-body">
+        <div id="prepEmptyStage" class="empty-hint" data-i18n="prep.stageHint">左侧选择重复聚类可并排对比；在「保留 / 重复 / 全部」中可逐张预览并切换状态。</div>
+        <div id="prepClusterView" class="prep-cluster-view hidden"></div>
+        <div id="prepSingleView" class="prep-single-view hidden">
+          <img id="prepPreviewImg" alt="prep preview" />
+        </div>
+      </div>
+    </section>
+
+    <div class="pane-resizer" data-resize="right" role="separator" aria-orientation="vertical"></div>
+
+    <aside class="editor prep-panel">
+      <div class="editor-header">
+        <span data-i18n="prep.panelTitle">预处理流水线</span>
+        <span id="prepPanelBadge" class="muted mono">SHA-256 + dHash</span>
+      </div>
+
+      <div class="prep-panel-scroll">
+        <section class="prep-card">
+          <div class="prep-card-title" data-i18n="prep.secScan">1. 去重扫描</div>
+          <div class="row-gap">
+            <label class="field flex-1">
+              <span data-i18n="prep.dhashThreshold">dHash 距离阈值</span>
+              <input id="prepDhashThreshold" type="number" min="0" max="20" step="1" value="6" />
+            </label>
+            <label class="inline-check" style="margin-top: 18px;">
+              <input id="prepExactOnlyCheck" type="checkbox" />
+              <span data-i18n="prep.exactOnly">仅精确去重</span>
+            </label>
+          </div>
+          <p class="muted prep-note" data-i18n="prep.scanNote">先按文件大小 + SHA-256 精确去重，再用 64-bit dHash 聚类连拍相似图（推荐阈值 4–8）。</p>
+          <button id="prepRunScanBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.runScan">开始扫描</button>
+        </section>
+
+        <section class="prep-card">
+          <div class="prep-card-title" data-i18n="prep.secSample">2. 跨套均衡抽样（可选）</div>
+          <div class="prep-form-grid">
+            <label class="field">
+              <span data-i18n="prep.targetTotal">总目标张数 (0=不限)</span>
+              <input id="prepTargetTotal" type="number" min="0" step="10" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.defaultCap">单目录上限 (0=不限)</span>
+              <input id="prepDefaultCap" type="number" min="0" step="1" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.landscapeRatio">横图占比 % (0=自动)</span>
+              <input id="prepLandscapeRatio" type="number" min="0" max="100" step="5" value="0" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.dropBlurPct">剔除最糊 %</span>
+              <input id="prepDropBlurPct" type="number" min="0" max="80" step="5" value="0" />
+            </label>
+          </div>
+          <label class="field">
+            <span data-i18n="prep.strategy">套内抽样策略</span>
+            <select id="prepStrategySelect">
+              <option value="fps" data-i18n="prep.strategyFps">dHash 最远点采样 (差异最大化，推荐)</option>
+              <option value="sharpness" data-i18n="prep.strategySharp">仅按分辨率与锐度排序</option>
+            </select>
+          </label>
+          <button id="prepApplySampleBtn" class="btn btn-primary" style="width:100%;" data-i18n="prep.applySample">应用抽样规则</button>
+        </section>
+
+        <section class="prep-card">
+          <div class="prep-card-title" data-i18n="prep.secExport">3. 导出轻量副本（原图只读）</div>
+          <label class="field">
+            <span data-i18n="prep.exportDir">输出目录</span>
+            <div class="row-gap">
+              <input id="prepExportDirInput" class="flex-1" type="text" placeholder="datasets/raw/demo_dataset_prep" />
+              <button id="prepPickExportDirBtn" class="btn btn-ghost btn-sm" data-i18n="topbar.browse">浏览</button>
+            </div>
+          </label>
+          <div class="prep-form-grid">
+            <label class="field">
+              <span data-i18n="prep.exportMode">导出模式</span>
+              <select id="prepExportModeSelect">
+                <option value="resize" data-i18n="prep.modeResize">缩放 JPG 副本</option>
+                <option value="copy" data-i18n="prep.modeCopy">原图复制</option>
+                <option value="hardlink" data-i18n="prep.modeHardlink">硬链接 (省空间)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span data-i18n="prep.maxSide">长边上限 (0=不缩)</span>
+              <input id="prepMaxSideInput" type="number" min="0" step="128" value="1536" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.jpegQuality">JPEG 质量</span>
+              <input id="prepQualityInput" type="number" min="60" max="100" step="1" value="95" />
+            </label>
+            <label class="field">
+              <span data-i18n="prep.naming">文件命名</span>
+              <select id="prepNamingSelect">
+                <option value="group_seq" data-i18n="prep.namingSeq">扁平编号 (g01_001)</option>
+                <option value="preserve" data-i18n="prep.namingPreserve">保留原相对路径</option>
+              </select>
+            </label>
+          </div>
+          <label class="inline-check">
+            <input id="prepWriteManifestCheck" type="checkbox" checked />
+            <span data-i18n="prep.writeManifest">同时写入来源映射 CSV (prep_manifest.csv)</span>
+          </label>
+          <button id="prepExportBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.exportRun">导出选中副本</button>
+          <div id="prepExportResult" class="cur-export-result hidden"></div>
+          <div id="prepExportJumpRow" class="prep-jump-row hidden">
+            <button id="prepOpenForCurationBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCuration">打开去筛选工作台</button>
+            <button id="prepOpenForCaptionBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCaption">打开去打标画廊</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </main>
 
   <main id="captionWorkspace" class="workspace">
     <aside class="sidebar">
