@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LoRA Captioner · 本地画廊</title>
+  <title>LoRA Captioner</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -666,7 +666,7 @@
             <input id="curMinSide" type="number" min="0" step="32" value="512" />
           </label>
           <label class="field">
-            <span data-i18n="curRun.maxSide">送检最长边 px（0=原图不缩放；默认继承设置）</span>
+            <span data-i18n="curRun.maxSide">送检最长边 px（0=原图不缩放）</span>
             <input id="curMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
           <label class="field">
@@ -674,11 +674,11 @@
             <input id="curRunSharpThreshold" type="number" min="0" step="1" value="25" />
           </label>
           <label class="field">
-            <span data-i18n="curRun.concurrency">并发数（默认继承设置，单卡建议 1）</span>
+            <span data-i18n="curRun.concurrency">并发数（单卡建议 1）</span>
             <input id="curConcurrency" type="number" min="1" max="16" value="1" />
           </label>
           <label class="field">
-            <span data-i18n="curRun.maxTokens">Max Tokens（默认继承设置）</span>
+            <span data-i18n="curRun.maxTokens">Max Tokens</span>
             <input id="curMaxTokens" type="number" min="256" max="8192" step="128" value="1024" />
           </label>
         </div>
@@ -727,7 +727,7 @@
         </div>
 
         <div id="expTrainValPane" class="subpane">
-          <p id="curExportCountsText" class="muted">当前已标记：Train 0 · Val 0 · Skip 0</p>
+          <p id="curExportCountsText" class="muted">Train 0 · Val 0 · Skip 0</p>
           <label class="field">
             <span data-i18n="curExp.outDir">导出目录（将自动创建 train/ 与 val/ 子目录，原图永不改动）</span>
             <input id="curExportDirInput" type="text" placeholder="datasets/final/my_dataset" />
