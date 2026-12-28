@@ -482,6 +482,8 @@ class RecaptionOneBody(BaseModel):
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
     include_zh_translation: bool = False
+    revision_feedback: str = ""
+    current_caption: str = ""
 
 
 class BulkEditBody(BaseModel):
@@ -1289,6 +1291,8 @@ def create_app(
             disable_reasoning=bool(body.disable_reasoning),
             reasoning_budget_tokens=reasoning_budget,
             include_zh_translation=bool(body.include_zh_translation),
+            revision_feedback=(body.revision_feedback or "").strip(),
+            current_caption=body.current_caption or "",
         )
         try:
             sys_p, usr_p = resolve_prompts(opts, presets_path=state.presets_path)

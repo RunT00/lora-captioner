@@ -1914,6 +1914,76 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(res2.status, "done")
             self.assertEqual(res2.zh_translation, "")
 
+    def test_revision_feedback_prompt_and_api(self) -> None:
+        from lora_captioner.web.app import ConfigUpdateBody, OpenFolderBody, RecaptionOneBody
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "demo_dataset"
+            root.mkdir()
+            img_path = root / "01.png"
+            _make_sample_image(img_path, size=(640, 480), mode="RGB")
+
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+
+            sys_p, usr_p = resolve_prompts(
+                CaptionOptions(
+                    folder=str(root),
+                    trigger_word="ohwx_char",
+                    current_caption="ohwx_char, A woman wearing a black jacket.",
+                    revision_feedback="外套是深蓝色不是黑色",
+                    include_zh_translation=True,
+                )
+            )
+            self.assertIn("IMPORTANT OUTPUT OVERRIDE", sys_p)
+            self.assertIn("Revision task:", usr_p)
+            self.assertIn("A woman wearing a black jacket.", usr_p)
+            self.assertNotIn("ohwx_char, A woman", usr_p)
+            self.assertIn("外套是深蓝色不是黑色", usr_p)
+            # Bilingual format block must appear after revision block
+            self.assertLess(usr_p.index("Revision task:"), usr_p.index("<caption_zh>"))
+
+            # Empty current caption uses guidance phrasing without empty triple-quoted block
+            _, usr_empty = resolve_prompts(
+                CaptionOptions(
+                    folder=str(root),
+                    revision_feedback="强调木桌和暖光",
+                )
+            )
+            self.assertNotIn("Current caption to revise:", usr_empty)
+            self.assertIn("User guidance", usr_empty)
+            self.assertIn("强调木桌和暖光", usr_empty)
+
+            revised_reply = (
+                "<caption_en>A woman wearing a navy blue jacket beside a window.</caption_en>\n"
+                "<caption_zh>一名穿着深蓝色夹克的女子站在窗边。</caption_zh>"
+            )
+            with patch("lora_captioner.engine.call_vision_caption", return_value=revised_reply) as mock_vlm:
+                res = routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(
+                        rel_path="01.png",
+                        trigger_word="ohwx_char",
+                        current_caption="ohwx_char, A woman wearing a black jacket.",
+                        revision_feedback="外套是深蓝色不是黑色",
+                        include_zh_translation=True,
+                    )
+                )
+                self.assertIn("外套是深蓝色不是黑色", mock_vlm.call_args.kwargs["user_prompt"])
+            self.assertEqual(
+                res["item"]["caption"],
+                "ohwx_char, A woman wearing a navy blue jacket beside a window.",
+            )
+            self.assertEqual(res["item"]["zh_translation"], "一名穿着深蓝色夹克的女子站在窗边。")
+
 
 if __name__ == "__main__":
     unittest.main()

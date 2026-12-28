@@ -14,6 +14,7 @@ const state = {
   search: "",
   dirty: false,
   zhCollapsed: false,
+  feedbackByPath: {},
   folderLoadSeq: 0,
   jobTimer: null,
   curJobTimer: null,
@@ -729,6 +730,7 @@ function selectImage(relPath, skipDirtyCheck = false) {
   updateCharCount();
   renderIssueBadges(item);
   renderZhTranslation(item);
+  restoreRecaptionFeedback(item.rel_path);
   updateNavIndicator();
 
   const activeCard = document.querySelector(`#thumbGrid .thumb-card[data-path="${CSS.escape(relPath)}"]`);
@@ -1279,31 +1281,60 @@ function stepImage(delta) {
   if (next) selectImage(next.rel_path);
 }
 
+function syncRecaptionFeedbackUI() {
+  const inp = $("recaptionFeedbackInput");
+  const btn = $("recaptionOneBtn");
+  if (!btn || btn.disabled) return;
+  const hasFeedback = Boolean(inp && inp.value.trim());
+  btn.textContent = t(hasFeedback ? "editor.recaptionWithFeedback" : "editor.recaptionOne");
+  btn.classList.toggle("btn-accent", hasFeedback);
+  btn.classList.toggle("btn-ghost", !hasFeedback);
+}
+
+function restoreRecaptionFeedback(relPath) {
+  const inp = $("recaptionFeedbackInput");
+  if (!inp) return;
+  inp.value = relPath ? (state.feedbackByPath[relPath] || "") : "";
+  syncRecaptionFeedbackUI();
+}
+
 async function recaptionCurrent() {
   const item = getSelectedItem();
   if (!item) return;
+  const inp = $("recaptionFeedbackInput");
+  const feedback = inp ? inp.value.trim() : "";
+  const targetPath = item.rel_path;
   const btn = $("recaptionOneBtn");
   btn.disabled = true;
   btn.textContent = t("editor.recaptionRunning");
   try {
     const params = readCaptionParamsFromForm();
     params.trigger_word = $("activeTriggerInput").value.trim() || params.trigger_word;
+    const payload = Object.assign({ rel_path: targetPath }, params);
+    if (feedback) {
+      payload.revision_feedback = feedback;
+      payload.current_caption = $("captionTextarea").value.trim();
+    }
     const data = await api("/api/caption/one", {
       method: "POST",
-      body: JSON.stringify(Object.assign({ rel_path: item.rel_path }, params)),
+      body: JSON.stringify(payload),
     });
     replaceItemInState(data.item);
+    if (feedback && (state.feedbackByPath[targetPath] || "").trim() === feedback) {
+      delete state.feedbackByPath[targetPath];
+      if (state.selectedPath === targetPath && inp) inp.value = "";
+    }
     const runStatuses = getActiveCaptionRunStatuses();
     if (runStatuses) {
-      runStatuses[item.rel_path] = "done";
+      runStatuses[targetPath] = "done";
       renderThumbGrid({ preserveScroll: true });
     }
-    toast(t("toast.recaptioned", { name: item.name, sec: data.result.elapsed_sec }));
+    toast(t(feedback ? "toast.revised" : "toast.recaptioned", { name: item.name, sec: data.result.elapsed_sec }));
   } catch (err) {
     toast(err.message, "err");
   } finally {
     btn.disabled = false;
-    btn.textContent = t("editor.recaptionOne");
+    syncRecaptionFeedbackUI();
   }
 }
 
@@ -1640,6 +1671,21 @@ function wireEvents() {
   });
   $("zhClearBtn").addEventListener("click", clearCurrentZhTranslation);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
+  $("recaptionFeedbackInput").addEventListener("input", () => {
+    if (state.selectedPath) {
+      const val = $("recaptionFeedbackInput").value;
+      if (val) state.feedbackByPath[state.selectedPath] = val;
+      else delete state.feedbackByPath[state.selectedPath];
+    }
+    syncRecaptionFeedbackUI();
+  });
+  $("recaptionFeedbackInput").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      recaptionCurrent();
+    }
+  });
   $("recaptionOptsToggleBtn").addEventListener("click", () => openCaptionModal("single"));
   $("saveSingleParamsBtn").addEventListener("click", () => {
     const tw = $("batchTriggerInput").value.trim();
@@ -2723,6 +2769,7 @@ async function deleteCurrentImage() {
       $("captionTextarea").value = "";
       renderIssueBadges(null);
       renderZhTranslation(null);
+      restoreRecaptionFeedback(null);
       updateCharCount();
     }
     const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";

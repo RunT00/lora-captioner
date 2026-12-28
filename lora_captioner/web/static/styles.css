@@ -596,6 +596,13 @@ body.row-resizing * {
 .editor-footer-row .btn-sm { flex-shrink: 0; }
 .row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row-gap > button { flex: 0 0 auto; }
+.recaption-feedback-box { display: flex; flex-direction: column; }
+#recaptionFeedbackInput {
+  min-height: 44px;
+  max-height: 180px;
+  font-size: 12px;
+  padding: 6px 8px;
+}
 .recaption-box { display: flex; gap: 6px; align-items: center; }
 .recaption-box .flex-1 { flex: 1; min-width: 0; }
 .editor-hint { font-size: 11px; line-height: 1.35; }

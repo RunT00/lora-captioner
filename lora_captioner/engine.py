@@ -45,6 +45,8 @@ class CaptionOptions:
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
     include_zh_translation: bool = False
+    revision_feedback: str = ""
+    current_caption: str = ""
 
 
 @dataclass
@@ -132,6 +134,18 @@ def _rewrite_system_for_bilingual(system_prompt: str) -> str:
     return _BILINGUAL_SYSTEM_OVERRIDE
 
 
+def _strip_leading_trigger(caption: str, trigger_word: str) -> str:
+    text = (caption or "").strip()
+    trigger = (trigger_word or "").strip()
+    if not text or not trigger:
+        return text
+    pattern = re.compile(
+        rf"^\s*{re.escape(trigger)}(?:\s*,\s*|\s+)",
+        flags=re.IGNORECASE,
+    )
+    return pattern.sub("", text, count=1).strip()
+
+
 def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None) -> tuple[str, str]:
     preset = get_preset(options.preset_id, extra_path=presets_path)
     system_prompt = (options.system_prompt or preset.system_prompt).strip()
@@ -139,6 +153,25 @@ def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None
     extra = (options.extra_instructions or "").strip()
     if extra:
         user_prompt = f"{user_prompt}\n\nAdditional dataset instructions:\n{extra}"
+    feedback = (options.revision_feedback or "").strip()
+    if feedback:
+        current = _strip_leading_trigger(options.current_caption, options.trigger_word)
+        if current:
+            user_prompt = (
+                f"{user_prompt}\n\n"
+                "Revision task:\n"
+                "Re-examine the image carefully and revise the current caption strictly according to the user's feedback below.\n"
+                "- Apply every correction, addition, or removal requested by the user accurately, grounded in what is visible in the image.\n"
+                "- Keep accurate details from the current caption unchanged unless contradicted by the user's feedback or the image itself.\n"
+                "- Follow all captioning style, tone, and length rules from the system instructions. Do NOT output trigger words or commentary.\n\n"
+                f"Current caption to revise:\n\"\"\"\n{current}\n\"\"\"\n\n"
+                f"User feedback (may be in Chinese or English; final English caption must remain English):\n{feedback}"
+            )
+        else:
+            user_prompt = (
+                f"{user_prompt}\n\n"
+                f"User guidance (may be in Chinese or English; final English caption must remain English):\n{feedback}"
+            )
     if options.include_zh_translation:
         system_prompt = _rewrite_system_for_bilingual(system_prompt)
         user_prompt = f"{user_prompt}\n\n{_BILINGUAL_FORMAT_INSTRUCTION}"
