@@ -13,6 +13,7 @@ const state = {
   captionRunStatuses: {},
   search: "",
   dirty: false,
+  folderLoadSeq: 0,
   jobTimer: null,
   curJobTimer: null,
   prepJobTimer: null,
@@ -717,6 +718,7 @@ function selectImage(relPath, skipDirtyCheck = false) {
   if (stageHint) stageHint.classList.add("hidden");
 
   $("captionTextarea").value = item.caption || "";
+  syncCaptionEditorReadonly(item);
   updateCharCount();
   renderIssueBadges(item);
   updateNavIndicator();
@@ -795,10 +797,12 @@ function replaceItemInState(updated) {
   renderThumbGrid();
   if (state.selectedPath === updated.rel_path) {
     $("captionTextarea").value = updated.caption || "";
+    syncCaptionEditorReadonly(updated);
     state.dirty = false;
     updateCharCount();
     renderIssueBadges(updated);
   }
+  saveFolderCache(state.folder, state.recursive, state.items);
 }
 
 const WORKSPACE_PREFS_STORAGE_KEY = "lora_captioner.workspace_prefs";
@@ -962,42 +966,165 @@ async function loadCurationForCurrentFolder() {
   await loadCurationState();
 }
 
+const FOLDER_CACHE_STORAGE_KEY = "lora_captioner.folder_cache";
+const FOLDER_CACHE_MAX_ITEMS = 5000;
+
+function setFolderLoading(active, textKey = "topbar.loading") {
+  const statusEl = $("folderLoadStatus");
+  const textEl = $("folderLoadText");
+  if (statusEl) statusEl.classList.toggle("hidden", !active);
+  if (textEl && active) textEl.textContent = t(textKey);
+  ["openFolderBtn", "refreshFolderBtn", "pickFolderBtn"].forEach((id) => {
+    const btn = $(id);
+    if (btn) btn.disabled = Boolean(active);
+  });
+}
+
+function syncCaptionEditorReadonly(item) {
+  const ta = $("captionTextarea");
+  if (!ta) return;
+  const isCached = Boolean(item && item._cached);
+  ta.readOnly = isCached;
+  ta.placeholder = t(isCached ? "editor.syncingPlaceholder" : "editor.textareaPlaceholder");
+}
+
+function saveFolderCache(folder, recursive, items) {
+  if (!folder || !Array.isArray(items) || items.length > FOLDER_CACHE_MAX_ITEMS) return;
+  try {
+    const slim = items.map((it) => ({
+      rel_path: it.rel_path,
+      name: it.name,
+      width: Number(it.width) || 0,
+      height: Number(it.height) || 0,
+      has_txt: Boolean(it.has_txt),
+      status: it.status || "missing",
+    }));
+    localStorage.setItem(FOLDER_CACHE_STORAGE_KEY, JSON.stringify({
+      folder,
+      recursive: Boolean(recursive),
+      savedAt: Date.now(),
+      items: slim,
+    }));
+  } catch (_) {
+    // Ignore quota or storage errors.
+  }
+}
+
+function loadFolderCache(folder, recursive) {
+  if (!folder) return null;
+  try {
+    const raw = localStorage.getItem(FOLDER_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.items)) return null;
+    if (normalizeFolderCmp(parsed.folder) !== normalizeFolderCmp(folder)) return null;
+    if (Boolean(parsed.recursive) !== Boolean(recursive)) return null;
+    return parsed.items.map((it) => ({
+      rel_path: String(it.rel_path || ""),
+      name: String(it.name || ""),
+      width: Number(it.width) || 0,
+      height: Number(it.height) || 0,
+      has_txt: Boolean(it.has_txt),
+      caption: "",
+      char_count: 0,
+      issues: [],
+      issue_labels: [],
+      ignored_issues: [],
+      ignored_issue_labels: [],
+      issue_ignored: false,
+      status: it.status || "missing",
+      _cached: true,
+    })).filter((it) => it.rel_path);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function openFolder(folderPath, options = {}) {
-  const { silent = false } = options;
+  const { silent = false, useCachePreview = false, useDatasetIfReady = false } = options;
   const target = (folderPath ?? $("folderInput").value).trim();
   if (!target) {
     if (!silent) toast(t("toast.enterFolder"), "err");
     return;
   }
+  const recursive = Boolean($("recursiveCheck").checked);
+  const triggerWord = $("activeTriggerInput").value.trim();
+  const seq = ++state.folderLoadSeq;
+
+  let hydratedFromCache = false;
+  if (useCachePreview) {
+    const cachedItems = loadFolderCache(target, recursive);
+    if (cachedItems && cachedItems.length) {
+      hydratedFromCache = true;
+      state.folder = target;
+      state.recursive = recursive;
+      state.items = cachedItems;
+      state.selectedPath = null;
+      state.dirty = false;
+      $("folderInput").value = target;
+      renderThumbGrid();
+      if (state.filtered.length) {
+        selectImage(state.filtered[0].rel_path, true);
+      }
+    }
+  }
+
+  setFolderLoading(true, hydratedFromCache ? "topbar.syncing" : "topbar.loading");
   try {
-    const data = await api("/api/folder/open", {
-      method: "POST",
-      body: JSON.stringify({
-        folder: target,
-        recursive: $("recursiveCheck").checked,
-        trigger_word: $("activeTriggerInput").value.trim(),
-      }),
-    });
+    let data;
+    if (useDatasetIfReady) {
+      const tw = encodeURIComponent(triggerWord);
+      data = await api(`/api/dataset?trigger_word=${tw}`);
+      data.recursive = recursive;
+    } else {
+      data = await api("/api/folder/open", {
+        method: "POST",
+        body: JSON.stringify({
+          folder: target,
+          recursive,
+          trigger_word: triggerWord,
+        }),
+      });
+    }
+    if (seq !== state.folderLoadSeq) return;
+    const prevSelected = hydratedFromCache ? state.selectedPath : null;
     state.folder = data.folder;
-    state.recursive = data.recursive;
+    state.recursive = Boolean(data.recursive);
     state.items = data.items || [];
-    state.selectedPath = null;
-    state.dirty = false;
+    if (!prevSelected || !state.items.some((x) => x.rel_path === prevSelected)) {
+      state.selectedPath = null;
+      state.dirty = false;
+    }
     $("folderInput").value = data.folder;
     saveWorkspacePrefs({
       folder: data.folder,
       recursive: Boolean(data.recursive),
-      triggerWord: $("activeTriggerInput").value.trim(),
+      triggerWord,
     });
-    updateRecentFolders(data.recent_folders);
-    renderThumbGrid();
-    if (state.filtered.length) {
+    saveFolderCache(data.folder, data.recursive, state.items);
+    if (Array.isArray(data.recent_folders)) {
+      updateRecentFolders(data.recent_folders);
+    }
+    renderThumbGrid({ preserveScroll: hydratedFromCache });
+    if (prevSelected && state.selectedPath === prevSelected) {
+      const sel = getSelectedItem();
+      if (sel) {
+        $("currentFileMeta").textContent = formatResolutionMeta(sel.width, sel.height, sel.rel_path);
+        if (!state.dirty) {
+          $("captionTextarea").value = sel.caption || "";
+        }
+        syncCaptionEditorReadonly(sel);
+        renderIssueBadges(sel);
+        updateCharCount();
+      }
+    } else if (state.filtered.length) {
       selectImage(state.filtered[0].rel_path, true);
     } else {
       $("previewImg").classList.add("hidden");
       $("currentFileName").textContent = t("viewer.noneSelected");
       $("currentFileMeta").textContent = "";
       $("captionTextarea").value = "";
+      syncCaptionEditorReadonly(null);
       updateCharCount();
     }
     if (!silent) toast(t("toast.openedFolder", { n: data.total }));
@@ -1012,7 +1139,9 @@ async function openFolder(folderPath, options = {}) {
       state.prep.loaded = false;
     }
   } catch (err) {
-    if (!silent) toast(err.message, "err");
+    if (seq === state.folderLoadSeq && !silent) toast(err.message, "err");
+  } finally {
+    if (seq === state.folderLoadSeq) setFolderLoading(false);
   }
 }
 
@@ -1025,8 +1154,7 @@ async function refreshCurrentFolder() {
     await openFolder(state.folder);
     return;
   }
-  const btn = $("refreshFolderBtn");
-  if (btn) btn.disabled = true;
+  setFolderLoading(true, "topbar.syncing");
   try {
     await refreshDataset();
     if (state.mode === "curation") {
@@ -1041,7 +1169,7 @@ async function refreshCurrentFolder() {
     }
     toast(t("toast.refreshedFolder", { n: state.items.length }));
   } finally {
-    if (btn) btn.disabled = false;
+    setFolderLoading(false);
   }
 }
 
@@ -1052,6 +1180,7 @@ async function refreshDataset(options = {}) {
     const tw = encodeURIComponent($("activeTriggerInput").value.trim());
     const data = await api(`/api/dataset?trigger_word=${tw}`);
     state.items = data.items || [];
+    saveFolderCache(state.folder, state.recursive, state.items);
     renderThumbGrid({ preserveScroll });
     const sel = getSelectedItem();
     if (sel && !state.dirty) {
@@ -1059,6 +1188,7 @@ async function refreshDataset(options = {}) {
       if ($("captionTextarea").value !== nextCaption) {
         $("captionTextarea").value = nextCaption;
       }
+      syncCaptionEditorReadonly(sel);
       renderIssueBadges(sel);
       updateCharCount();
     }
@@ -1069,7 +1199,7 @@ async function refreshDataset(options = {}) {
 
 async function saveCurrent(advance = false) {
   const item = getSelectedItem();
-  if (!item) return;
+  if (!item || item._cached) return;
   try {
     const updated = await api("/api/caption/save", {
       method: "POST",
@@ -2519,6 +2649,7 @@ async function deleteCurrentImage() {
       body: JSON.stringify({ rel_path: targetPath, delete_sidecar: true }),
     });
     state.items = state.items.filter((x) => x.rel_path !== targetPath);
+    saveFolderCache(state.folder, state.recursive, state.items);
     state.curation.loaded = false;
     state.dirty = false;
     state.selectedPath = null;
@@ -2561,6 +2692,7 @@ async function deleteCurationImage() {
       body: JSON.stringify({ rel_path: targetPath, delete_sidecar: true }),
     });
     state.items = state.items.filter((x) => x.rel_path !== targetPath);
+    saveFolderCache(state.folder, state.recursive, state.items);
     if (state.selectedPath === targetPath) {
       state.selectedPath = null;
       state.dirty = false;
@@ -4443,7 +4575,11 @@ async function init() {
     if (data.folder) {
       $("folderInput").value = data.folder;
       $("recursiveCheck").checked = Boolean(data.recursive);
-      await openFolder(data.folder);
+      await openFolder(data.folder, {
+        silent: true,
+        useCachePreview: true,
+        useDatasetIfReady: true,
+      });
     } else if (typeof wsPrefs.folder === "string" && wsPrefs.folder.trim()) {
       $("folderInput").value = wsPrefs.folder;
       $("recursiveCheck").checked = Boolean(wsPrefs.recursive);

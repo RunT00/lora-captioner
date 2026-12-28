@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -287,6 +288,87 @@ class JobState:
         }
 
 
+class _ImageSizeCache:
+    """Thread-safe bounded LRU cache mapping (path, size, mtime_ns) -> (width, height)."""
+
+    def __init__(self, max_entries: int = 20_000) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._lock = threading.Lock()
+        self._entries: "OrderedDict[tuple[str, int, int], tuple[int, int]]" = OrderedDict()
+
+    def get_or_read(self, img_path: Path) -> tuple[int, int]:
+        try:
+            st = img_path.stat()
+        except OSError:
+            return 0, 0
+        key = (str(img_path), st.st_size, st.st_mtime_ns)
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None:
+                self._entries.move_to_end(key)
+                return cached
+        try:
+            w, h = get_image_size(img_path)
+        except Exception:
+            return 0, 0
+        if w > 0 and h > 0:
+            with self._lock:
+                self._entries[key] = (w, h)
+                self._entries.move_to_end(key)
+                while len(self._entries) > self._max_entries:
+                    self._entries.popitem(last=False)
+        return w, h
+
+    def invalidate_path(self, img_path: Path) -> None:
+        target = str(img_path)
+        with self._lock:
+            stale = [k for k in self._entries if k[0] == target]
+            for k in stale:
+                self._entries.pop(k, None)
+
+
+class _ThumbnailCache:
+    """Thread-safe bounded LRU cache for generated thumbnail bytes."""
+
+    def __init__(self, max_entries: int = 1000, max_bytes: int = 32 * 1024 * 1024) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._max_bytes = max(1024 * 1024, int(max_bytes))
+        self._lock = threading.Lock()
+        self._entries: "OrderedDict[tuple[str, int, int, int], tuple[bytes, str, str]]" = OrderedDict()
+        self._total_bytes = 0
+
+    def get(self, key: tuple[str, int, int, int]) -> Optional[tuple[bytes, str, str]]:
+        with self._lock:
+            val = self._entries.get(key)
+            if val is not None:
+                self._entries.move_to_end(key)
+            return val
+
+    def put(self, key: tuple[str, int, int, int], data: bytes, mime: str, etag: str) -> None:
+        size = len(data)
+        if size > self._max_bytes:
+            return
+        with self._lock:
+            old = self._entries.pop(key, None)
+            if old is not None:
+                self._total_bytes -= len(old[0])
+            self._entries[key] = (data, mime, etag)
+            self._total_bytes += size
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries or self._total_bytes > self._max_bytes:
+                _, evicted = self._entries.popitem(last=False)
+                self._total_bytes -= len(evicted[0])
+
+    def invalidate_path(self, img_path: Path) -> None:
+        target = str(img_path)
+        with self._lock:
+            stale = [k for k in self._entries if k[0] == target]
+            for k in stale:
+                evicted = self._entries.pop(k, None)
+                if evicted is not None:
+                    self._total_bytes -= len(evicted[0])
+
+
 class WorkspaceState:
     def __init__(
         self,
@@ -302,6 +384,8 @@ class WorkspaceState:
         self.recursive: bool = False
         self.trigger_word: str = ""
         self.lock = threading.Lock()
+        self.size_cache = _ImageSizeCache()
+        self.thumb_cache = _ThumbnailCache()
         self.job: Optional[JobState] = None
         self.curation_job: Optional[JobState] = None
         self.curation_csv_path: Optional[Path] = None
@@ -663,6 +747,7 @@ def _build_item_payload(
     img_path: Path,
     trigger_word: str = "",
     ignored_map: Optional[Dict[str, str]] = None,
+    size_cache: Optional[_ImageSizeCache] = None,
 ) -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
@@ -673,10 +758,13 @@ def _build_item_payload(
     is_ignored = bool(raw_issues and text and ignored_hash and ignored_hash == _caption_hash(text))
     issues = [] if is_ignored else raw_issues
     ignored_issues = raw_issues if is_ignored else []
-    try:
-        w, h = get_image_size(img_path)
-    except Exception:
-        w, h = 0, 0
+    if size_cache is not None:
+        w, h = size_cache.get_or_read(img_path)
+    else:
+        try:
+            w, h = get_image_size(img_path)
+        except Exception:
+            w, h = 0, 0
     return {
         "rel_path": rel,
         "name": img_path.name,
@@ -837,7 +925,7 @@ def create_app(
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        items = [_build_item_payload(root, p, state.trigger_word, ignored_map) for p in images]
+        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache) for p in images]
         return {
             "folder": str(root),
             "recursive": body.recursive,
@@ -852,7 +940,7 @@ def create_app(
         tw = trigger_word if trigger_word != "" else state.trigger_word
         images = scan_images(root, recursive=state.recursive)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        items = [_build_item_payload(root, p, tw, ignored_map) for p in images]
+        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache) for p in images]
         return {"folder": str(root), "total": len(items), "items": items}
 
     @app.get("/api/image")
@@ -867,7 +955,7 @@ def create_app(
         return FileResponse(target)
 
     @app.get("/api/thumb")
-    def api_thumb(path: str = Query(...)) -> Response:
+    def api_thumb(request: Request = None, path: str = Query(...)) -> Response:  # type: ignore[assignment]
         root = state.require_folder()
         try:
             target = resolve_safe_path(root, path)
@@ -875,17 +963,39 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。"))
+        max_side = 420
         try:
-            data, mime = make_thumbnail_bytes(target, max_side=420)
+            st = target.stat()
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。")) from exc
+        etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}-{max_side}"'
+        headers = {
+            "Cache-Control": "public, max-age=300",
+            "ETag": etag,
+        }
+        inm = request.headers.get("if-none-match") if request is not None else None
+        if inm and etag in [part.strip() for part in inm.split(",")]:
+            return Response(status_code=304, headers={**headers, "X-Thumb-Cache": "304"})
+        cache_key = (str(target), st.st_size, st.st_mtime_ns, max_side)
+        cached = state.thumb_cache.get(cache_key)
+        if cached is not None:
+            data, mime, cached_etag = cached
+            headers["ETag"] = cached_etag
+            headers["X-Thumb-Cache"] = "HIT"
+            return Response(content=data, media_type=mime, headers=headers)
+        try:
+            data, mime = make_thumbnail_bytes(target, max_side=max_side)
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
                 detail=tr(f"Failed to generate thumbnail: {exc}", f"生成缩略图失败: {exc}"),
             ) from exc
+        state.thumb_cache.put(cache_key, data, mime, etag)
+        headers["X-Thumb-Cache"] = "MISS"
         return Response(
             content=data,
             media_type=mime,
-            headers={"Cache-Control": "public, max-age=300"},
+            headers=headers,
         )
 
     @app.post("/api/caption/save")
@@ -899,7 +1009,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         write_caption_atomic(target, body.caption)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map)
+        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache)
 
     @app.post("/api/caption/ignore-issues")
     def api_caption_ignore_issues(body: CaptionIgnoreIssuesBody) -> Dict[str, Any]:
@@ -933,7 +1043,7 @@ def create_app(
             _save_caption_overrides(state.caption_overrides_path, all_overrides)
         return {
             "ok": True,
-            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map),
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map, state.size_cache),
         }
 
     @app.post("/api/image/delete")
@@ -970,6 +1080,8 @@ def create_app(
         deleted_sidecar = False
         try:
             target.unlink()
+            state.size_cache.invalidate_path(target)
+            state.thumb_cache.invalidate_path(target)
             if body.delete_sidecar:
                 sidecar = caption_path_for(target)
                 if sidecar.exists() and sidecar.is_file():
@@ -1063,7 +1175,7 @@ def create_app(
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
         return {
             "result": res.to_dict(),
-            "item": _build_item_payload(root, target, body.trigger_word, ignored_map),
+            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache),
         }
 
     @app.post("/api/jobs/start")
