@@ -436,8 +436,32 @@ body.col-resizing * {
 .editor-footer-row .btn-sm { flex-shrink: 0; }
 .row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row-gap > button { flex: 0 0 auto; }
-.recaption-box { display: flex; gap: 6px; }
+.recaption-box { display: flex; gap: 6px; align-items: center; }
 .recaption-box select { flex: 1; min-width: 0; }
+.recaption-opts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: #0d1116;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.recaption-opts-panel textarea {
+  width: 100%;
+  min-height: 58px;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 8px;
+}
+.recaption-opts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.recaption-opts-grid .field span { font-size: 11px; }
+.recaption-opts-grid input { padding: 4px 6px; font-size: 12px; }
 .editor-hint { font-size: 11px; line-height: 1.35; }
 
 /* Modals */

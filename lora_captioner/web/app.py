@@ -359,6 +359,8 @@ class StartJobBody(BaseModel):
     max_image_side: Optional[int] = None
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+    disable_reasoning: bool = False
+    reasoning_budget_tokens: Optional[int] = None
     only_rel_paths: Optional[List[str]] = None
 
 
@@ -371,6 +373,11 @@ class RecaptionOneBody(BaseModel):
     system_prompt: Optional[str] = None
     user_prompt: Optional[str] = None
     extra_instructions: str = ""
+    max_image_side: Optional[int] = None
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+    disable_reasoning: bool = False
+    reasoning_budget_tokens: Optional[int] = None
 
 
 class BulkEditBody(BaseModel):
@@ -908,6 +915,11 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if not target.exists():
             raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
+        reasoning_budget = (
+            None
+            if body.reasoning_budget_tokens is None
+            else max(0, min(65536, int(body.reasoning_budget_tokens)))
+        )
         opts = CaptionOptions(
             folder=str(root),
             preset_id=body.preset_id,
@@ -919,13 +931,24 @@ def create_app(
             extra_instructions=body.extra_instructions,
             overwrite=True,
             skip_existing=False,
+            disable_reasoning=bool(body.disable_reasoning),
+            reasoning_budget_tokens=reasoning_budget,
         )
         try:
             sys_p, usr_p = resolve_prompts(opts, presets_path=state.presets_path)
         except KeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        res = caption_single_image(root, target, state.cfg, opts, sys_p, usr_p)
+        cfg_dict = state.cfg.to_dict()
+        if body.max_image_side is not None:
+            cfg_dict["max_image_side"] = max(0, int(body.max_image_side))
+        if body.temperature is not None:
+            cfg_dict["temperature"] = max(0.0, min(2.0, float(body.temperature)))
+        if body.max_tokens is not None:
+            cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
+        cfg_snapshot = AppConfig.from_dict(cfg_dict)
+
+        res = caption_single_image(root, target, cfg_snapshot, opts, sys_p, usr_p)
         if res.status == "error":
             raise HTTPException(status_code=502, detail=res.error)
         return {
@@ -978,6 +1001,11 @@ def create_app(
 
             state.job = job
 
+        reasoning_budget = (
+            None
+            if body.reasoning_budget_tokens is None
+            else max(0, min(65536, int(body.reasoning_budget_tokens)))
+        )
         opts = CaptionOptions(
             folder=str(root),
             preset_id=body.preset_id,
@@ -991,6 +1019,8 @@ def create_app(
             skip_existing=not body.overwrite,
             overwrite=body.overwrite,
             concurrency=body.concurrency or state.cfg.concurrency,
+            disable_reasoning=bool(body.disable_reasoning),
+            reasoning_budget_tokens=reasoning_budget,
         )
         cfg_dict = state.cfg.to_dict()
         if body.max_image_side is not None:

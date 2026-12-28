@@ -34,6 +34,8 @@ class CaptionOptions:
     concurrency: int = 1
     model_override: Optional[str] = None
     only_rel_paths: Optional[List[str]] = None
+    disable_reasoning: bool = False
+    reasoning_budget_tokens: Optional[int] = None
 
 
 @dataclass
@@ -119,12 +121,23 @@ def caption_single_image(
         if cancel_event and cancel_event.is_set():
             return ItemResult(rel_path=rel, status="cancelled")
 
+        extra_overrides = {}
+        if options.disable_reasoning:
+            extra_overrides["reasoning_effort"] = "none"
+            extra_overrides["reasoning_budget_tokens"] = 0
+        elif options.reasoning_budget_tokens is not None:
+            budget = max(0, int(options.reasoning_budget_tokens))
+            extra_overrides["reasoning_budget_tokens"] = budget
+            if budget == 0:
+                extra_overrides["reasoning_effort"] = "none"
+
         raw_text = call_vision_caption(
             cfg=cfg,
             data_url=data_url,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             model_override=options.model_override,
+            extra_body_overrides=extra_overrides or None,
         )
         cleaned = clean_caption(raw_text)
         if not cleaned:

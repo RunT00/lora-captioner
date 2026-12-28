@@ -192,6 +192,7 @@ def call_vision_caption(
     system_prompt: str,
     user_prompt: str,
     model_override: Optional[str] = None,
+    extra_body_overrides: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Send a single stateless vision chat-completion request with retries."""
     content, _finish_reason = call_vision_raw(
@@ -200,5 +201,6 @@ def call_vision_caption(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         model_override=model_override,
+        extra_body_overrides=extra_body_overrides,
     )
     return content

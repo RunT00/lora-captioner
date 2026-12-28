@@ -1465,6 +1465,72 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(item_reset["bucket"], "needs_review")
             self.assertEqual(item_reset["bucket_override"], "")
 
+    def test_caption_reasoning_budget_and_recaption_overrides(self) -> None:
+        from lora_captioner.web.app import ConfigUpdateBody, OpenFolderBody, RecaptionOneBody
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            _make_sample_image(root / "a.png", size=(640, 480), mode="RGB")
+
+            app = create_app(config_path=Path(tmp) / "cfg.json", initial_folder=None)
+            routes = {(tuple(sorted(r.methods)), r.path): r.endpoint for r in app.routes if hasattr(r, "methods")}
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(
+                    api_url="http://127.0.0.1:11434/v1",
+                    model="mock-vl-1",
+                    max_tokens=512,
+                    temperature=0.2,
+                    max_image_side=1024,
+                )
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+
+            captured: list[dict] = []
+
+            def _fake_urlopen(req, timeout: int = 120) -> _FakeHTTPResponse:
+                captured.append(json.loads(req.data.decode("utf-8")))
+                return _FakeHTTPResponse({"choices": [{"message": {"content": "A clear test scene."}, "finish_reason": "stop"}]})
+
+            with patch("lora_captioner.vlm_client.urllib.request.urlopen", side_effect=_fake_urlopen):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(
+                        rel_path="a.png",
+                        preset_id="krea2_character",
+                        trigger_word="ohwx_demo",
+                        extra_instructions="FOCUS_MARKER: describe hands clearly.",
+                        max_image_side=768,
+                        temperature=0.35,
+                        max_tokens=1024,
+                        reasoning_budget_tokens=512,
+                    )
+                )
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(
+                        rel_path="a.png",
+                        preset_id="krea2_character",
+                        trigger_word="ohwx_demo",
+                        disable_reasoning=True,
+                        reasoning_budget_tokens=2048,
+                    )
+                )
+
+            p1, p2 = captured[0], captured[1]
+            self.assertEqual(p1["max_tokens"], 1024)
+            self.assertEqual(p1["temperature"], 0.35)
+            self.assertEqual(p1["reasoning_budget_tokens"], 512)
+            self.assertNotIn("reasoning_effort", p1)
+            self.assertIn("FOCUS_MARKER: describe hands clearly.", p1["messages"][1]["content"][0]["text"])
+
+            self.assertEqual(p2["reasoning_effort"], "none")
+            self.assertEqual(p2["reasoning_budget_tokens"], 0)
+            self.assertEqual(p2["max_tokens"], 512)
+
+            # Global config must stay untouched
+            cfg_now = routes[(("GET",), "/api/bootstrap")]()["config"]
+            self.assertEqual(cfg_now["max_tokens"], 512)
+            self.assertEqual(cfg_now["max_image_side"], 1024)
+
 
 if __name__ == "__main__":
     unittest.main()
