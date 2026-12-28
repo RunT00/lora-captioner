@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
+title LoRA Captioner
 cd /d "%~dp0"
 set "PYTHON_EXE=python"
 if exist "%LOCALAPPDATA%\Python\bin\python.exe" (
