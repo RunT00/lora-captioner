@@ -5,7 +5,7 @@
   const DICTS = {
     "zh-CN": {
       // Meta & Topbar
-      "page.title": "LoRA Captioner · 本地画廊",
+      "page.title": "LoRA Captioner",
       "mode.aria": "工作模式",
       "mode.prep": "预处理",
       "mode.caption": "打标画廊",
