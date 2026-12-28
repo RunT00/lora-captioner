@@ -654,6 +654,37 @@ function getSelectedItem() {
   return state.items.find((x) => x.rel_path === state.selectedPath) || null;
 }
 
+function formatResolutionMeta(w, h, relPath) {
+  return `${w > 0 ? w : "?"}×${h > 0 ? h : "?"}  ·  ${relPath}`;
+}
+
+function syncCaptionPreviewResolution() {
+  const img = $("previewImg");
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  if (img.dataset.loadedFolder !== (state.folder || "") || img.dataset.loadedPath !== state.selectedPath) return;
+  const item = getSelectedItem();
+  if (!item || (item.width > 0 && item.height > 0)) return;
+  item.width = img.naturalWidth;
+  item.height = img.naturalHeight;
+  $("currentFileMeta").textContent = formatResolutionMeta(item.width, item.height, item.rel_path);
+}
+
+function syncCurationPreviewResolution() {
+  const img = $("curPreviewImg");
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  const c = state.curation;
+  if (img.dataset.loadedFolder !== (state.folder || "") || img.dataset.loadedPath !== c.selectedPath) return;
+  const it = c.items.find((x) => x.rel_path === c.selectedPath);
+  if (!it || (it.w > 0 && it.h > 0)) return;
+  it.w = img.naturalWidth;
+  it.h = img.naturalHeight;
+  $("curCurrentFileMeta").textContent = formatResolutionMeta(it.w, it.h, it.rel_path);
+  const resCell = $("curMetaGrid").querySelector("[data-meta-res]");
+  if (resCell) {
+    resCell.textContent = it.skip ? `${it.w}×${it.h}` : `${it.w}×${it.h} (×${it.res_group_count})`;
+  }
+}
+
 function selectImage(relPath, skipDirtyCheck = false) {
   if (!skipDirtyCheck && state.dirty && relPath !== state.selectedPath) {
     if (!confirm(t("confirm.unsavedSwitch"))) return;
@@ -668,10 +699,20 @@ function selectImage(relPath, skipDirtyCheck = false) {
   });
 
   $("currentFileName").textContent = item.name;
-  $("currentFileMeta").textContent = `${item.width || "?"}×${item.height || "?"}  ·  ${item.rel_path}`;
+  $("currentFileMeta").textContent = formatResolutionMeta(item.width, item.height, item.rel_path);
   const img = $("previewImg");
-  img.classList.remove("hidden", "zoomed");
-  img.src = `/api/image?path=${encodeURIComponent(item.rel_path)}`;
+  const isSameImage =
+    img.dataset.loadedFolder === (state.folder || "") &&
+    img.dataset.loadedPath === relPath &&
+    !img.classList.contains("hidden");
+  if (!isSameImage) {
+    img.classList.remove("hidden", "zoomed");
+    img.dataset.loadedFolder = state.folder || "";
+    img.dataset.loadedPath = relPath;
+    img.src = `/api/image?path=${encodeURIComponent(item.rel_path)}`;
+  } else if (img.complete && img.naturalWidth > 0) {
+    syncCaptionPreviewResolution();
+  }
   const stageHint = $("imageStage").querySelector(".empty-hint");
   if (stageHint) stageHint.classList.add("hidden");
 
@@ -1373,6 +1414,7 @@ function wireEvents() {
   $("prevBtn").addEventListener("click", () => stepImage(-1));
   $("nextBtn").addEventListener("click", () => stepImage(1));
   $("previewImg").addEventListener("click", () => $("previewImg").classList.toggle("zoomed"));
+  $("previewImg").addEventListener("load", syncCaptionPreviewResolution);
 
   $("captionTextarea").addEventListener("input", () => {
     state.dirty = true;
@@ -1965,17 +2007,19 @@ function selectCurationImage(relPath, options = {}) {
   });
 
   $("curCurrentFileName").textContent = it.name;
-  $("curCurrentFileMeta").textContent = `${it.w || "?"}×${it.h || "?"}  ·  ${it.rel_path}`;
+  $("curCurrentFileMeta").textContent = formatResolutionMeta(it.w, it.h, it.rel_path);
   const img = $("curPreviewImg");
   const isSameImage =
-    img.dataset.loadedFolder === state.folder &&
+    img.dataset.loadedFolder === (state.folder || "") &&
     img.dataset.loadedPath === relPath &&
     !img.classList.contains("hidden");
   if (!isSameImage) {
     img.classList.remove("hidden", "zoomed");
-    img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
     img.dataset.loadedFolder = state.folder || "";
     img.dataset.loadedPath = relPath;
+    img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  } else if (img.complete && img.naturalWidth > 0) {
+    syncCurationPreviewResolution();
   }
   const hint = $("curImageStage").querySelector(".empty-hint");
   if (hint) hint.classList.add("hidden");
@@ -1986,7 +2030,7 @@ function selectCurationImage(relPath, options = {}) {
 
   const meta = $("curMetaGrid");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  const kv = (k, v, cls = "", title = "") => `<div class="meta-kv"${title ? ` title="${esc(title)}"` : ""}><span class="k">${esc(k)}</span><span class="v ${cls}">${esc(v)}</span></div>`;
+  const kv = (k, v, cls = "", title = "", valAttr = "") => `<div class="meta-kv"${title ? ` title="${esc(title)}"` : ""}><span class="k">${esc(k)}</span><span class="v ${cls}"${valAttr ? ` ${valAttr}` : ""}>${esc(v)}</span></div>`;
   const bucketEditBtn = $("curBucketEditBtn");
   const bucketEditor = $("curBucketEditor");
   const bucketSelect = $("curBucketSelect");
@@ -2018,7 +2062,7 @@ function selectCurationImage(relPath, options = {}) {
     meta.innerHTML =
       kv(t("cur.meta.status"), it.skip, "bad") +
       (it.bucket_override ? kv(t("cur.meta.bucket"), bucketValueText(), bucketValueCls(), bucketValueTitle()) : "") +
-      kv(t("cur.meta.res"), `${it.w}×${it.h}`) +
+      kv(t("cur.meta.res"), `${it.w}×${it.h}`, "", "", "data-meta-res") +
       kv(t("cur.meta.sharp"), `${it.sharpness}`);
     $("curNoteBox").textContent = it.skip;
     $("curCaptionBox").textContent = "—";
@@ -2030,7 +2074,7 @@ function selectCurationImage(relPath, options = {}) {
       kv(t("cur.meta.score"), it.target_score > 0 ? `${it.target_score} / 5` : "—", it.target_score >= 4 ? "good" : (it.target_score > 0 && it.target_score <= 2 ? "warn" : "")) +
       kv(t("cur.meta.framing"), it.framing || "—") +
       kv(t("cur.meta.angle"), it.angle || "—") +
-      kv(t("cur.meta.resCluster"), `${it.w}×${it.h} (×${it.res_group_count})`, it.res_group_count >= 3 ? "warn" : "") +
+      kv(t("cur.meta.resCluster"), `${it.w}×${it.h} (×${it.res_group_count})`, it.res_group_count >= 3 ? "warn" : "", "", "data-meta-res") +
       kv(t("cur.meta.cropped"), it.occluded_or_cropped ? t("cur.yes") : t("cur.no"), it.occluded_or_cropped ? "warn" : "good") +
       kv(t("cur.meta.blur"), it.blur_or_artifact ? t("cur.yes") : t("cur.no"), it.blur_or_artifact ? "bad" : "good") +
       kv(t("cur.meta.watermark"), it.has_watermark_or_text ? t("cur.yes") : t("cur.no"), it.has_watermark_or_text ? "bad" : "good");
@@ -2609,6 +2653,7 @@ function wireCurationEvents() {
   $("curPrevBtn").addEventListener("click", () => stepCurationImage(-1));
   $("curNextBtn").addEventListener("click", () => stepCurationImage(1));
   $("curPreviewImg").addEventListener("click", () => $("curPreviewImg").classList.toggle("zoomed"));
+  $("curPreviewImg").addEventListener("load", syncCurationPreviewResolution);
 
   $("curBtnTrain").addEventListener("click", () => setCurationDecision("train"));
   $("curBtnVal").addEventListener("click", () => setCurationDecision("val"));

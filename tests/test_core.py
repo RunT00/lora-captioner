@@ -1634,6 +1634,29 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(restored["item"]["status"], "issue")
             self.assertFalse(restored["item"]["issue_ignored"])
 
+    def test_get_image_size_malformed_exif_and_orientation(self) -> None:
+        from lora_captioner.image_utils import get_image_size
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.jpg"
+            Image.new("RGB", (800, 600), (10, 20, 30)).save(p, format="JPEG")
+            self.assertEqual(get_image_size(p), (800, 600))
+
+            # EXIF orientation 6 swaps width and height
+            exif = Image.Exif()
+            exif[274] = 6
+            p_rot = Path(tmp) / "rot.jpg"
+            Image.new("RGB", (800, 600), (10, 20, 30)).save(p_rot, format="JPEG", exif=exif)
+            self.assertEqual(get_image_size(p_rot), (600, 800))
+
+            # Malformed EXIF parser failure must not drop valid image dimensions
+            with patch.object(Image.Image, "getexif", side_effect=ValueError("corrupt exif")):
+                self.assertEqual(get_image_size(p), (800, 600))
+
+            # Non-numeric orientation tag falls back cleanly
+            with patch.object(Image.Image, "getexif", return_value={274: "bad"}):
+                self.assertEqual(get_image_size(p), (800, 600))
+
 
 if __name__ == "__main__":
     unittest.main()

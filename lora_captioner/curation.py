@@ -332,7 +332,10 @@ def save_curation_meta_atomic(csv_path: Path, meta: Dict[str, Any]) -> Path:
 def compute_image_metrics(image_path: Path, norm_max_side: int = 1024) -> Tuple[int, int, float]:
     """Compute EXIF-aware (width, height, center-60% ROI Laplacian variance)."""
     with Image.open(image_path) as img:
-        img = ImageOps.exif_transpose(img)
+        try:
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            pass
         w, h = img.size
         if max(w, h) <= 0:
             return 0, 0, 0.0

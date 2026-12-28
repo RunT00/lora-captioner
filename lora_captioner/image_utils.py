@@ -54,9 +54,21 @@ def caption_path_for(image_path: Path) -> Path:
     return image_path.with_suffix(".txt")
 
 
+def _safe_exif_orientation(img: Image.Image) -> int:
+    """Return EXIF orientation tag (274), falling back to 1 on malformed metadata."""
+    try:
+        orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
+        return int(orient)
+    except Exception:
+        return 1
+
+
 def _prepare_rgb_image(img: Image.Image) -> Image.Image:
     """Apply EXIF orientation and convert alpha/palette/CMYK images to RGB."""
-    img = ImageOps.exif_transpose(img)
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        pass
     if img.mode == "RGBA":
         bg = Image.new("RGB", img.size, (255, 255, 255))
         bg.paste(img, mask=img.split()[3])
@@ -75,7 +87,7 @@ def get_image_size(image_path: Path) -> Tuple[int, int]:
     """Read image dimensions without decoding full pixel data."""
     with Image.open(image_path) as img:
         w, h = img.size
-        exif_orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
+        exif_orient = _safe_exif_orientation(img)
         if exif_orient in (5, 6, 7, 8):
             return h, w
         return w, h
@@ -97,7 +109,7 @@ def encode_image_for_vlm(
     with Image.open(image_path) as img:
         orig_fmt = (img.format or "").upper()
         width, height = img.size
-        exif_orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
+        exif_orient = _safe_exif_orientation(img)
         needs_resize = max_side > 0 and max(width, height) > max_side
 
         if (
