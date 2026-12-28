@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -782,6 +783,33 @@ def _build_item_payload(
     }
 
 
+def _enable_windows_dpi_awareness() -> None:
+    """Enable per-monitor DPI awareness on Windows before creating Tk dialogs."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        user32 = getattr(ctypes.windll, "user32", None)
+        if user32 is not None and hasattr(user32, "SetProcessDpiAwarenessContext"):
+            fn = user32.SetProcessDpiAwarenessContext
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = ctypes.c_bool
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            if fn(ctypes.c_void_p(-4)):
+                return
+        shcore = getattr(ctypes.windll, "shcore", None)
+        if shcore is not None and hasattr(shcore, "SetProcessDpiAwareness"):
+            # PROCESS_PER_MONITOR_DPI_AWARE = 2, PROCESS_SYSTEM_DPI_AWARE = 1
+            for level in (2, 1):
+                if shcore.SetProcessDpiAwareness(level) == 0:
+                    return
+        if user32 is not None and hasattr(user32, "SetProcessDPIAware"):
+            user32.SetProcessDPIAware()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 def create_app(
     config_path: Optional[Path] = None,
     initial_folder: str = "",
@@ -879,6 +907,7 @@ def create_app(
     @app.post("/api/pick-folder")
     def api_pick_folder() -> Dict[str, str]:
         try:
+            _enable_windows_dpi_awareness()
             import tkinter as tk
             from tkinter import filedialog
 
