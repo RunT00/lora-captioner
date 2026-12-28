@@ -41,11 +41,53 @@ _MARKER_EN_PREFIX_RE = re.compile(
 )
 
 
+def _unquoted_han_count(text: str) -> int:
+    return len(_HAN_RE.findall(_QUOTED_SHORT_RE.sub("", text or "")))
+
+
+def _is_predominantly_zh(text: str) -> bool:
+    unquoted = _QUOTED_SHORT_RE.sub("", text or "").strip()
+    if not unquoted:
+        return False
+    han = len(_HAN_RE.findall(unquoted))
+    non_space = len(re.sub(r"\s+", "", unquoted))
+    return han >= 8 and non_space > 0 and (han / non_space) >= 0.25
+
+
+def _split_unlabeled_bilingual(text: str) -> tuple[str, str]:
+    """Split an unlabeled English caption followed by a Chinese translation paragraph."""
+    cleaned_raw = _STRAY_CAPTION_TAG_RE.sub("", text or "").strip()
+    if not cleaned_raw:
+        return "", ""
+    if _unquoted_han_count(cleaned_raw) < 8:
+        return clean_caption(cleaned_raw), ""
+
+    # 1) Multi-line split: English line(s) followed by predominantly Chinese trailing line(s)
+    lines = [ln.strip() for ln in cleaned_raw.splitlines() if ln.strip()]
+    if len(lines) >= 2:
+        for i in range(1, len(lines)):
+            head = " ".join(lines[:i])
+            tail = " ".join(lines[i:])
+            if _unquoted_han_count(head) < 4 and _LATIN_WORD_RE.search(head) and _is_predominantly_zh(tail):
+                return clean_caption(head), clean_caption(tail)
+
+    # 2) Same-line sentence-boundary split: "...depth of field. 一张..."
+    collapsed = clean_caption(cleaned_raw)
+    for m in re.finditer(r"([.!?])\s+(?=[\u4e00-\u9fff])", collapsed):
+        head = collapsed[: m.end(1)].strip()
+        tail = collapsed[m.end() :].strip()
+        if _unquoted_han_count(head) < 4 and _LATIN_WORD_RE.search(head) and _is_predominantly_zh(tail):
+            return clean_caption(head), clean_caption(tail)
+
+    return collapsed, ""
+
+
 def parse_bilingual_caption(raw_text: str) -> tuple[str, str]:
     """Extract (english_caption, chinese_translation) from a bilingual VLM response.
 
     Prefers <caption_en>...</caption_en> and <caption_zh>...</caption_zh> blocks,
-    with safe fallbacks for JSON or labeled sections. Never leaves XML tags in output.
+    with safe fallbacks for JSON, labeled sections, or unlabeled EN+ZH paragraphs.
+    Never leaves XML tags in output.
     """
     if not raw_text:
         return "", ""
@@ -55,10 +97,18 @@ def parse_bilingual_caption(raw_text: str) -> tuple[str, str]:
     en_match = _CAPTION_EN_TAG_RE.search(text)
     zh_match = _CAPTION_ZH_TAG_RE.search(text)
     if en_match or zh_match:
-        en_raw = en_match.group(1) if en_match else ""
-        zh_raw = zh_match.group(1) if zh_match else ""
+        if en_match:
+            en_raw = en_match.group(1)
+        else:
+            en_raw = _MARKER_EN_PREFIX_RE.sub("", text[: zh_match.start()])  # type: ignore[union-attr]
+        if zh_match:
+            zh_raw = zh_match.group(1)
+        else:
+            zh_raw = _MARKER_ZH_SPLIT_RE.sub("", text[en_match.end() :])  # type: ignore[union-attr]
         en_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", en_raw))
         zh_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", zh_raw))
+        if not zh_match and not is_valid_zh_translation(en_clean, zh_clean):
+            zh_clean = ""
         return en_clean, zh_clean
 
     # JSON fallback (in case a model ignores XML tags and returns JSON)
@@ -87,8 +137,8 @@ def parse_bilingual_caption(raw_text: str) -> tuple[str, str]:
         if en_clean:
             return en_clean, zh_clean
 
-    # Final fallback: treat entire response as English caption only
-    return clean_caption(_STRAY_CAPTION_TAG_RE.sub("", text)), ""
+    # Unlabeled EN paragraph followed by ZH translation fallback
+    return _split_unlabeled_bilingual(text)
 
 
 def is_valid_zh_translation(en_text: str, zh_text: str) -> bool:

@@ -1751,6 +1751,48 @@ class CoreTests(unittest.TestCase):
         only_zh = "<caption_zh>仅有中文</caption_zh>"
         self.assertEqual(parse_bilingual_caption(only_zh), ("", "仅有中文"))
 
+        # Unlabeled multi-line EN + ZH (no XML tags, no labels)
+        unlabeled_multiline = (
+            "A medium shot of a ceramic lamp resting on a wooden desk in warm light.\n"
+            "一张中景照片，一盏陶瓷台灯放在温暖光线下的木桌上。"
+        )
+        self.assertEqual(
+            parse_bilingual_caption(unlabeled_multiline),
+            (
+                "A medium shot of a ceramic lamp resting on a wooden desk in warm light.",
+                "一张中景照片，一盏陶瓷台灯放在温暖光线下的木桌上。",
+            ),
+        )
+
+        # Unlabeled same-line EN + ZH separated by sentence end
+        unlabeled_oneline = (
+            "A wooden cabin stands beside a calm lake at sunset with soft orange reflections. "
+            "一座小木屋在日落时分矗立在平静的湖边，倒映着柔和的橙色光芒。"
+        )
+        self.assertEqual(
+            parse_bilingual_caption(unlabeled_oneline),
+            (
+                "A wooden cabin stands beside a calm lake at sunset with soft orange reflections.",
+                "一座小木屋在日落时分矗立在平静的湖边，倒映着柔和的橙色光芒。",
+            ),
+        )
+
+        # Partially tagged: missing closing tag on en or missing zh tag
+        partial_en = "<caption_en>A red umbrella in the rain.\n<caption_zh>雨中的一把红伞。</caption_zh>"
+        self.assertEqual(
+            parse_bilingual_caption(partial_en),
+            ("A red umbrella in the rain.", "雨中的一把红伞。"),
+        )
+        partial_zh = "<caption_en>A red umbrella in the rain.</caption_en>\n雨中的一把红伞，画面清晰。"
+        self.assertEqual(
+            parse_bilingual_caption(partial_zh),
+            ("A red umbrella in the rain.", "雨中的一把红伞，画面清晰。"),
+        )
+
+        # Short quoted Chinese text must NOT trigger false splitting
+        quoted_sign = 'A street photo showing a neon sign reading "深夜食堂" above the wooden doorway.'
+        self.assertEqual(parse_bilingual_caption(quoted_sign), (quoted_sign, ""))
+
     def test_bilingual_caption_api_and_storage_isolation(self) -> None:
         from lora_captioner.web.app import (
             ClearTranslationBody,
