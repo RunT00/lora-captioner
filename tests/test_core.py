@@ -1531,6 +1531,57 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(cfg_now["max_tokens"], 512)
             self.assertEqual(cfg_now["max_image_side"], 1024)
 
+    def test_caption_job_tracks_per_item_run_statuses(self) -> None:
+        from lora_captioner.web.app import ConfigUpdateBody, OpenFolderBody, RecaptionOneBody, StartJobBody
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            _make_sample_image(root / "a_ok.png", size=(640, 480), mode="RGB")
+            _make_sample_image(root / "b_fail.png", size=(640, 480), mode="RGB")
+            (root / "a_ok.txt").write_text("old caption", encoding="utf-8")
+            (root / "b_fail.txt").write_text("old caption", encoding="utf-8")
+
+            app = create_app(config_path=Path(tmp) / "cfg.json", initial_folder=None)
+            routes = {(tuple(sorted(r.methods)), r.path): r.endpoint for r in app.routes if hasattr(r, "methods")}
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1", retries=0)
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+
+            calls = {"n": 0}
+
+            def _fake_urlopen(req, timeout: int = 120) -> _FakeHTTPResponse:
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise RuntimeError("boom")
+                return _FakeHTTPResponse({"choices": [{"message": {"content": "Fresh caption."}, "finish_reason": "stop"}]})
+
+            with patch("lora_captioner.vlm_client.urllib.request.urlopen", side_effect=_fake_urlopen):
+                started = routes[(("POST",), "/api/jobs/start")](
+                    StartJobBody(preset_id="krea2_character", overwrite=True, concurrency=1)
+                )
+                self.assertEqual(set(started["item_statuses"].keys()), {"a_ok.png", "b_fail.png"})
+                import time as _t
+                for _ in range(50):
+                    cur = routes[(("GET",), "/api/jobs/current")]()["job"]
+                    if cur and cur["status"] != "running":
+                        break
+                    _t.sleep(0.05)
+
+            cur = routes[(("GET",), "/api/jobs/current")]()["job"]
+            self.assertEqual(cur["status"], "done")
+            self.assertEqual(cur["item_statuses"]["a_ok.png"], "done")
+            self.assertEqual(cur["item_statuses"]["b_fail.png"], "error")
+
+            # Single-image recaption updates the latest matching job's status map
+            with patch("lora_captioner.vlm_client.urllib.request.urlopen", side_effect=lambda *a, **k: _FakeHTTPResponse({"choices": [{"message": {"content": "Fixed caption."}, "finish_reason": "stop"}]})):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(rel_path="b_fail.png", preset_id="krea2_character")
+                )
+            cur_after = routes[(("GET",), "/api/jobs/current")]()["job"]
+            self.assertEqual(cur_after["item_statuses"]["b_fail.png"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

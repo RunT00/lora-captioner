@@ -8,6 +8,9 @@ const state = {
   filtered: [],
   selectedPath: null,
   filter: "all",
+  runFilter: "", // "" | pending | done | error
+  captionJobFolder: "",
+  captionRunStatuses: {},
   search: "",
   dirty: false,
   jobTimer: null,
@@ -456,6 +459,63 @@ function updateRecentFolders(list) {
   });
 }
 
+function normalizeFolderCmp(p) {
+  return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function getActiveCaptionRunStatuses() {
+  if (!state.folder || !state.captionJobFolder) return null;
+  if (normalizeFolderCmp(state.folder) !== normalizeFolderCmp(state.captionJobFolder)) return null;
+  const map = state.captionRunStatuses;
+  return (map && Object.keys(map).length) ? map : null;
+}
+
+function syncRunFilterUI(runStatuses) {
+  const box = $("captionRunFilterTabs");
+  if (!box) return;
+  if (!runStatuses) {
+    box.classList.add("hidden");
+    state.runFilter = "";
+    return;
+  }
+  let cPending = 0;
+  let cDone = 0;
+  let cFailed = 0;
+  state.items.forEach((item) => {
+    const st = runStatuses[item.rel_path];
+    if (st === "pending" || st === "cancelled") cPending += 1;
+    else if (st === "done") cDone += 1;
+    else if (st === "error") cFailed += 1;
+  });
+  if (cPending + cDone + cFailed === 0) {
+    box.classList.add("hidden");
+    state.runFilter = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  $("countRunPending").textContent = cPending;
+  $("countRunDone").textContent = cDone;
+  $("countRunFailed").textContent = cFailed;
+  box.querySelectorAll("[data-run-filter]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.runFilter === state.runFilter);
+  });
+}
+
+function applyRunThumbBadge(media, runStatus) {
+  let badge = media.querySelector(".run-thumb-badge");
+  if (runStatus === "done" || runStatus === "error") {
+    if (!badge) {
+      badge = document.createElement("span");
+      media.appendChild(badge);
+    }
+    badge.className = `run-thumb-badge ${runStatus}`;
+    badge.textContent = runStatus === "done" ? t("runBadge.done") : t("runBadge.error");
+    badge.title = runStatus === "done" ? t("runBadge.doneTitle") : t("runBadge.errorTitle");
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
 function computeFiltered() {
   const q = state.search.trim().toLowerCase();
   const cAll = state.items.length;
@@ -467,8 +527,19 @@ function computeFiltered() {
   $("countOk").textContent = cOk;
   $("countIssue").textContent = cIssue;
 
+  const runStatuses = getActiveCaptionRunStatuses();
+  syncRunFilterUI(runStatuses);
+
   state.filtered = state.items.filter((item) => {
     if (state.filter !== "all" && item.status !== state.filter) return false;
+    if (state.runFilter && runStatuses) {
+      const rs = runStatuses[item.rel_path] || "";
+      if (state.runFilter === "pending") {
+        if (rs !== "pending" && rs !== "cancelled") return false;
+      } else if (rs !== state.runFilter) {
+        return false;
+      }
+    }
     if (!q) return true;
     return (
       item.rel_path.toLowerCase().includes(q) ||
@@ -480,6 +551,7 @@ function computeFiltered() {
 function renderThumbGrid(options = {}) {
   const { preserveScroll = false } = options;
   computeFiltered();
+  const runStatuses = getActiveCaptionRunStatuses();
   const grid = $("thumbGrid");
   const prevScrollTop = preserveScroll ? grid.scrollTop : 0;
 
@@ -501,6 +573,8 @@ function renderThumbGrid(options = {}) {
     state.filtered.forEach((item, i) => {
       const card = existingCards[i];
       card.classList.toggle("active", item.rel_path === state.selectedPath);
+      const media = card.querySelector(".thumb-media");
+      if (media) applyRunThumbBadge(media, runStatuses ? runStatuses[item.rel_path] : "");
       const dot = card.querySelector(".status-dot");
       if (dot) {
         dot.className = `status-dot ${item.status}`;
@@ -528,6 +602,7 @@ function renderThumbGrid(options = {}) {
     img.src = `/api/thumb?path=${encodeURIComponent(item.rel_path)}`;
     img.alt = item.name;
     media.appendChild(img);
+    applyRunThumbBadge(media, runStatuses ? runStatuses[item.rel_path] : "");
 
     const footer = document.createElement("div");
     footer.className = "thumb-footer";
@@ -945,6 +1020,11 @@ async function recaptionCurrent() {
       }),
     });
     replaceItemInState(data.item);
+    const runStatuses = getActiveCaptionRunStatuses();
+    if (runStatuses) {
+      runStatuses[item.rel_path] = "done";
+      renderThumbGrid({ preserveScroll: true });
+    }
     toast(t("toast.recaptioned", { name: item.name, sec: data.result.elapsed_sec }));
   } catch (err) {
     toast(err.message, "err");
@@ -978,6 +1058,10 @@ function showJobBanner(job, kind = "") {
   const switchedJob = !prev || prev.job_id !== job.job_id;
   state.lastJob = job;
   if (kind) state.activeJobKind = kind;
+  if ((kind || state.activeJobKind) === "caption" && job.item_statuses && typeof job.item_statuses === "object") {
+    state.captionJobFolder = job.folder || state.folder || "";
+    state.captionRunStatuses = job.item_statuses;
+  }
   banner.classList.remove("hidden");
   const badge = $("jobStatusBadge");
   badge.className = `badge ${job.status === "running" ? "" : job.status}`;
@@ -1093,7 +1177,8 @@ async function startBatchJob() {
     });
     closeModal("batchModal");
     state.activeJobKind = "caption";
-    showJobBanner(job);
+    showJobBanner(job, "caption");
+    renderThumbGrid({ preserveScroll: true });
     startJobPolling();
   } catch (err) {
     toast(err.message, "err");
@@ -1238,6 +1323,14 @@ function wireEvents() {
       document.querySelectorAll(".filter-tabs .tab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.filter = btn.dataset.filter;
+      renderThumbGrid();
+    });
+  });
+
+  document.querySelectorAll("[data-run-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.runFilter || "";
+      state.runFilter = state.runFilter === next ? "" : next;
       renderThumbGrid();
     });
   });

@@ -262,6 +262,7 @@ class JobState:
     started_at: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
     recent_updates: List[Dict[str, Any]] = field(default_factory=list)
+    item_statuses: Dict[str, str] = field(default_factory=dict)
     cancel_event: threading.Event = field(default_factory=threading.Event)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -280,6 +281,7 @@ class JobState:
             "last_error": self.last_error,
             "elapsed_sec": round(max(0.0, end - self.started_at), 1),
             "recent_updates": self.recent_updates[-40:],
+            "item_statuses": dict(self.item_statuses),
         }
 
 
@@ -950,7 +952,13 @@ def create_app(
 
         res = caption_single_image(root, target, cfg_snapshot, opts, sys_p, usr_p)
         if res.status == "error":
+            with state.lock:
+                if state.job and Path(state.job.folder).resolve() == root:
+                    state.job.item_statuses[res.rel_path] = "error"
             raise HTTPException(status_code=502, detail=res.error)
+        with state.lock:
+            if state.job and Path(state.job.folder).resolve() == root:
+                state.job.item_statuses[res.rel_path] = "done"
         return {
             "result": res.to_dict(),
             "item": _build_item_payload(root, target, body.trigger_word),
@@ -993,11 +1001,15 @@ def create_app(
                 )
 
             images = scan_images(root, recursive=recursive)
-            job = JobState(job_id=uuid.uuid4().hex[:10], folder=str(root), total=len(images))
             if body.only_rel_paths is not None:
                 wanted = {p.replace("\\", "/").lower() for p in body.only_rel_paths}
                 images = [p for p in images if p.relative_to(root).as_posix().lower() in wanted]
-                job.total = len(images)
+            job = JobState(
+                job_id=uuid.uuid4().hex[:10],
+                folder=str(root),
+                total=len(images),
+                item_statuses={p.relative_to(root).as_posix(): "pending" for p in images},
+            )
 
             state.job = job
 
@@ -1047,6 +1059,7 @@ def create_app(
                         job.last_error = f"{res.rel_path}: {res.error}"
                     elif res.status == "cancelled":
                         job.cancelled += 1
+                    job.item_statuses[res.rel_path] = res.status
                     job.recent_updates.append(
                         {
                             "rel_path": res.rel_path,
@@ -1800,6 +1813,7 @@ def create_app(
                         job.last_error = f"{res.rel_path}: {res.error}"
                     elif res.status == "cancelled":
                         job.cancelled += 1
+                    job.item_statuses[res.rel_path] = res.status
                     job.recent_updates.append(
                         {
                             "rel_path": res.rel_path,

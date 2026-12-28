@@ -292,6 +292,11 @@
           <button class="tab" data-filter="ok"><span data-i18n="filter.ok">正常</span> <span id="countOk">0</span></button>
           <button class="tab" data-filter="issue"><span data-i18n="filter.issue">异常</span> <span id="countIssue">0</span></button>
         </div>
+        <div id="captionRunFilterTabs" class="run-filter-tabs hidden">
+          <button class="chip" type="button" data-run-filter="pending"><span data-i18n="runFilter.pending">本轮待跑</span> <span id="countRunPending">0</span></button>
+          <button class="chip run-done" type="button" data-run-filter="done"><span data-i18n="runFilter.done">本轮完成</span> <span id="countRunDone">0</span></button>
+          <button class="chip run-error" type="button" data-run-filter="error"><span data-i18n="runFilter.error">本轮失败</span> <span id="countRunFailed">0</span></button>
+        </div>
         <input id="searchInput" class="search-input" type="text" placeholder="搜索文件名或标注内容..." data-i18n-placeholder="caption.searchPlaceholder" />
       </div>
       <div id="thumbGrid" class="thumb-grid">

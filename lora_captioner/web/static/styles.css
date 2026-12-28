@@ -257,6 +257,25 @@ body.col-resizing * {
   gap: 8px;
 }
 .filter-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.run-filter-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.run-filter-tabs .chip { font-size: 11px; padding: 3px 8px; }
+.run-filter-tabs .chip.run-done.active { background: rgba(22, 163, 74, 0.25); border-color: #22c55e; color: #86efac; }
+.run-filter-tabs .chip.run-error.active { background: rgba(220, 38, 38, 0.25); border-color: #ef4444; color: #fca5a5; }
+.run-thumb-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+.run-thumb-badge.done { background: rgba(22, 163, 74, 0.92); color: #f0fdf4; }
+.run-thumb-badge.error { background: rgba(220, 38, 38, 0.92); color: #fef2f2; }
 .tab {
   padding: 5px 3px;
   font-size: 11px;
