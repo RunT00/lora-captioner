@@ -3095,6 +3095,11 @@ function rerenderForLanguage() {
   if (state.config) {
     $("cfgApiKey").placeholder = state.config.has_api_key ? t("settings.apiKeySaved") : "EMPTY";
   }
+  if ($("batchModalTitle")) {
+    $("batchModalTitle").textContent = t(
+      state.batchModalMode === "single" ? "editor.recaptionModalTitle" : "batch.title"
+    );
+  }
   renderThumbGrid();
   const sel = getSelectedItem();
   if (sel) {

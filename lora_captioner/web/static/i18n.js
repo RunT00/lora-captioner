@@ -1372,7 +1372,7 @@
   }
 
   function setLang(lang) {
-    currentLang = SUPPORTED.includes(lang) ? lang : "zh-CN";
+    currentLang = SUPPORTED.includes(lang) ? lang : "en";
     try {
       localStorage.setItem(STORAGE_KEY, currentLang);
     } catch (_) {
@@ -1388,10 +1388,10 @@
   }
 
   function t(key, vars) {
-    const dict = DICTS[currentLang] || DICTS["zh-CN"];
+    const dict = DICTS[currentLang] || DICTS.en;
     let text = dict[key];
     if (text === undefined) {
-      text = DICTS["zh-CN"][key] !== undefined ? DICTS["zh-CN"][key] : key;
+      text = DICTS.en[key] !== undefined ? DICTS.en[key] : key;
     }
     if (vars) {
       Object.keys(vars).forEach((k) => {
@@ -1453,12 +1453,12 @@
   }
 
   function bucketLabel(key, fallback) {
-    const dict = DICTS[currentLang] || DICTS["zh-CN"];
+    const dict = DICTS[currentLang] || DICTS.en;
     return dict[`bucket.${key}`] || fallback || key;
   }
 
   function issueLabel(code, fallback) {
-    const dict = DICTS[currentLang] || DICTS["zh-CN"];
+    const dict = DICTS[currentLang] || DICTS.en;
     return dict[`issue.${code}`] || fallback || code;
   }
 
