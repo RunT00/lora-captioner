@@ -105,6 +105,9 @@ python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./da
 # 可选：OneTrainer 工作目录 + 本地 VLM 总结（自动读取 config、step/epoch、concepts 与 samples/）
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
+# 对比多个 LoRA 的权重改动范数 (||B @ A||_F；需安装 torch 与 safetensors)
+python scripts/check_lora_norm.py /path/to/lora_a.safetensors /path/to/lora_b.safetensors
+
 # 旧版独立 CLI 初筛（可选依赖：opencv-python, numpy, requests）
 pip install -e ".[filter]"
 
@@ -119,6 +122,8 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 ```
 
 `auto_lora_metadata.py` 兼容任意训练器（如 kohya_ss / sd-scripts、ai-toolkit、OneTrainer）：会直接解析 `.safetensors` header 实测 `lora_rank` 与是否含 text encoder 权重，统计 `train`/`val` 张数并自动识别占比 ≥ 70% 的 `trigger_word`；传入 `--workspace` 时可额外自动读取 OneTrainer 的 `config/*.json` 与 `backup/*/meta.json`（也可直接用 `--trainer` / `--samples` 指定）。默认内置原子写入器直接更新 `__metadata__`（若存在或通过 `--set-meta-script` 指定了 OneTrainer 的 `set_lora_metadata.py`，则自动复用它），不修改权重 payload，且默认不写入任何本地绝对路径（`--embed-config` 需显式开启）。
+
+`check_lora_norm.py` 利用恒等式 `sqrt(sum((B^T B) * (A A^T)))` 计算所有 `lora_A`/`lora_B`（或 `lora_down`/`lora_up`）层对的 Frobenius 范数 `||B @ A||_F`，无需展开完整大矩阵即可横向对比同一底模下不同检查点的权重改动幅度。注意：该指标只反映改动“推力”而非画质或过拟合本身；若 `alpha != rank`，实际生效幅度需再乘上 `alpha / rank`。
 
 完整筛选流程说明见 [scripts/curation_guide_zh.md](./scripts/curation_guide_zh.md)（[English](./scripts/curation_guide.md)）。
 
@@ -143,7 +148,7 @@ lora_captioner/
 ├── i18n.py          # 请求级双语后端提示辅助（en / zh-CN）
 ├── cli.py           # CLI 入口
 └── web/             # FastAPI 后端 + 原生 HTML/CSS/JS 工作台（含 i18n.js 中英双语）
-scripts/             # 独立去重脚本（dedupe_images.py）、LoRA metadata 自动写入（auto_lora_metadata.py）与旧版初筛/点选脚本
+scripts/             # 独立工具脚本（dedupe_images.py、auto_lora_metadata.py、check_lora_norm.py）与旧版初筛/点选脚本
 datasets/            # 本地数据工作目录，已加入 .gitignore（raw/, reports/, review/, final/）
 tests/               # 单元测试与端到端 API 测试（无需联网或监听端口）
 ```

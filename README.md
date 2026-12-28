@@ -105,6 +105,9 @@ python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --dataset ./da
 # Optional: OneTrainer workspace (+ local VLM summary; auto-reads config, step/epoch, concepts & samples/)
 python scripts/auto_lora_metadata.py /path/to/my_lora.safetensors --workspace /path/to/trainer/workspace/my_run --dataset ./datasets/final/my_run/train --val-dataset ./datasets/final/my_run/val --use-vlm --disable-reasoning --apply
 
+# Compare LoRA weight delta Frobenius norms (||B @ A||_F; requires torch + safetensors)
+python scripts/check_lora_norm.py /path/to/lora_a.safetensors /path/to/lora_b.safetensors
+
 # Legacy standalone CLI screening (optional dependency: opencv-python, numpy, requests)
 pip install -e ".[filter]"
 
@@ -119,6 +122,8 @@ python scripts/build_review_gallery.py --csv ./datasets/reports/curation_report.
 ```
 
 `auto_lora_metadata.py` works with any trainer (e.g., kohya_ss / sd-scripts, ai-toolkit, OneTrainer): it inspects the `.safetensors` header directly (`lora_rank`, text-encoder weights), counts `train`/`val` images, auto-detects the majority `trigger_word` (≥ 70% of `.txt` captions), and optionally reads OneTrainer `config/*.json` + `backup/*/meta.json` when `--workspace` is provided (or accepts `--trainer` / `--samples` directly). It uses a built-in atomic safetensors writer by default — or delegates to OneTrainer's `set_lora_metadata.py` if present/passed via `--set-meta-script` — without embedding local filesystem paths or changing tensor payload bytes (`--embed-config` is opt-in).
+
+`check_lora_norm.py` computes the per-layer Frobenius norm `||B @ A||_F` across matched `lora_A`/`lora_B` (or `lora_down`/`lora_up`) pairs using the identity `sqrt(sum((B^T B) * (A A^T)))` so you can compare update magnitude across checkpoints of the same base model without forming the full dense matrix. Note: this measures change magnitude rather than visual quality, and if `alpha != rank` the effective applied scale is multiplied by `alpha / rank`.
 
 See [scripts/curation_guide.md](./scripts/curation_guide.md) ([中文](./scripts/curation_guide_zh.md)) for the full curation workflow guide.
 
@@ -143,7 +148,7 @@ lora_captioner/
 ├── i18n.py          # Request-scoped bilingual backend message helper (en / zh-CN)
 ├── cli.py           # CLI entry point
 └── web/             # FastAPI backend + vanilla HTML/CSS/JS workbench (i18n.js for zh-CN/en)
-scripts/             # Standalone deduper (dedupe_images.py), LoRA metadata writer (auto_lora_metadata.py), and legacy screening/HTML review scripts
+scripts/             # Standalone utilities (dedupe_images.py, auto_lora_metadata.py, check_lora_norm.py) and legacy screening/HTML review scripts
 datasets/            # Gitignored local workspace (raw/, reports/, review/, final/)
 tests/               # Unit and end-to-end API tests (no network/socket required)
 ```
