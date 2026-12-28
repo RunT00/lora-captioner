@@ -29,12 +29,13 @@ from lora_captioner.curation import (
     save_decisions_atomic,
     selection_path_for_csv,
 )
-from lora_captioner.engine import CaptionOptions, run_batch
+from lora_captioner.engine import CaptionOptions, resolve_prompts, run_batch
 from lora_captioner.image_utils import encode_image_for_vlm, resolve_safe_path
 from lora_captioner.text_utils import (
     apply_bulk_edit_to_text,
     apply_trigger_word,
     clean_caption,
+    parse_bilingual_caption,
     run_qc,
     write_caption_atomic,
 )
@@ -1714,6 +1715,155 @@ class CoreTests(unittest.TestCase):
                 )
                 self.assertEqual(r3.status_code, 304)
                 self.assertEqual(mock_thumb.call_count, 1)
+
+    def test_parse_bilingual_caption_variants(self) -> None:
+        raw_xml = (
+            "<think>checking details</think>\n"
+            "<caption_en>\n"
+            'A medium shot of a sign reading "OPEN" beside a blue bicycle.\n'
+            "</caption_en>\n"
+            "<caption_zh>\n"
+            '一张中景照片，一辆蓝色自行车旁有一块写着“OPEN”的牌子。\n'
+            "</caption_zh>"
+        )
+        en, zh = parse_bilingual_caption(raw_xml)
+        self.assertEqual(en, 'A medium shot of a sign reading "OPEN" beside a blue bicycle.')
+        self.assertEqual(zh, "一张中景照片，一辆蓝色自行车旁有一块写着“OPEN”的牌子。")
+
+        fenced = (
+            "```xml\n"
+            "<caption_en>A sunny park bench.</caption_en>\n"
+            "<caption_zh>阳光明媚的公园长椅。</caption_zh>\n"
+            "```"
+        )
+        self.assertEqual(parse_bilingual_caption(fenced), ("A sunny park bench.", "阳光明媚的公园长椅。"))
+
+        raw_json = '{"caption_en": "A calm lake at dawn.", "caption_zh": "黎明时分平静的湖面。"}'
+        self.assertEqual(parse_bilingual_caption(raw_json), ("A calm lake at dawn.", "黎明时分平静的湖面。"))
+
+        raw_labeled = "CAPTION_EN: A wooden cabin in snow.\nCAPTION_ZH: 雪中的小木屋。"
+        self.assertEqual(parse_bilingual_caption(raw_labeled), ("A wooden cabin in snow.", "雪中的小木屋。"))
+
+        plain = "Just an English caption with no Chinese block."
+        self.assertEqual(parse_bilingual_caption(plain), (plain, ""))
+
+        only_zh = "<caption_zh>仅有中文</caption_zh>"
+        self.assertEqual(parse_bilingual_caption(only_zh), ("", "仅有中文"))
+
+    def test_bilingual_caption_api_and_storage_isolation(self) -> None:
+        from lora_captioner.web.app import (
+            ClearTranslationBody,
+            ConfigUpdateBody,
+            DeleteImageBody,
+            OpenFolderBody,
+            RecaptionOneBody,
+            SaveCaptionBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "demo_dataset"
+            root.mkdir()
+            img_path = root / "01.png"
+            _make_sample_image(img_path, size=(640, 480), mode="RGB")
+
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+
+            # resolve_prompts only adds bilingual instruction when enabled
+            _, usr_off = resolve_prompts(CaptionOptions(folder=str(root), include_zh_translation=False))
+            _, usr_on = resolve_prompts(CaptionOptions(folder=str(root), include_zh_translation=True))
+            self.assertNotIn("<caption_zh>", usr_off)
+            self.assertIn("<caption_zh>", usr_on)
+
+            bilingual_reply = (
+                "<caption_en>A ceramic mug on a wooden desk beside a notebook.</caption_en>\n"
+                "<caption_zh>木桌上笔记本旁边放着一只陶瓷马克杯。</caption_zh>"
+            )
+
+            with patch("lora_captioner.engine.call_vision_caption", return_value=bilingual_reply) as mock_vlm:
+                res = routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(
+                        rel_path="01.png",
+                        trigger_word="ohwx_obj",
+                        include_zh_translation=True,
+                    )
+                )
+                self.assertIn("<caption_zh>", mock_vlm.call_args.kwargs["user_prompt"])
+
+            # Training .txt stays strictly English; no extra files created in dataset folder
+            dataset_files = sorted(p.name for p in root.iterdir())
+            self.assertEqual(dataset_files, ["01.png", "01.txt"])
+            txt_content = (root / "01.txt").read_text(encoding="utf-8").strip()
+            self.assertEqual(txt_content, "ohwx_obj, A ceramic mug on a wooden desk beside a notebook.")
+            self.assertEqual(res["item"]["zh_translation"], "木桌上笔记本旁边放着一只陶瓷马克杯。")
+            self.assertFalse(res["item"]["zh_outdated"])
+
+            # Editing English caption preserves translation and flags it outdated
+            edited = routes[(("POST",), "/api/caption/save")](
+                SaveCaptionBody(
+                    rel_path="01.png",
+                    caption="ohwx_obj, A blue ceramic mug on a wooden desk.",
+                    trigger_word="ohwx_obj",
+                )
+            )
+            self.assertEqual(edited["zh_translation"], "木桌上笔记本旁边放着一只陶瓷马克杯。")
+            self.assertTrue(edited["zh_outdated"])
+
+            # Reverting English caption clears outdated flag
+            reverted = routes[(("POST",), "/api/caption/save")](
+                SaveCaptionBody(
+                    rel_path="01.png",
+                    caption="ohwx_obj, A ceramic mug on a wooden desk beside a notebook.",
+                    trigger_word="ohwx_obj",
+                )
+            )
+            self.assertFalse(reverted["zh_outdated"])
+
+            # Re-captioning without translation clears stale translation
+            with patch(
+                "lora_captioner.engine.call_vision_caption",
+                return_value="A studio shot of a red teapot.",
+            ):
+                en_only = routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(
+                        rel_path="01.png",
+                        trigger_word="ohwx_obj",
+                        include_zh_translation=False,
+                    )
+                )
+            self.assertEqual(en_only["item"]["caption"], "ohwx_obj, A studio shot of a red teapot.")
+            self.assertEqual(en_only["item"]["zh_translation"], "")
+            self.assertFalse(en_only["item"]["zh_outdated"])
+
+            # Explicit clear endpoint works
+            with patch("lora_captioner.engine.call_vision_caption", return_value=bilingual_reply):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(rel_path="01.png", trigger_word="ohwx_obj", include_zh_translation=True)
+                )
+            cleared = routes[(("POST",), "/api/caption/clear-translation")](
+                ClearTranslationBody(rel_path="01.png", trigger_word="ohwx_obj")
+            )
+            self.assertEqual(cleared["item"]["zh_translation"], "")
+
+            # Deleting an image also cleans up its translation record
+            with patch("lora_captioner.engine.call_vision_caption", return_value=bilingual_reply):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(rel_path="01.png", trigger_word="ohwx_obj", include_zh_translation=True)
+                )
+            trans_path = cfg_path.with_name("caption_translations.local.json")
+            self.assertTrue(trans_path.exists())
+            routes[(("POST",), "/api/image/delete")](DeleteImageBody(rel_path="01.png"))
+            saved_after_del = json.loads(trans_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_after_del, {})
 
 
 if __name__ == "__main__":

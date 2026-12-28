@@ -380,6 +380,7 @@ class WorkspaceState:
         self.config_path = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
         self.presets_path = Path(presets_path) if presets_path else LOCAL_PRESETS_PATH
         self.caption_overrides_path = self.config_path.with_name("caption_overrides.local.json")
+        self.caption_translations_path = self.config_path.with_name("caption_translations.local.json")
         self.cfg: AppConfig = load_config(self.config_path)
         self.folder: Optional[Path] = None
         self.recursive: bool = False
@@ -451,12 +452,18 @@ class StartJobBody(BaseModel):
     max_tokens: Optional[int] = None
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
+    include_zh_translation: bool = False
     only_rel_paths: Optional[List[str]] = None
 
 
 class CaptionIgnoreIssuesBody(BaseModel):
     rel_path: str
     ignore: bool = True
+    trigger_word: str = ""
+
+
+class ClearTranslationBody(BaseModel):
+    rel_path: str
     trigger_word: str = ""
 
 
@@ -474,6 +481,7 @@ class RecaptionOneBody(BaseModel):
     max_tokens: Optional[int] = None
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
+    include_zh_translation: bool = False
 
 
 class BulkEditBody(BaseModel):
@@ -743,12 +751,82 @@ def _save_caption_overrides(path: Path, data: Dict[str, Dict[str, str]]) -> None
                 pass
 
 
+def _load_caption_translations(path: Path) -> Dict[str, Dict[str, Dict[str, str]]]:
+    if not path or not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            out: Dict[str, Dict[str, Dict[str, str]]] = {}
+            for folder_k, folder_v in raw.items():
+                if not isinstance(folder_v, dict):
+                    continue
+                entries: Dict[str, Dict[str, str]] = {}
+                for rel_k, entry in folder_v.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    zh = str(entry.get("zh") or "").strip()
+                    ch = str(entry.get("caption_hash") or "").strip()
+                    if zh:
+                        entries[str(rel_k)] = {"zh": zh, "caption_hash": ch}
+                if entries:
+                    out[str(folder_k)] = entries
+            return out
+    except Exception:
+        pass
+    return {}
+
+
+def _save_caption_translations(path: Path, data: Dict[str, Dict[str, Dict[str, str]]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _update_caption_translation(
+    state: WorkspaceState,
+    root: Path,
+    rel_path: str,
+    zh_text: str,
+    caption_text: str,
+) -> Dict[str, Dict[str, str]]:
+    folder_key = _norm_override_key(root)
+    rel_key = rel_path.replace("\\", "/").lower()
+    zh_clean = (zh_text or "").strip()
+    with state.lock:
+        all_trans = _load_caption_translations(state.caption_translations_path)
+        folder_map = dict(all_trans.get(folder_key, {}))
+        if zh_clean:
+            folder_map[rel_key] = {"zh": zh_clean, "caption_hash": _caption_hash(caption_text)}
+        else:
+            folder_map.pop(rel_key, None)
+        if folder_map:
+            all_trans[folder_key] = folder_map
+        else:
+            all_trans.pop(folder_key, None)
+        _save_caption_translations(state.caption_translations_path, all_trans)
+        return folder_map
+
+
 def _build_item_payload(
     root: Path,
     img_path: Path,
     trigger_word: str = "",
     ignored_map: Optional[Dict[str, str]] = None,
     size_cache: Optional[_ImageSizeCache] = None,
+    translations_map: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
@@ -759,6 +837,10 @@ def _build_item_payload(
     is_ignored = bool(raw_issues and text and ignored_hash and ignored_hash == _caption_hash(text))
     issues = [] if is_ignored else raw_issues
     ignored_issues = raw_issues if is_ignored else []
+    trans_entry = (translations_map or {}).get(rel.lower())
+    zh_translation = str(trans_entry.get("zh") or "") if isinstance(trans_entry, dict) else ""
+    zh_hash = str(trans_entry.get("caption_hash") or "") if isinstance(trans_entry, dict) else ""
+    zh_outdated = bool(zh_translation and zh_hash and zh_hash != _caption_hash(text))
     if size_cache is not None:
         w, h = size_cache.get_or_read(img_path)
     else:
@@ -773,6 +855,8 @@ def _build_item_payload(
         "height": h,
         "has_txt": exists,
         "caption": text,
+        "zh_translation": zh_translation,
+        "zh_outdated": zh_outdated,
         "char_count": len(text),
         "issues": issues,
         "issue_labels": [ISSUE_LABELS.get(c, c) for c in issues],
@@ -953,8 +1037,10 @@ def create_app(
                 state.prep_face_ref_paths = []
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
-        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache) for p in images]
+        folder_key = _norm_override_key(root)
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
+        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
+        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache, trans_map) for p in images]
         return {
             "folder": str(root),
             "recursive": body.recursive,
@@ -968,8 +1054,10 @@ def create_app(
         root = state.require_folder()
         tw = trigger_word if trigger_word != "" else state.trigger_word
         images = scan_images(root, recursive=state.recursive)
-        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache) for p in images]
+        folder_key = _norm_override_key(root)
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
+        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
+        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache, trans_map) for p in images]
         return {"folder": str(root), "total": len(items), "items": items}
 
     @app.get("/api/image")
@@ -1037,8 +1125,10 @@ def create_app(
         if not target.exists():
             raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         write_caption_atomic(target, body.caption)
-        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache)
+        folder_key = _norm_override_key(root)
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
+        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
+        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map)
 
     @app.post("/api/caption/ignore-issues")
     def api_caption_ignore_issues(body: CaptionIgnoreIssuesBody) -> Dict[str, Any]:
@@ -1070,9 +1160,28 @@ def create_app(
             else:
                 all_overrides.pop(folder_key, None)
             _save_caption_overrides(state.caption_overrides_path, all_overrides)
+        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
         return {
             "ok": True,
-            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map, state.size_cache),
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map, state.size_cache, trans_map),
+        }
+
+    @app.post("/api/caption/clear-translation")
+    def api_clear_translation(body: ClearTranslationBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        try:
+            target = resolve_safe_path(root, body.rel_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
+        rel = target.relative_to(root).as_posix()
+        folder_key = _norm_override_key(root)
+        trans_map = _update_caption_translation(state, root, rel, "", "")
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
+        return {
+            "ok": True,
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map),
         }
 
     @app.post("/api/image/delete")
@@ -1121,6 +1230,8 @@ def create_app(
                 status_code=500,
                 detail=tr(f"Failed to delete file: {exc}", f"删除文件失败: {exc}"),
             ) from exc
+
+        _update_caption_translation(state, root, rel, "", "")
 
         csv_cleaned = False
         decision_cleaned = False
@@ -1177,6 +1288,7 @@ def create_app(
             skip_existing=False,
             disable_reasoning=bool(body.disable_reasoning),
             reasoning_budget_tokens=reasoning_budget,
+            include_zh_translation=bool(body.include_zh_translation),
         )
         try:
             sys_p, usr_p = resolve_prompts(opts, presets_path=state.presets_path)
@@ -1198,13 +1310,14 @@ def create_app(
                 if state.job and Path(state.job.folder).resolve() == root:
                     state.job.item_statuses[res.rel_path] = "error"
             raise HTTPException(status_code=502, detail=res.error)
+        trans_map = _update_caption_translation(state, root, res.rel_path, res.zh_translation, res.caption)
         with state.lock:
             if state.job and Path(state.job.folder).resolve() == root:
                 state.job.item_statuses[res.rel_path] = "done"
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
         return {
             "result": res.to_dict(),
-            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache),
+            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache, trans_map),
         }
 
     @app.post("/api/jobs/start")
@@ -1276,6 +1389,7 @@ def create_app(
             concurrency=body.concurrency or state.cfg.concurrency,
             disable_reasoning=bool(body.disable_reasoning),
             reasoning_budget_tokens=reasoning_budget,
+            include_zh_translation=bool(body.include_zh_translation),
         )
         cfg_dict = state.cfg.to_dict()
         if body.max_image_side is not None:
@@ -1288,6 +1402,8 @@ def create_app(
 
         def _worker() -> None:
             def _progress(res: ItemResult, done_n: int, total_n: int) -> None:
+                if res.status == "done":
+                    _update_caption_translation(state, root, res.rel_path, res.zh_translation, res.caption)
                 with state.lock:
                     job.completed = max(job.completed, done_n)
                     job.total = total_n

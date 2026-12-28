@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
@@ -25,6 +26,67 @@ _QUOTED_SHORT_RE = re.compile(
     r"|(?<![A-Za-z0-9])'[^'\n]{1,40}'(?![A-Za-z0-9])"
 )
 _SPACE_RE = re.compile(r"[ \t]+")
+_CAPTION_EN_TAG_RE = re.compile(r"<caption_en>(.*?)</caption_en>", flags=re.DOTALL | re.IGNORECASE)
+_CAPTION_ZH_TAG_RE = re.compile(r"<caption_zh>(.*?)</caption_zh>", flags=re.DOTALL | re.IGNORECASE)
+_STRAY_CAPTION_TAG_RE = re.compile(r"</?caption_(?:en|zh)>", flags=re.IGNORECASE)
+_MARKER_ZH_SPLIT_RE = re.compile(
+    r"(?:^|\n)\s*(?:caption_zh|chinese(?:\s+translation)?|translation_zh|中文(?:对照|翻译)?)\s*[:：]\s*",
+    flags=re.IGNORECASE,
+)
+_MARKER_EN_PREFIX_RE = re.compile(
+    r"^\s*(?:caption_en|english(?:\s+caption)?|英文(?:标注)?)\s*[:：]\s*",
+    flags=re.IGNORECASE,
+)
+
+
+def parse_bilingual_caption(raw_text: str) -> tuple[str, str]:
+    """Extract (english_caption, chinese_translation) from a bilingual VLM response.
+
+    Prefers <caption_en>...</caption_en> and <caption_zh>...</caption_zh> blocks,
+    with safe fallbacks for JSON or labeled sections. Never leaves XML tags in output.
+    """
+    if not raw_text:
+        return "", ""
+    text = _THINK_RE.sub("", raw_text).strip()
+    text = _FENCE_RE.sub("", text).strip()
+
+    en_match = _CAPTION_EN_TAG_RE.search(text)
+    zh_match = _CAPTION_ZH_TAG_RE.search(text)
+    if en_match or zh_match:
+        en_raw = en_match.group(1) if en_match else ""
+        zh_raw = zh_match.group(1) if zh_match else ""
+        en_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", en_raw))
+        zh_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", zh_raw))
+        return en_clean, zh_clean
+
+    # JSON fallback (in case a model ignores XML tags and returns JSON)
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                en_val = obj.get("caption_en") or obj.get("en") or obj.get("caption") or ""
+                zh_val = (
+                    obj.get("caption_zh")
+                    or obj.get("translation_zh")
+                    or obj.get("zh")
+                    or ""
+                )
+                if isinstance(en_val, str) and en_val.strip():
+                    return clean_caption(en_val), clean_caption(str(zh_val or ""))
+        except json.JSONDecodeError:
+            pass
+
+    # Labeled section fallback (e.g. "CAPTION_EN: ... \n CAPTION_ZH: ...")
+    zh_split = _MARKER_ZH_SPLIT_RE.split(text, maxsplit=1)
+    if len(zh_split) == 2:
+        en_part = _MARKER_EN_PREFIX_RE.sub("", zh_split[0])
+        en_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", en_part))
+        zh_clean = clean_caption(_STRAY_CAPTION_TAG_RE.sub("", zh_split[1]))
+        if en_clean:
+            return en_clean, zh_clean
+
+    # Final fallback: treat entire response as English caption only
+    return clean_caption(_STRAY_CAPTION_TAG_RE.sub("", text)), ""
 
 
 def clean_caption(raw_text: str) -> str:

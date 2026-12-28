@@ -346,6 +346,18 @@
 
       <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
+      <div id="zhTranslationPanel" class="zh-trans-panel hidden">
+        <div class="zh-trans-header">
+          <span class="zh-trans-title" data-i18n="editor.zhTitle">中文对照（仅供阅读，不写入 .txt）</span>
+          <span id="zhOutdatedBadge" class="issue-pill zh-outdated-pill hidden" data-i18n="editor.zhOutdated">英文已改，译文可能过期</span>
+          <div class="zh-trans-actions">
+            <button id="zhToggleBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" data-i18n="editor.zhHide">收起</button>
+            <button id="zhClearBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" title="清除该图的中文对照翻译" data-i18n="editor.zhClear" data-i18n-title="editor.zhClearTitle">清除</button>
+          </div>
+        </div>
+        <div id="zhTranslationText" class="zh-trans-text"></div>
+      </div>
+
       <div class="editor-actions">
         <div class="editor-primary-row">
           <button id="revertBtn" class="btn btn-ghost" data-i18n="editor.revert">撤销</button>
@@ -708,6 +720,10 @@
         <label class="inline-check">
           <input id="batchDisableReasoningCheck" type="checkbox" />
           <span data-i18n="batch.disableReasoning">禁用思考模式 (reasoning_effort=none)</span>
+        </label>
+        <label class="inline-check">
+          <input id="batchIncludeZhCheck" type="checkbox" />
+          <span data-i18n="batch.includeZh">同时生成忠实中文对照翻译（仅用于画廊对照，不写入 .txt）</span>
         </label>
         <div class="field">
           <div class="cur-prompt-header">

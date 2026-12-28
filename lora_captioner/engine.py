@@ -13,7 +13,13 @@ from .config import AppConfig
 from .i18n import tr
 from .image_utils import caption_path_for, encode_image_for_vlm, scan_images
 from .presets import get_preset
-from .text_utils import apply_trigger_word, clean_caption, read_caption, write_caption_atomic
+from .text_utils import (
+    apply_trigger_word,
+    clean_caption,
+    parse_bilingual_caption,
+    read_caption,
+    write_caption_atomic,
+)
 from .vlm_client import call_vision_caption
 
 
@@ -36,6 +42,7 @@ class CaptionOptions:
     only_rel_paths: Optional[List[str]] = None
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
+    include_zh_translation: bool = False
 
 
 @dataclass
@@ -43,6 +50,7 @@ class ItemResult:
     rel_path: str
     status: str  # done | skipped | error | cancelled
     caption: str = ""
+    zh_translation: str = ""
     error: str = ""
     elapsed_sec: float = 0.0
 
@@ -75,6 +83,21 @@ class BatchSummary:
 ProgressCallback = Callable[[ItemResult, int, int], None]
 
 
+_BILINGUAL_FORMAT_INSTRUCTION = (
+    "Output format requirement:\n"
+    "First write the English training caption following all rules above, then provide a faithful, "
+    "literal Simplified Chinese translation strictly matching the English caption (do not add, omit, "
+    "or reinterpret any details; keep short quoted text verbatim if present).\n"
+    "Return ONLY the following two XML blocks with no extra text before or after:\n"
+    "<caption_en>\n"
+    "(the English training caption only)\n"
+    "</caption_en>\n"
+    "<caption_zh>\n"
+    "(faithful Simplified Chinese translation of <caption_en>)\n"
+    "</caption_zh>"
+)
+
+
 def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None) -> tuple[str, str]:
     preset = get_preset(options.preset_id, extra_path=presets_path)
     system_prompt = (options.system_prompt or preset.system_prompt).strip()
@@ -82,6 +105,8 @@ def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None
     extra = (options.extra_instructions or "").strip()
     if extra:
         user_prompt = f"{user_prompt}\n\nAdditional dataset instructions:\n{extra}"
+    if options.include_zh_translation:
+        user_prompt = f"{user_prompt}\n\n{_BILINGUAL_FORMAT_INSTRUCTION}"
     return system_prompt, user_prompt
 
 
@@ -139,7 +164,11 @@ def caption_single_image(
             model_override=options.model_override,
             extra_body_overrides=extra_overrides or None,
         )
-        cleaned = clean_caption(raw_text)
+        zh_translation = ""
+        if options.include_zh_translation:
+            cleaned, zh_translation = parse_bilingual_caption(raw_text)
+        else:
+            cleaned = clean_caption(raw_text)
         if not cleaned:
             raise ValueError(tr("VLM returned empty text.", "VLM 返回了空文本。"))
 
@@ -156,6 +185,7 @@ def caption_single_image(
             rel_path=rel,
             status="done",
             caption=final_caption,
+            zh_translation=zh_translation,
             elapsed_sec=round(time.monotonic() - t0, 2),
         )
     except Exception as exc:

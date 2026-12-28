@@ -13,6 +13,7 @@ const state = {
   captionRunStatuses: {},
   search: "",
   dirty: false,
+  zhCollapsed: false,
   folderLoadSeq: 0,
   jobTimer: null,
   curJobTimer: null,
@@ -238,6 +239,7 @@ function readCaptionParamsFromForm() {
   const maxTokensRaw = parseInt($("batchMaxTokens").value, 10);
   const disableReasoning = $("batchDisableReasoningCheck").checked;
   const reasoningBudget = disableReasoning ? 0 : parseOptionalNonNegInt($("batchReasoningBudget").value);
+  const includeZh = Boolean($("batchIncludeZhCheck") && $("batchIncludeZhCheck").checked);
   return {
     preset_id: presetId,
     trigger_word: $("batchTriggerInput").value.trim(),
@@ -250,6 +252,7 @@ function readCaptionParamsFromForm() {
     max_tokens: Number.isFinite(maxTokensRaw) && maxTokensRaw >= 64 ? maxTokensRaw : null,
     disable_reasoning: disableReasoning,
     reasoning_budget_tokens: reasoningBudget,
+    include_zh_translation: includeZh,
   };
 }
 
@@ -287,6 +290,7 @@ function saveCurrentBatchFormPrefs() {
     max_tokens: Number.isFinite(maxTokens) && maxTokens >= 64 ? maxTokens : 2048,
     disable_reasoning: $("batchDisableReasoningCheck").checked,
     reasoning_budget_tokens: reasoningBudget,
+    include_zh_translation: Boolean($("batchIncludeZhCheck") && $("batchIncludeZhCheck").checked),
     extra_instructions: $("batchExtraInput").value,
     system_prompt: isCustomSys ? sysRaw : "",
     system_prompt_custom: isCustomSys,
@@ -331,6 +335,9 @@ function restoreBatchFormPrefs() {
     $("batchMaxTokens").value = cfg.max_tokens ?? 2048;
   }
   $("batchDisableReasoningCheck").checked = Boolean(prefs.disable_reasoning);
+  if ($("batchIncludeZhCheck")) {
+    $("batchIncludeZhCheck").checked = Boolean(prefs.include_zh_translation);
+  }
   $("batchReasoningBudget").value = Number.isFinite(prefs.reasoning_budget_tokens) && prefs.reasoning_budget_tokens >= 0
     ? String(prefs.reasoning_budget_tokens)
     : "";
@@ -721,6 +728,7 @@ function selectImage(relPath, skipDirtyCheck = false) {
   syncCaptionEditorReadonly(item);
   updateCharCount();
   renderIssueBadges(item);
+  renderZhTranslation(item);
   updateNavIndicator();
 
   const activeCard = document.querySelector(`#thumbGrid .thumb-card[data-path="${CSS.escape(relPath)}"]`);
@@ -784,6 +792,44 @@ function renderIssueBadges(item) {
   }
 }
 
+function renderZhTranslation(item) {
+  const panel = $("zhTranslationPanel");
+  const textEl = $("zhTranslationText");
+  const badge = $("zhOutdatedBadge");
+  const toggleBtn = $("zhToggleBtn");
+  if (!panel || !textEl) return;
+  const zh = item && typeof item.zh_translation === "string" ? item.zh_translation.trim() : "";
+  if (!zh) {
+    panel.classList.add("hidden");
+    textEl.textContent = "";
+    if (badge) badge.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  panel.classList.toggle("collapsed", Boolean(state.zhCollapsed));
+  textEl.textContent = zh;
+  if (badge) badge.classList.toggle("hidden", !item.zh_outdated);
+  if (toggleBtn) toggleBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+}
+
+async function clearCurrentZhTranslation() {
+  const item = getSelectedItem();
+  if (!item || !item.zh_translation) return;
+  try {
+    const res = await api("/api/caption/clear-translation", {
+      method: "POST",
+      body: JSON.stringify({
+        rel_path: item.rel_path,
+        trigger_word: $("activeTriggerInput").value.trim(),
+      }),
+    });
+    replaceItemInState(res.item);
+    toast(t("toast.zhCleared"));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
 function updateCharCount() {
   const len = $("captionTextarea").value.length;
   $("charCount").textContent = t("charCount", { n: len, dirty: state.dirty ? " *" : "" });
@@ -801,6 +847,7 @@ function replaceItemInState(updated) {
     state.dirty = false;
     updateCharCount();
     renderIssueBadges(updated);
+    renderZhTranslation(updated);
   }
   saveFolderCache(state.folder, state.recursive, state.items);
 }
@@ -1026,6 +1073,8 @@ function loadFolderCache(folder, recursive) {
       height: Number(it.height) || 0,
       has_txt: Boolean(it.has_txt),
       caption: "",
+      zh_translation: "",
+      zh_outdated: false,
       char_count: 0,
       issues: [],
       issue_labels: [],
@@ -1190,6 +1239,7 @@ async function refreshDataset(options = {}) {
       }
       syncCaptionEditorReadonly(sel);
       renderIssueBadges(sel);
+      renderZhTranslation(sel);
       updateCharCount();
     }
   } catch (err) {
@@ -1581,6 +1631,11 @@ function wireEvents() {
   $("saveBtn").addEventListener("click", () => saveCurrent(false));
   $("saveNextBtn").addEventListener("click", () => saveCurrent(true));
   $("deleteImgBtn").addEventListener("click", deleteCurrentImage);
+  $("zhToggleBtn").addEventListener("click", () => {
+    state.zhCollapsed = !state.zhCollapsed;
+    renderZhTranslation(getSelectedItem());
+  });
+  $("zhClearBtn").addEventListener("click", clearCurrentZhTranslation);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
   $("recaptionOptsToggleBtn").addEventListener("click", () => openCaptionModal("single"));
   $("saveSingleParamsBtn").addEventListener("click", () => {
@@ -1608,7 +1663,7 @@ function wireEvents() {
   ["batchTriggerInput", "batchExtraInput", "batchSystemPrompt", "batchConcurrency", "batchMaxSide", "batchTemperature", "batchMaxTokens", "batchReasoningBudget"].forEach((id) => {
     $(id).addEventListener("input", saveCurrentBatchFormPrefs);
   });
-  ["batchTriggerMode", "batchOverwriteCheck", "batchOnlyMissingCheck"].forEach((id) => {
+  ["batchTriggerMode", "batchOverwriteCheck", "batchOnlyMissingCheck", "batchIncludeZhCheck"].forEach((id) => {
     $(id).addEventListener("change", saveCurrentBatchFormPrefs);
   });
   $("batchDisableReasoningCheck").addEventListener("change", () => {
@@ -2664,6 +2719,7 @@ async function deleteCurrentImage() {
       $("currentFileMeta").textContent = "";
       $("captionTextarea").value = "";
       renderIssueBadges(null);
+      renderZhTranslation(null);
       updateCharCount();
     }
     const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
