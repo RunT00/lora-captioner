@@ -1288,7 +1288,11 @@ function wireEvents() {
   $("deleteImgBtn").addEventListener("click", deleteCurrentImage);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
   $("recaptionOptsToggleBtn").addEventListener("click", () => {
-    $("recaptionOptsPanel").classList.toggle("hidden");
+    openModal("recaptionOptsModal");
+  });
+  $("recaptionModalRunBtn").addEventListener("click", () => {
+    closeModal("recaptionOptsModal");
+    recaptionCurrent();
   });
   $("recaptionSyncBatchBtn").addEventListener("click", () => {
     syncRecaptionOptsFromBatchPrefs();
