@@ -17,6 +17,7 @@ build/
 config.local.json
 presets.local.json
 caption_overrides.local.json
+docs/lora_training_playbook.md
 .lora_captioner_cache/
 .vscode/
 .idea/
