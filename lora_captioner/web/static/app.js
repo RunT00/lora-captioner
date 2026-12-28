@@ -4544,6 +4544,73 @@ function initPaneResizers() {
   });
 }
 
+const TEXTAREA_HEIGHTS_STORAGE_KEY = "lora_captioner.textarea_heights";
+const TEXTAREA_MIN_HEIGHT = 48;
+
+function loadTextareaHeights() {
+  try {
+    const raw = localStorage.getItem(TEXTAREA_HEIGHTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveTextareaHeights(heights) {
+  try {
+    localStorage.setItem(TEXTAREA_HEIGHTS_STORAGE_KEY, JSON.stringify(heights || {}));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function clampTextareaHeight(el, rawHeight) {
+  const minH = Math.max(TEXTAREA_MIN_HEIGHT, parseFloat(getComputedStyle(el).minHeight) || 0);
+  const maxH = Math.max(minH, Math.round(window.innerHeight * 0.7));
+  return Math.round(Math.min(maxH, Math.max(minH, rawHeight)));
+}
+
+function initTextareaResizers() {
+  const saved = loadTextareaHeights();
+  let active = null;
+
+  const finishResize = () => {
+    if (!active) return;
+    const { el, startH } = active;
+    active = null;
+    const nextH = el.offsetHeight;
+    if (nextH <= 0 || nextH === startH || !el.style.height) return;
+    const clamped = clampTextareaHeight(el, nextH);
+    el.style.height = `${clamped}px`;
+    const cur = loadTextareaHeights();
+    cur[el.id] = clamped;
+    saveTextareaHeights(cur);
+  };
+
+  window.addEventListener("pointerup", finishResize);
+  window.addEventListener("pointercancel", finishResize);
+  window.addEventListener("mouseup", finishResize);
+
+  document.querySelectorAll("textarea[id]").forEach((ta) => {
+    const id = ta.id;
+    if (id === "captionTextarea") return;
+    if (getComputedStyle(ta).resize === "none") return;
+
+    const savedH = Number(saved[id]);
+    if (Number.isFinite(savedH) && savedH > 0) {
+      ta.style.height = `${clampTextareaHeight(ta, savedH)}px`;
+    }
+
+    const startResize = () => {
+      if (ta.offsetHeight > 0) active = { el: ta, startH: ta.offsetHeight };
+    };
+    ta.addEventListener("pointerdown", startResize);
+    ta.addEventListener("mousedown", startResize);
+  });
+}
+
 async function init() {
   i18n.setLang(i18n.getLang());
   wireEvents();
@@ -4556,6 +4623,7 @@ async function init() {
   bulkEditPrefs.restore();
   prepPrefs.restore();
   initPaneResizers();
+  initTextareaResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
     const data = await api("/api/bootstrap");
