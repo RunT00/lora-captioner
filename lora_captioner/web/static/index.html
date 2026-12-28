@@ -75,7 +75,7 @@
 
   <main id="prepWorkspace" class="workspace hidden">
     <aside class="sidebar prep-sidebar">
-      <div class="sidebar-controls">
+      <div id="prepSidebarControls" class="sidebar-controls">
         <div class="filter-tabs prep-filter-tabs">
           <button class="tab active" data-prep-filter="clusters"><span data-i18n="prep.filter.clusters">聚类</span> <span id="prepCountClusters">0</span></button>
           <button class="tab" data-prep-filter="keep"><span data-i18n="prep.filter.keep">保留</span> <span id="prepCountKeep">0</span></button>
@@ -87,12 +87,16 @@
         <div id="prepSummaryStrip" class="prep-summary-strip muted" data-i18n="prep.emptySummary">尚未扫描。打开文件夹后点击「开始扫描」。</div>
       </div>
 
+      <div class="row-resizer" data-row-resize="prepSidebarControls" data-row-target="prepSidebarControls" data-row-dir="top" data-row-min="72" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
       <details id="prepGroupsDetails" class="prep-groups-details" open>
         <summary><span data-i18n="prep.groupsTitle">子目录分组与限额</span></summary>
         <div id="prepGroupsBox" class="prep-groups-box">
           <div class="empty-hint" style="padding:10px 6px;" data-i18n="prep.groupsEmpty">扫描后显示各子目录统计</div>
         </div>
       </details>
+
+      <div id="prepGroupsResizer" class="row-resizer" data-row-resize="prepGroupsBox" data-row-target="prepGroupsBox" data-row-dir="top" data-row-min="60" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
 
       <div id="prepSideList" class="thumb-grid prep-side-list">
         <div class="empty-hint" data-i18n="prep.emptyHint">打开数据集目录并点击「扫描去重」（原图严格只读）</div>
@@ -289,7 +293,7 @@
 
   <main id="captionWorkspace" class="workspace">
     <aside class="sidebar">
-      <div class="sidebar-controls">
+      <div id="captionSidebarControls" class="sidebar-controls">
         <div class="filter-tabs">
           <button class="tab active" data-filter="all"><span data-i18n="filter.all">全部</span> <span id="countAll">0</span></button>
           <button class="tab" data-filter="missing"><span data-i18n="filter.missing">未标</span> <span id="countMissing">0</span></button>
@@ -303,6 +307,7 @@
         </div>
         <input id="searchInput" class="search-input" type="text" placeholder="搜索文件名或标注内容..." data-i18n-placeholder="caption.searchPlaceholder" />
       </div>
+      <div class="row-resizer" data-row-resize="captionSidebarControls" data-row-target="captionSidebarControls" data-row-dir="top" data-row-min="72" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
       <div id="thumbGrid" class="thumb-grid">
         <div class="empty-hint" data-i18n="caption.emptyFolder">打开一个文件夹开始浏览与打标</div>
       </div>
@@ -346,6 +351,8 @@
 
       <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
+      <div id="zhPanelResizer" class="row-resizer hidden" data-row-resize="zhTranslationPanel" data-row-target="zhTranslationPanel" data-row-dir="bottom" data-row-min="72" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
       <div id="zhTranslationPanel" class="zh-trans-panel hidden">
         <div class="zh-trans-header">
           <span class="zh-trans-title" data-i18n="editor.zhTitle">中文对照（仅供阅读，不写入 .txt）</span>
@@ -378,7 +385,7 @@
 
   <main id="curationWorkspace" class="workspace curation-workspace hidden">
     <aside class="sidebar">
-      <div class="sidebar-controls curation-controls">
+      <div id="curationSidebarControls" class="sidebar-controls curation-controls">
         <div class="cur-filter-group">
           <div id="curBucketTabs" class="chip-grid"></div>
         </div>
@@ -422,6 +429,7 @@
           <div id="curMatrixBox" class="matrix-box"></div>
         </details>
       </div>
+      <div class="row-resizer" data-row-resize="curationSidebarControls" data-row-target="curationSidebarControls" data-row-dir="top" data-row-min="90" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
       <div id="curThumbGrid" class="thumb-grid">
         <div class="empty-hint" data-i18n="cur.emptyFolder">打开图片目录后切换到筛选工作台</div>
       </div>
@@ -489,6 +497,8 @@
         <div id="curNoteBox" class="cur-readonly-box muted">—</div>
       </div>
 
+      <div class="row-resizer" data-row-resize="curNoteBox" data-row-target="curNoteBox" data-row-dir="top" data-row-min="44" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
       <div class="cur-text-box flex-fill">
         <span class="field-label" data-i18n="cur.captionHeader">VLM 初标描述 (caption)</span>
         <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
@@ -505,7 +515,7 @@
 
   <main id="metadataWorkspace" class="workspace metadata-workspace hidden">
     <aside class="sidebar">
-      <div class="sidebar-controls meta-controls">
+      <div id="metaSidebarControls" class="sidebar-controls meta-controls">
         <div class="meta-scan-row">
           <input id="metaScanPathInput" type="text" placeholder="粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras" data-i18n-placeholder="meta.scanPlaceholder" list="metaScanHistory" />
           <datalist id="metaScanHistory"></datalist>
@@ -535,6 +545,7 @@
         </div>
         <input id="metaSearchInput" class="search-input" type="text" placeholder="按文件名搜索..." data-i18n-placeholder="meta.searchPlaceholder" />
       </div>
+      <div class="row-resizer" data-row-resize="metaSidebarControls" data-row-target="metaSidebarControls" data-row-dir="top" data-row-min="72" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
       <div id="metaFileList" class="meta-file-list">
         <div class="empty-hint" data-i18n="meta.emptyList">输入 .safetensors 文件或目录并点击扫描</div>
       </div>

@@ -268,6 +268,39 @@ body.col-resizing * {
   cursor: col-resize !important;
   user-select: none !important;
 }
+.row-resizer {
+  position: relative;
+  height: 7px;
+  flex-shrink: 0;
+  cursor: row-resize;
+  background: transparent;
+  z-index: 6;
+  touch-action: none;
+  margin: -2px 0;
+}
+.row-resizer::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 3px;
+  height: 1px;
+  background: var(--border);
+  opacity: 0.7;
+  transition: background 0.12s, height 0.12s, top 0.12s, opacity 0.12s;
+}
+.row-resizer:hover::after,
+.row-resizer.dragging::after {
+  top: 2px;
+  height: 3px;
+  background: var(--primary);
+  opacity: 1;
+}
+body.row-resizing,
+body.row-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
 
 /* Sidebar */
 .sidebar {
@@ -283,6 +316,9 @@ body.col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  max-height: 75%;
 }
 .filter-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .run-filter-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -471,6 +507,7 @@ body.col-resizing * {
 #captionTextarea {
   flex: 1;
   width: 100%;
+  min-height: 90px;
   resize: none;
   max-height: none;
   line-height: 1.55;
@@ -486,12 +523,18 @@ body.col-resizing * {
   border-radius: 6px;
   background: #0d1116;
   flex-shrink: 0;
+  max-height: 200px;
+  min-height: 0;
+}
+.zh-trans-panel.is-resized {
+  max-height: 70%;
 }
 .zh-trans-header {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-shrink: 0;
 }
 .zh-trans-title {
   font-size: 11px;
@@ -519,14 +562,19 @@ body.col-resizing * {
   line-height: 1.35;
 }
 .zh-trans-text {
+  flex: 1;
+  min-height: 0;
   font-size: 12.5px;
   line-height: 1.5;
   color: #cbd5e1;
-  max-height: 160px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
+}
+.zh-trans-panel.collapsed {
+  height: auto !important;
+  max-height: none;
 }
 .zh-trans-panel.collapsed .zh-trans-text {
   display: none;
@@ -892,7 +940,8 @@ body.col-resizing * {
   overflow-y: auto;
   white-space: pre-line;
 }
-.cur-readonly-box.caption-box { flex: 1; min-height: 90px; }
+.cur-readonly-box.caption-box { flex: 1; min-height: 60px; }
+#curNoteBox { min-height: 44px; flex-shrink: 0; }
 .cur-actions-bottom { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
 .cur-prompt-header {
   display: flex;
@@ -1149,6 +1198,9 @@ body.col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.prep-groups-box.is-resized {
+  max-height: none;
 }
 .prep-group-row {
   display: flex;

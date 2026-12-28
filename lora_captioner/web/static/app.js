@@ -794,6 +794,7 @@ function renderIssueBadges(item) {
 
 function renderZhTranslation(item) {
   const panel = $("zhTranslationPanel");
+  const resizer = $("zhPanelResizer");
   const textEl = $("zhTranslationText");
   const badge = $("zhOutdatedBadge");
   const toggleBtn = $("zhToggleBtn");
@@ -801,12 +802,14 @@ function renderZhTranslation(item) {
   const zh = item && typeof item.zh_translation === "string" ? item.zh_translation.trim() : "";
   if (!zh) {
     panel.classList.add("hidden");
+    if (resizer) resizer.classList.add("hidden");
     textEl.textContent = "";
     if (badge) badge.classList.add("hidden");
     return;
   }
   panel.classList.remove("hidden");
   panel.classList.toggle("collapsed", Boolean(state.zhCollapsed));
+  if (resizer) resizer.classList.toggle("hidden", Boolean(state.zhCollapsed));
   textEl.textContent = zh;
   if (badge) badge.classList.toggle("hidden", !item.zh_outdated);
   if (toggleBtn) toggleBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
@@ -4667,6 +4670,100 @@ function initTextareaResizers() {
   });
 }
 
+const LAYOUT_HEIGHTS_STORAGE_KEY = "lora_captioner.layout_heights";
+
+function loadLayoutHeights() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_HEIGHTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLayoutHeights(heights) {
+  try {
+    localStorage.setItem(LAYOUT_HEIGHTS_STORAGE_KEY, JSON.stringify(heights || {}));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function initRowResizers() {
+  const saved = loadLayoutHeights();
+
+  const prepDetails = $("prepGroupsDetails");
+  const prepResizer = $("prepGroupsResizer");
+  if (prepDetails && prepResizer) {
+    const syncPrepResizer = () => prepResizer.classList.toggle("hidden", !prepDetails.open);
+    syncPrepResizer();
+    prepDetails.addEventListener("toggle", syncPrepResizer);
+  }
+
+  document.querySelectorAll(".row-resizer").forEach((handle) => {
+    const key = handle.dataset.rowResize;
+    const targetId = handle.dataset.rowTarget;
+    const dir = handle.dataset.rowDir || "top"; // "top" | "bottom"
+    const minH = Math.max(36, parseInt(handle.dataset.rowMin || "48", 10) || 48);
+    const target = targetId ? $(targetId) : null;
+    if (!key || !target) return;
+
+    const savedH = Number(saved[key]);
+    if (Number.isFinite(savedH) && savedH >= minH) {
+      target.style.height = `${Math.round(savedH)}px`;
+      target.classList.add("is-resized");
+    }
+
+    handle.addEventListener("dblclick", () => {
+      target.style.removeProperty("height");
+      target.classList.remove("is-resized");
+      const cur = loadLayoutHeights();
+      delete cur[key];
+      saveLayoutHeights(cur);
+    });
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const pane = handle.closest(".sidebar, .editor");
+      const paneH = pane ? pane.getBoundingClientRect().height : window.innerHeight;
+      const maxH = Math.max(minH, Math.min(Math.round(paneH - 140), Math.round(paneH * 0.65)));
+      const startY = e.clientY;
+      const startH = target.getBoundingClientRect().height;
+      let lastH = Math.round(startH);
+
+      handle.classList.add("dragging");
+      document.body.classList.add("row-resizing");
+      handle.setPointerCapture(e.pointerId);
+
+      const onMove = (ev) => {
+        const dy = ev.clientY - startY;
+        const raw = dir === "bottom" ? startH - dy : startH + dy;
+        lastH = Math.round(Math.min(maxH, Math.max(minH, raw)));
+        target.style.height = `${lastH}px`;
+        target.classList.add("is-resized");
+      };
+
+      const onUp = () => {
+        handle.classList.remove("dragging");
+        document.body.classList.remove("row-resizing");
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        const cur = loadLayoutHeights();
+        cur[key] = lastH;
+        saveLayoutHeights(cur);
+      };
+
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+  });
+}
+
 async function init() {
   i18n.setLang(i18n.getLang());
   wireEvents();
@@ -4679,6 +4776,7 @@ async function init() {
   bulkEditPrefs.restore();
   prepPrefs.restore();
   initPaneResizers();
+  initRowResizers();
   initTextareaResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
