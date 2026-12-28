@@ -152,7 +152,7 @@ function getPresetById(id) {
 }
 
 function populatePresetSelects() {
-  const selects = [$("quickPresetSelect"), $("batchPresetSelect")];
+  const selects = [$("batchPresetSelect")].filter(Boolean);
   selects.forEach((sel) => {
     const prev = sel.value;
     sel.innerHTML = "";
@@ -228,24 +228,42 @@ function syncReasoningBudgetInputState(checkId, inputId) {
   if (chk && inp) inp.disabled = Boolean(chk.checked);
 }
 
-function syncRecaptionOptsFromBatchPrefs() {
-  const prefs = loadBatchPrefs();
-  const cfg = state.config || {};
-  $("recaptionExtraInput").value = typeof prefs.extra_instructions === "string" ? prefs.extra_instructions : "";
-  $("recaptionMaxSide").value = Number.isFinite(prefs.max_image_side) && prefs.max_image_side >= 0
-    ? prefs.max_image_side
-    : (cfg.max_image_side ?? 1024);
-  $("recaptionTemperature").value = Number.isFinite(prefs.temperature)
-    ? prefs.temperature
-    : (cfg.temperature ?? 0.2);
-  $("recaptionMaxTokens").value = Number.isFinite(prefs.max_tokens) && prefs.max_tokens >= 64
-    ? prefs.max_tokens
-    : (cfg.max_tokens ?? 2048);
-  $("recaptionDisableReasoningCheck").checked = Boolean(prefs.disable_reasoning);
-  $("recaptionReasoningBudget").value = Number.isFinite(prefs.reasoning_budget_tokens) && prefs.reasoning_budget_tokens >= 0
-    ? String(prefs.reasoning_budget_tokens)
-    : "";
-  syncReasoningBudgetInputState("recaptionDisableReasoningCheck", "recaptionReasoningBudget");
+function readCaptionParamsFromForm() {
+  const presetId = $("batchPresetSelect").value;
+  const preset = getPresetById(presetId);
+  const sysText = $("batchSystemPrompt").value.trim();
+  const maxSideRaw = parseInt($("batchMaxSide").value, 10);
+  const tempRaw = parseFloat($("batchTemperature").value);
+  const maxTokensRaw = parseInt($("batchMaxTokens").value, 10);
+  const disableReasoning = $("batchDisableReasoningCheck").checked;
+  const reasoningBudget = disableReasoning ? 0 : parseOptionalNonNegInt($("batchReasoningBudget").value);
+  return {
+    preset_id: presetId,
+    trigger_word: $("batchTriggerInput").value.trim(),
+    trigger_mode: $("batchTriggerMode").value,
+    trigger_separator: (state.config && state.config.trigger_separator) || ", ",
+    system_prompt: preset && sysText !== (preset.system_prompt || "").trim() ? sysText : null,
+    extra_instructions: $("batchExtraInput").value.trim(),
+    max_image_side: Number.isFinite(maxSideRaw) && maxSideRaw >= 0 ? maxSideRaw : null,
+    temperature: Number.isFinite(tempRaw) ? tempRaw : null,
+    max_tokens: Number.isFinite(maxTokensRaw) && maxTokensRaw >= 64 ? maxTokensRaw : null,
+    disable_reasoning: disableReasoning,
+    reasoning_budget_tokens: reasoningBudget,
+  };
+}
+
+function openCaptionModal(mode = "batch") {
+  const isSingle = mode === "single";
+  state.batchModalMode = mode;
+  restoreBatchFormPrefs();
+  $("batchModalTitle").textContent = t(isSingle ? "editor.recaptionModalTitle" : "batch.title");
+  document.querySelectorAll("#batchModal [data-batch-only]").forEach((el) => {
+    el.classList.toggle("hidden", isSingle);
+  });
+  $("startBatchBtn").classList.toggle("hidden", isSingle);
+  $("saveSingleParamsBtn").classList.toggle("hidden", !isSingle);
+  $("singleRunFromModalBtn").classList.toggle("hidden", !isSingle);
+  openModal("batchModal");
 }
 
 function saveCurrentBatchFormPrefs() {
@@ -998,26 +1016,11 @@ async function recaptionCurrent() {
   btn.disabled = true;
   btn.textContent = t("editor.recaptionRunning");
   try {
-    const maxSideRaw = parseInt($("recaptionMaxSide").value, 10);
-    const tempRaw = parseFloat($("recaptionTemperature").value);
-    const maxTokensRaw = parseInt($("recaptionMaxTokens").value, 10);
-    const disableReasoning = $("recaptionDisableReasoningCheck").checked;
-    const reasoningBudget = disableReasoning ? 0 : parseOptionalNonNegInt($("recaptionReasoningBudget").value);
+    const params = readCaptionParamsFromForm();
+    params.trigger_word = $("activeTriggerInput").value.trim() || params.trigger_word;
     const data = await api("/api/caption/one", {
       method: "POST",
-      body: JSON.stringify({
-        rel_path: item.rel_path,
-        preset_id: $("quickPresetSelect").value,
-        trigger_word: $("activeTriggerInput").value.trim(),
-        trigger_mode: (state.config && state.config.trigger_mode) || "prefix",
-        trigger_separator: (state.config && state.config.trigger_separator) || ", ",
-        extra_instructions: $("recaptionExtraInput").value.trim(),
-        max_image_side: Number.isFinite(maxSideRaw) && maxSideRaw >= 0 ? maxSideRaw : null,
-        temperature: Number.isFinite(tempRaw) ? tempRaw : null,
-        max_tokens: Number.isFinite(maxTokensRaw) && maxTokensRaw >= 64 ? maxTokensRaw : null,
-        disable_reasoning: disableReasoning,
-        reasoning_budget_tokens: reasoningBudget,
-      }),
+      body: JSON.stringify(Object.assign({ rel_path: item.rel_path }, params)),
     });
     replaceItemInState(data.item);
     const runStatuses = getActiveCaptionRunStatuses();
@@ -1143,33 +1146,14 @@ async function startBatchJob() {
     toast(t("toast.noMissingOrIssue"));
     return;
   }
-  const preset = getPresetById($("batchPresetSelect").value);
-  const sysText = $("batchSystemPrompt").value.trim();
-  const maxSideRaw = parseInt($("batchMaxSide").value, 10);
-  const tempRaw = parseFloat($("batchTemperature").value);
-  const maxTokensRaw = parseInt($("batchMaxTokens").value, 10);
-  const disableReasoning = $("batchDisableReasoningCheck").checked;
-  const reasoningBudget = disableReasoning ? 0 : parseOptionalNonNegInt($("batchReasoningBudget").value);
-  const payload = {
-    preset_id: $("batchPresetSelect").value,
-    trigger_word: $("batchTriggerInput").value.trim(),
-    trigger_mode: $("batchTriggerMode").value,
-    trigger_separator: (state.config && state.config.trigger_separator) || ", ",
-    system_prompt: preset && sysText !== preset.system_prompt ? sysText : null,
-    extra_instructions: $("batchExtraInput").value.trim(),
+  const payload = Object.assign(readCaptionParamsFromForm(), {
     overwrite: $("batchOverwriteCheck").checked,
     concurrency: parseInt($("batchConcurrency").value, 10) || 1,
-    max_image_side: Number.isFinite(maxSideRaw) && maxSideRaw >= 0 ? maxSideRaw : null,
-    temperature: Number.isFinite(tempRaw) ? tempRaw : null,
-    max_tokens: Number.isFinite(maxTokensRaw) && maxTokensRaw >= 64 ? maxTokensRaw : null,
-    disable_reasoning: disableReasoning,
-    reasoning_budget_tokens: reasoningBudget,
     only_rel_paths: onlyPaths,
-  };
+  });
   $("activeTriggerInput").value = payload.trigger_word;
   saveWorkspacePrefs({ triggerWord: payload.trigger_word });
   saveCurrentBatchFormPrefs();
-  syncRecaptionOptsFromBatchPrefs();
   try {
     const job = await api("/api/jobs/start", {
       method: "POST",
@@ -1380,25 +1364,25 @@ function wireEvents() {
   $("saveNextBtn").addEventListener("click", () => saveCurrent(true));
   $("deleteImgBtn").addEventListener("click", deleteCurrentImage);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
-  $("recaptionOptsToggleBtn").addEventListener("click", () => {
-    openModal("recaptionOptsModal");
+  $("recaptionOptsToggleBtn").addEventListener("click", () => openCaptionModal("single"));
+  $("saveSingleParamsBtn").addEventListener("click", () => {
+    const tw = $("batchTriggerInput").value.trim();
+    $("activeTriggerInput").value = tw;
+    saveWorkspacePrefs({ triggerWord: tw });
+    saveCurrentBatchFormPrefs();
+    closeModal("batchModal");
   });
-  $("recaptionModalRunBtn").addEventListener("click", () => {
-    closeModal("recaptionOptsModal");
+  $("singleRunFromModalBtn").addEventListener("click", () => {
+    const tw = $("batchTriggerInput").value.trim();
+    $("activeTriggerInput").value = tw;
+    saveWorkspacePrefs({ triggerWord: tw });
+    saveCurrentBatchFormPrefs();
+    closeModal("batchModal");
     recaptionCurrent();
-  });
-  $("recaptionSyncBatchBtn").addEventListener("click", () => {
-    syncRecaptionOptsFromBatchPrefs();
-  });
-  $("recaptionDisableReasoningCheck").addEventListener("change", () => {
-    syncReasoningBudgetInputState("recaptionDisableReasoningCheck", "recaptionReasoningBudget");
   });
 
   // Batch modal
-  $("openBatchModalBtn").addEventListener("click", () => {
-    restoreBatchFormPrefs();
-    openModal("batchModal");
-  });
+  $("openBatchModalBtn").addEventListener("click", () => openCaptionModal("batch"));
   $("batchPresetSelect").addEventListener("change", () => {
     syncBatchPresetFields();
     saveCurrentBatchFormPrefs();
@@ -3013,7 +2997,6 @@ async function savePresetFromEditor() {
     state.presets = res.presets || [];
     state.selectedPresetEditorId = res.preset.id;
     populatePresetSelects();
-    $("quickPresetSelect").value = res.preset.id;
     $("batchPresetSelect").value = res.preset.id;
     syncBatchPresetFields();
     saveBatchPrefs({ preset_id: res.preset.id, system_prompt: "", system_prompt_custom: false });
@@ -4355,7 +4338,7 @@ async function init() {
     populatePresetSelects();
     populateCurationPresetSelect();
     renderSavedBatchExtrasSelect();
-    syncRecaptionOptsFromBatchPrefs();
+    restoreBatchFormPrefs();
     updateRecentFolders(data.config.recent_folders);
     const wsPrefs = loadWorkspacePrefs();
     if (typeof wsPrefs.triggerWord === "string" && wsPrefs.triggerWord) {
