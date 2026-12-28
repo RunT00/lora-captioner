@@ -18,6 +18,12 @@ _LEAD_IN_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_QUOTED_SHORT_RE = re.compile(
+    r'"[^"\n]{1,40}"'
+    r"|“[^”\n]{1,40}”"
+    r"|‘[^’\n]{1,40}’"
+    r"|(?<![A-Za-z0-9])'[^'\n]{1,40}'(?![A-Za-z0-9])"
+)
 _SPACE_RE = re.compile(r"[ \t]+")
 
 
@@ -130,7 +136,8 @@ def check_caption_issues(
     text = (caption or "").strip()
     if not text:
         return ["empty"]
-    if _CJK_RE.search(text):
+    unquoted_text = _QUOTED_SHORT_RE.sub("", text)
+    if _CJK_RE.search(unquoted_text):
         issues.append("contains_cjk")
     if trigger_word and not has_trigger_word(text, trigger_word):
         issues.append("missing_trigger")

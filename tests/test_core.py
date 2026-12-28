@@ -1582,6 +1582,58 @@ class CoreTests(unittest.TestCase):
             cur_after = routes[(("GET",), "/api/jobs/current")]()["job"]
             self.assertEqual(cur_after["item_statuses"]["b_fail.png"], "done")
 
+    def test_quoted_cjk_and_manual_ignore_issues(self) -> None:
+        from lora_captioner.text_utils import check_caption_issues
+        from lora_captioner.web.app import CaptionIgnoreIssuesBody, OpenFolderBody, SaveCaptionBody
+
+        quoted_ok = 'my_trig, A portrait with red characters reading "新年" and "快乐" on the sleeve.'
+        self.assertEqual(check_caption_issues(quoted_ok, exists=True, trigger_word="my_trig"), [])
+        curly_ok = "my_trig, A banner displaying “欢迎光临” in the background."
+        self.assertEqual(check_caption_issues(curly_ok, exists=True, trigger_word="my_trig"), [])
+        unquoted_bad = "my_trig, 这是一段直接写出来的中文描述。"
+        self.assertIn("contains_cjk", check_caption_issues(unquoted_bad, exists=True, trigger_word="my_trig"))
+        single_quote_ok = "my_trig, A woman's shirt reads '测试' near her friend's bag."
+        self.assertEqual(check_caption_issues(single_quote_ok, exists=True, trigger_word="my_trig"), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            _make_sample_image(root / "a.png", size=(640, 480), mode="RGB")
+            (root / "a.txt").write_text("my_trig, 中文内容需要人工确认。", encoding="utf-8")
+
+            app = create_app(config_path=Path(tmp) / "cfg.json", initial_folder=None)
+            routes = {(tuple(sorted(r.methods)), r.path): r.endpoint for r in app.routes if hasattr(r, "methods")}
+            opened = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), trigger_word="my_trig"))
+            self.assertEqual(opened["items"][0]["status"], "issue")
+            self.assertIn("contains_cjk", opened["items"][0]["issues"])
+
+            # Mark OK (persisted in caption_overrides.local.json beside cfg.json, .txt untouched)
+            res = routes[(("POST",), "/api/caption/ignore-issues")](
+                CaptionIgnoreIssuesBody(rel_path="a.png", ignore=True, trigger_word="my_trig")
+            )
+            self.assertEqual(res["item"]["status"], "ok")
+            self.assertTrue(res["item"]["issue_ignored"])
+            self.assertIn("contains_cjk", res["item"]["ignored_issues"])
+            self.assertTrue((Path(tmp) / "caption_overrides.local.json").exists())
+            self.assertFalse(any(p.name.endswith(".json") for p in root.iterdir()))
+
+            # Editing the .txt invalidates the hash so issues are re-checked automatically
+            edited = routes[(("POST",), "/api/caption/save")](
+                SaveCaptionBody(rel_path="a.png", caption="my_trig, 另一段需要重检的中文。", trigger_word="my_trig")
+            )
+            self.assertEqual(edited["status"], "issue")
+            self.assertFalse(edited["issue_ignored"])
+
+            # Re-ignore and then explicitly restore check
+            routes[(("POST",), "/api/caption/ignore-issues")](
+                CaptionIgnoreIssuesBody(rel_path="a.png", ignore=True, trigger_word="my_trig")
+            )
+            restored = routes[(("POST",), "/api/caption/ignore-issues")](
+                CaptionIgnoreIssuesBody(rel_path="a.png", ignore=False, trigger_word="my_trig")
+            )
+            self.assertEqual(restored["item"]["status"], "issue")
+            self.assertFalse(restored["item"]["issue_ignored"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ build/
 .env.*
 config.local.json
 presets.local.json
+caption_overrides.local.json
 .lora_captioner_cache/
 .vscode/
 .idea/

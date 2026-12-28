@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -294,6 +296,7 @@ class WorkspaceState:
     ) -> None:
         self.config_path = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
         self.presets_path = Path(presets_path) if presets_path else LOCAL_PRESETS_PATH
+        self.caption_overrides_path = self.config_path.with_name("caption_overrides.local.json")
         self.cfg: AppConfig = load_config(self.config_path)
         self.folder: Optional[Path] = None
         self.recursive: bool = False
@@ -364,6 +367,12 @@ class StartJobBody(BaseModel):
     disable_reasoning: bool = False
     reasoning_budget_tokens: Optional[int] = None
     only_rel_paths: Optional[List[str]] = None
+
+
+class CaptionIgnoreIssuesBody(BaseModel):
+    rel_path: str
+    ignore: bool = True
+    trigger_word: str = ""
 
 
 class RecaptionOneBody(BaseModel):
@@ -607,12 +616,63 @@ class LoraCheckPathsBody(BaseModel):
     datasets_root: str = ""
 
 
-def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> Dict[str, Any]:
+def _caption_hash(text: str) -> str:
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def _norm_override_key(p: Path | str) -> str:
+    return str(p).replace("\\", "/").rstrip("/").lower()
+
+
+def _load_caption_overrides(path: Path) -> Dict[str, Dict[str, str]]:
+    if not path or not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {
+                str(k): {str(rk): str(rv) for rk, rv in v.items()}
+                for k, v in raw.items()
+                if isinstance(v, dict)
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def _save_caption_overrides(path: Path, data: Dict[str, Dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _build_item_payload(
+    root: Path,
+    img_path: Path,
+    trigger_word: str = "",
+    ignored_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
     exists = txt_path.exists()
     text = read_caption(img_path) if exists else ""
-    issues = check_caption_issues(text, exists=exists, trigger_word=trigger_word)
+    raw_issues = check_caption_issues(text, exists=exists, trigger_word=trigger_word)
+    ignored_hash = (ignored_map or {}).get(rel.lower())
+    is_ignored = bool(raw_issues and text and ignored_hash and ignored_hash == _caption_hash(text))
+    issues = [] if is_ignored else raw_issues
+    ignored_issues = raw_issues if is_ignored else []
     try:
         w, h = get_image_size(img_path)
     except Exception:
@@ -627,6 +687,9 @@ def _build_item_payload(root: Path, img_path: Path, trigger_word: str = "") -> D
         "char_count": len(text),
         "issues": issues,
         "issue_labels": [ISSUE_LABELS.get(c, c) for c in issues],
+        "ignored_issues": ignored_issues,
+        "ignored_issue_labels": [ISSUE_LABELS.get(c, c) for c in ignored_issues],
+        "issue_ignored": is_ignored,
         "status": "missing" if not text else ("issue" if issues else "ok"),
     }
 
@@ -773,7 +836,8 @@ def create_app(
                 state.prep_face_ref_paths = []
         state.cfg.add_recent_folder(str(root))
         save_config(state.cfg, state.config_path)
-        items = [_build_item_payload(root, p, state.trigger_word) for p in images]
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
+        items = [_build_item_payload(root, p, state.trigger_word, ignored_map) for p in images]
         return {
             "folder": str(root),
             "recursive": body.recursive,
@@ -787,7 +851,8 @@ def create_app(
         root = state.require_folder()
         tw = trigger_word if trigger_word != "" else state.trigger_word
         images = scan_images(root, recursive=state.recursive)
-        items = [_build_item_payload(root, p, tw) for p in images]
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
+        items = [_build_item_payload(root, p, tw, ignored_map) for p in images]
         return {"folder": str(root), "total": len(items), "items": items}
 
     @app.get("/api/image")
@@ -833,7 +898,43 @@ def create_app(
         if not target.exists():
             raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         write_caption_atomic(target, body.caption)
-        return _build_item_payload(root, target, body.trigger_word or state.trigger_word)
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
+        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map)
+
+    @app.post("/api/caption/ignore-issues")
+    def api_caption_ignore_issues(body: CaptionIgnoreIssuesBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        try:
+            target = resolve_safe_path(root, body.rel_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
+        rel = target.relative_to(root).as_posix()
+        rel_key = rel.lower()
+        folder_key = _norm_override_key(root)
+        with state.lock:
+            all_overrides = _load_caption_overrides(state.caption_overrides_path)
+            folder_map = dict(all_overrides.get(folder_key, {}))
+            if body.ignore:
+                text = read_caption(target)
+                if not text:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=tr("Cannot mark an uncaptioned image as OK.", "未标注图片不能标记为正常。"),
+                    )
+                folder_map[rel_key] = _caption_hash(text)
+            else:
+                folder_map.pop(rel_key, None)
+            if folder_map:
+                all_overrides[folder_key] = folder_map
+            else:
+                all_overrides.pop(folder_key, None)
+            _save_caption_overrides(state.caption_overrides_path, all_overrides)
+        return {
+            "ok": True,
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map),
+        }
 
     @app.post("/api/image/delete")
     def api_delete_image(body: DeleteImageBody) -> Dict[str, Any]:
@@ -959,9 +1060,10 @@ def create_app(
         with state.lock:
             if state.job and Path(state.job.folder).resolve() == root:
                 state.job.item_statuses[res.rel_path] = "done"
+        ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
         return {
             "result": res.to_dict(),
-            "item": _build_item_payload(root, target, body.trigger_word),
+            "item": _build_item_payload(root, target, body.trigger_word, ignored_map),
         }
 
     @app.post("/api/jobs/start")

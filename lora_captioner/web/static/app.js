@@ -677,22 +677,68 @@ function selectImage(relPath, skipDirtyCheck = false) {
 
   $("captionTextarea").value = item.caption || "";
   updateCharCount();
-  renderIssueBadges(getIssueLabels(item));
+  renderIssueBadges(item);
   updateNavIndicator();
 
   const activeCard = document.querySelector(`#thumbGrid .thumb-card[data-path="${CSS.escape(relPath)}"]`);
   if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
 }
 
-function renderIssueBadges(labels) {
+async function toggleIgnoreCaptionIssues(item, ignore) {
+  if (!item) return;
+  try {
+    const res = await api("/api/caption/ignore-issues", {
+      method: "POST",
+      body: JSON.stringify({
+        rel_path: item.rel_path,
+        ignore: Boolean(ignore),
+        trigger_word: $("activeTriggerInput").value.trim(),
+      }),
+    });
+    replaceItemInState(res.item);
+    toast(t(ignore ? "toast.issueMarkedOk" : "toast.issueRestored"));
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function renderIssueBadges(item) {
   const box = $("issueBadges");
   box.innerHTML = "";
-  labels.forEach((lbl) => {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return;
+  const labels = getIssueLabels(item);
+  if (labels.length) {
+    labels.forEach((lbl) => {
+      const span = document.createElement("span");
+      span.className = "issue-pill";
+      span.textContent = lbl;
+      box.appendChild(span);
+    });
+    if (item.has_txt) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-ghost btn-sm issue-action-btn";
+      btn.textContent = t("issue.markOk");
+      btn.title = t("issue.markOkTitle");
+      btn.addEventListener("click", () => toggleIgnoreCaptionIssues(item, true));
+      box.appendChild(btn);
+    }
+    return;
+  }
+  if (item.issue_ignored && Array.isArray(item.ignored_issues) && item.ignored_issues.length) {
+    const raw = Array.isArray(item.ignored_issue_labels) ? item.ignored_issue_labels : [];
+    const ignoredLabels = item.ignored_issues.map((code, idx) => i18n.issueLabel(code, raw[idx] || code));
     const span = document.createElement("span");
-    span.className = "issue-pill";
-    span.textContent = lbl;
+    span.className = "issue-pill ignored";
+    span.textContent = t("issue.ignoredPrefix", { labels: ignoredLabels.join(t("listSep")) });
     box.appendChild(span);
-  });
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-ghost btn-sm issue-action-btn";
+    btn.textContent = t("issue.restoreCheck");
+    btn.addEventListener("click", () => toggleIgnoreCaptionIssues(item, false));
+    box.appendChild(btn);
+  }
 }
 
 function updateCharCount() {
@@ -710,7 +756,7 @@ function replaceItemInState(updated) {
     $("captionTextarea").value = updated.caption || "";
     state.dirty = false;
     updateCharCount();
-    renderIssueBadges(getIssueLabels(updated));
+    renderIssueBadges(updated);
   }
 }
 
@@ -972,7 +1018,7 @@ async function refreshDataset(options = {}) {
       if ($("captionTextarea").value !== nextCaption) {
         $("captionTextarea").value = nextCaption;
       }
-      renderIssueBadges(getIssueLabels(sel));
+      renderIssueBadges(sel);
       updateCharCount();
     }
   } catch (err) {
@@ -2442,7 +2488,7 @@ async function deleteCurrentImage() {
       $("currentFileName").textContent = t("viewer.noneSelected");
       $("currentFileMeta").textContent = "";
       $("captionTextarea").value = "";
-      renderIssueBadges([]);
+      renderIssueBadges(null);
       updateCharCount();
     }
     const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
@@ -3052,7 +3098,7 @@ function rerenderForLanguage() {
   renderThumbGrid();
   const sel = getSelectedItem();
   if (sel) {
-    renderIssueBadges(getIssueLabels(sel));
+    renderIssueBadges(sel);
   } else {
     $("currentFileName").textContent = t("viewer.noneSelected");
   }

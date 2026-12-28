@@ -421,7 +421,17 @@ body.col-resizing * {
 .editor-trigger-row { display: flex; align-items: center; gap: 6px; }
 .field-label-inline { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .editor-trigger-row input { flex: 1; min-width: 0; }
-.issue-badges { display: flex; flex-wrap: wrap; gap: 5px; min-height: 0; }
+.issue-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 0; }
+.issue-pill.ignored {
+  background: rgba(100, 116, 139, 0.22);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+}
+.issue-action-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  margin-left: auto;
+}
 .issue-pill {
   padding: 2px 7px;
   border-radius: 999px;
