@@ -109,7 +109,7 @@ def list_models(
 
 def call_vision_raw(
     cfg: AppConfig,
-    data_url: str,
+    data_url: Optional[str],
     user_prompt: str,
     system_prompt: str = "",
     model_override: Optional[str] = None,
@@ -119,7 +119,7 @@ def call_vision_raw(
     extra_body_overrides: Optional[Dict[str, Any]] = None,
     retries_override: Optional[int] = None,
 ) -> Tuple[str, str]:
-    """Send a single stateless vision chat-completion request; return (content, finish_reason)."""
+    """Send a single stateless chat-completion request (vision or text-only); return (content, finish_reason)."""
     url = normalize_chat_completions_url(cfg.api_url)
     model = (model_override or cfg.model or "").strip()
     if not url:
@@ -130,15 +130,14 @@ def call_vision_raw(
     messages: List[Dict[str, Any]] = []
     if (system_prompt or "").strip():
         messages.append({"role": "system", "content": system_prompt.strip()})
-    messages.append(
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": user_prompt},
-                {"type": "image_url", "image_url": {"url": data_url}},
-            ],
-        }
-    )
+    if data_url:
+        user_content: Any = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ]
+    else:
+        user_content = user_prompt
+    messages.append({"role": "user", "content": user_content})
 
     payload: Dict[str, Any] = {
         "model": model,
@@ -201,6 +200,29 @@ def call_vision_caption(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         model_override=model_override,
+        extra_body_overrides=extra_body_overrides,
+    )
+    return content
+
+
+def call_text_completion(
+    cfg: AppConfig,
+    system_prompt: str,
+    user_prompt: str,
+    model_override: Optional[str] = None,
+    temperature_override: Optional[float] = None,
+    max_tokens_override: Optional[int] = None,
+    extra_body_overrides: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Send a single stateless text-only chat-completion request with retries."""
+    content, _finish_reason = call_vision_raw(
+        cfg=cfg,
+        data_url=None,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        model_override=model_override,
+        temperature_override=temperature_override,
+        max_tokens_override=max_tokens_override,
         extra_body_overrides=extra_body_overrides,
     )
     return content

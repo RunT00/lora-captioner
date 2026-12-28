@@ -19,6 +19,8 @@ _LEAD_IN_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 _QUOTED_SHORT_RE = re.compile(
     r'"[^"\n]{1,40}"'
     r"|“[^”\n]{1,40}”"
@@ -87,6 +89,19 @@ def parse_bilingual_caption(raw_text: str) -> tuple[str, str]:
 
     # Final fallback: treat entire response as English caption only
     return clean_caption(_STRAY_CAPTION_TAG_RE.sub("", text)), ""
+
+
+def is_valid_zh_translation(en_text: str, zh_text: str) -> bool:
+    """Return True if zh_text looks like an actual Chinese translation of en_text."""
+    zh = (zh_text or "").strip()
+    en = (en_text or "").strip()
+    if not zh:
+        return False
+    if en and zh.lower() == en.lower():
+        return False
+    if _LATIN_WORD_RE.search(en) and not _HAN_RE.search(zh):
+        return False
+    return True
 
 
 def clean_caption(raw_text: str) -> str:

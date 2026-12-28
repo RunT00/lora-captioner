@@ -35,6 +35,7 @@ from lora_captioner.text_utils import (
     apply_bulk_edit_to_text,
     apply_trigger_word,
     clean_caption,
+    is_valid_zh_translation,
     parse_bilingual_caption,
     run_qc,
     write_caption_atomic,
@@ -1864,6 +1865,54 @@ class CoreTests(unittest.TestCase):
             routes[(("POST",), "/api/image/delete")](DeleteImageBody(rel_path="01.png"))
             saved_after_del = json.loads(trans_path.read_text(encoding="utf-8"))
             self.assertEqual(saved_after_del, {})
+
+    def test_bilingual_prompt_override_and_english_fallback(self) -> None:
+        from lora_captioner.engine import caption_single_image
+
+        self.assertTrue(is_valid_zh_translation("A red bicycle.", "一辆红色的自行车。"))
+        self.assertTrue(is_valid_zh_translation('A sign reading "OPEN".', '写着“OPEN”的牌子。'))
+        self.assertFalse(is_valid_zh_translation("A red bicycle.", ""))
+        self.assertFalse(is_valid_zh_translation("A red bicycle.", "A red bicycle."))
+        self.assertFalse(is_valid_zh_translation("A red bicycle.", "A bicycle painted red."))
+
+        sys_off, usr_off = resolve_prompts(CaptionOptions(folder=".", include_zh_translation=False))
+        sys_on, usr_on = resolve_prompts(CaptionOptions(folder=".", include_zh_translation=True))
+        self.assertIn("Output ONLY the final English caption text.", sys_off)
+        self.assertNotIn("Output ONLY the final English caption text.", sys_on)
+        self.assertIn("IMPORTANT OUTPUT OVERRIDE", sys_on)
+        self.assertIn("<caption_zh>", sys_on)
+        self.assertIn("<caption_zh>", usr_on)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "demo_dataset"
+            root.mkdir()
+            img_path = root / "01.png"
+            _make_sample_image(img_path, size=(640, 480), mode="RGB")
+            cfg = AppConfig(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            opts = CaptionOptions(folder=str(root), include_zh_translation=True, overwrite=True, skip_existing=False)
+
+            bad_english_zh = (
+                "<caption_en>A wooden desk with a ceramic lamp.</caption_en>\n"
+                "<caption_zh>A wooden desk with a ceramic lamp.</caption_zh>"
+            )
+            with (
+                patch("lora_captioner.engine.call_vision_caption", return_value=bad_english_zh),
+                patch("lora_captioner.engine.call_text_completion", return_value="一张放着陶瓷台灯的木桌。") as mock_tx,
+            ):
+                res = caption_single_image(root, img_path, cfg, opts, sys_on, usr_on)
+            self.assertEqual(mock_tx.call_count, 1)
+            self.assertEqual(res.status, "done")
+            self.assertEqual(res.caption, "A wooden desk with a ceramic lamp.")
+            self.assertEqual(res.zh_translation, "一张放着陶瓷台灯的木桌。")
+
+            # If even the fallback returns pure English, save empty string instead of English
+            with (
+                patch("lora_captioner.engine.call_vision_caption", return_value=bad_english_zh),
+                patch("lora_captioner.engine.call_text_completion", return_value="Still only English text."),
+            ):
+                res2 = caption_single_image(root, img_path, cfg, opts, sys_on, usr_on)
+            self.assertEqual(res2.status, "done")
+            self.assertEqual(res2.zh_translation, "")
 
 
 if __name__ == "__main__":

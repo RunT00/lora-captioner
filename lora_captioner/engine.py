@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,11 +17,12 @@ from .presets import get_preset
 from .text_utils import (
     apply_trigger_word,
     clean_caption,
+    is_valid_zh_translation,
     parse_bilingual_caption,
     read_caption,
     write_caption_atomic,
 )
-from .vlm_client import call_vision_caption
+from .vlm_client import call_text_completion, call_vision_caption
 
 
 @dataclass
@@ -83,19 +85,51 @@ class BatchSummary:
 ProgressCallback = Callable[[ItemResult, int, int], None]
 
 
+_CONFLICTING_ENGLISH_ONLY_RE = re.compile(
+    r"^\s*-?\s*Output\s+ONLY\s+the\s+final\s+(?:English\s+)?caption\s+text[^\n]*$",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+_CONFLICTING_NO_LABELS_RE = re.compile(
+    r"^\s*-?\s*Do\s+NOT\s+include\s+preambles,\s*labels\s*\(like\s*'Caption:'\)[^\n]*$",
+    flags=re.IGNORECASE | re.MULTILINE,
+)
+_BILINGUAL_SYSTEM_OVERRIDE = (
+    "IMPORTANT OUTPUT OVERRIDE (Bilingual Reference Mode):\n"
+    "- Override any rule above that says to output ONLY English or forbids wrapper tags.\n"
+    "- Return ONLY these two XML blocks with no extra text before or after:\n"
+    "  <caption_en>...</caption_en> — the final English training caption following all captioning rules above.\n"
+    "  <caption_zh>...</caption_zh> — a faithful, complete Simplified Chinese (简体中文) translation of <caption_en>. "
+    "Translate EVERY descriptive word and sentence into natural Simplified Chinese; do NOT copy English sentences or leave ordinary English words untranslated (keep only short quoted text verbatim if present)."
+)
 _BILINGUAL_FORMAT_INSTRUCTION = (
     "Output format requirement:\n"
-    "First write the English training caption following all rules above, then provide a faithful, "
-    "literal Simplified Chinese translation strictly matching the English caption (do not add, omit, "
-    "or reinterpret any details; keep short quoted text verbatim if present).\n"
+    "First write the English training caption in <caption_en>, then write a faithful, complete "
+    "Simplified Chinese (简体中文) translation strictly matching <caption_en> in <caption_zh> "
+    "(do not add, omit, or reinterpret any details; translate every descriptive word into Chinese and keep only short quoted text verbatim if present).\n"
     "Return ONLY the following two XML blocks with no extra text before or after:\n"
     "<caption_en>\n"
     "(the English training caption only)\n"
     "</caption_en>\n"
     "<caption_zh>\n"
-    "(faithful Simplified Chinese translation of <caption_en>)\n"
+    "(faithful Simplified Chinese translation of <caption_en> — MUST be written in Simplified Chinese, NOT English)\n"
     "</caption_zh>"
 )
+_ZH_TRANSLATE_SYSTEM_PROMPT = (
+    "You are a faithful, literal English-to-Simplified-Chinese translator. "
+    "Translate the given English image caption into natural Simplified Chinese (简体中文). "
+    "Translate every descriptive word accurately; do not add, omit, or reinterpret details, "
+    "and keep only short quoted text verbatim if present. "
+    "Output ONLY the Simplified Chinese translation with no preamble, labels, quotes, or English copy."
+)
+
+
+def _rewrite_system_for_bilingual(system_prompt: str) -> str:
+    cleaned = _CONFLICTING_ENGLISH_ONLY_RE.sub("", system_prompt or "")
+    cleaned = _CONFLICTING_NO_LABELS_RE.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if cleaned:
+        return f"{cleaned}\n\n{_BILINGUAL_SYSTEM_OVERRIDE}"
+    return _BILINGUAL_SYSTEM_OVERRIDE
 
 
 def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None) -> tuple[str, str]:
@@ -106,6 +140,7 @@ def resolve_prompts(options: CaptionOptions, presets_path: Optional[Path] = None
     if extra:
         user_prompt = f"{user_prompt}\n\nAdditional dataset instructions:\n{extra}"
     if options.include_zh_translation:
+        system_prompt = _rewrite_system_for_bilingual(system_prompt)
         user_prompt = f"{user_prompt}\n\n{_BILINGUAL_FORMAT_INSTRUCTION}"
     return system_prompt, user_prompt
 
@@ -171,6 +206,24 @@ def caption_single_image(
             cleaned = clean_caption(raw_text)
         if not cleaned:
             raise ValueError(tr("VLM returned empty text.", "VLM 返回了空文本。"))
+
+        if options.include_zh_translation and not is_valid_zh_translation(cleaned, zh_translation):
+            zh_translation = ""
+            if not (cancel_event and cancel_event.is_set()):
+                try:
+                    fallback_raw = call_text_completion(
+                        cfg=cfg,
+                        system_prompt=_ZH_TRANSLATE_SYSTEM_PROMPT,
+                        user_prompt=cleaned,
+                        model_override=options.model_override,
+                        temperature_override=0.1,
+                        extra_body_overrides=extra_overrides or None,
+                    )
+                    fallback_zh = clean_caption(fallback_raw)
+                    if is_valid_zh_translation(cleaned, fallback_zh):
+                        zh_translation = fallback_zh
+                except Exception:
+                    zh_translation = ""
 
         final_caption = apply_trigger_word(
             cleaned,
