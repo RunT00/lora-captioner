@@ -120,7 +120,34 @@ function toast(message, type = "ok") {
   el.className = `toast ${type}`;
   el.textContent = message;
   $("toastContainer").appendChild(el);
-  setTimeout(() => el.remove(), type === "err" ? 5000 : 2600);
+  const ttl = type === "err" ? 5000 : 2600;
+  setTimeout(() => {
+    el.classList.add("is-leaving");
+    setTimeout(() => el.remove(), 200);
+  }, ttl);
+}
+
+const _autosaveTimers = {};
+function pulseBadge(el) {
+  if (!el) return;
+  el.classList.remove("is-pulsing");
+  void el.offsetWidth;
+  el.classList.add("is-pulsing");
+}
+
+function flashAutosaveBadge(badgeId) {
+  const badge = $(badgeId);
+  if (!badge) return;
+  clearTimeout(_autosaveTimers[badgeId]);
+  badge.classList.remove("hidden", "dirty", "autosave");
+  badge.classList.add("saved");
+  badge.textContent = t("status.saved");
+  pulseBadge(badge);
+  _autosaveTimers[badgeId] = setTimeout(() => {
+    badge.classList.remove("saved", "dirty");
+    badge.classList.add("autosave");
+    badge.textContent = t("status.autosave");
+  }, 1400);
 }
 
 async function api(url, options = {}) {
@@ -837,7 +864,27 @@ async function clearCurrentZhTranslation() {
 
 function updateCharCount() {
   const len = $("captionTextarea").value.length;
-  $("charCount").textContent = t("charCount", { n: len, dirty: state.dirty ? " *" : "" });
+  $("charCount").textContent = t("charCount", { n: len, dirty: "" });
+  const badge = $("captionSaveStatusBadge");
+  const hasItem = Boolean(state.selectedPath && getSelectedItem());
+  if (badge) {
+    if (!hasItem) {
+      badge.classList.add("hidden");
+      badge.classList.remove("saved", "dirty");
+      badge.textContent = "";
+    } else {
+      const nextState = state.dirty ? "dirty" : "saved";
+      const changed = !badge.classList.contains(nextState);
+      badge.classList.remove("hidden", "saved", "dirty", "autosave");
+      badge.classList.add(nextState);
+      badge.textContent = t(state.dirty ? "status.unsaved" : "status.saved");
+      if (changed) pulseBadge(badge);
+    }
+  }
+  const revertBtn = $("revertBtn");
+  const saveBtn = $("saveBtn");
+  if (revertBtn) revertBtn.disabled = !hasItem || !state.dirty;
+  if (saveBtn) saveBtn.disabled = !hasItem || !state.dirty;
 }
 
 function replaceItemInState(updated) {
@@ -1865,7 +1912,6 @@ function setMode(mode, options = {}) {
   $("captionWorkspace").classList.toggle("hidden", state.mode !== "caption");
   $("curationWorkspace").classList.toggle("hidden", state.mode !== "curation");
   $("metadataWorkspace").classList.toggle("hidden", state.mode !== "metadata");
-  $("prepTopActions").classList.toggle("hidden", state.mode !== "prep");
   $("captionTopActions").classList.toggle("hidden", state.mode !== "caption");
   $("curationTopActions").classList.toggle("hidden", state.mode !== "curation");
   $("metadataTopActions").classList.toggle("hidden", state.mode !== "metadata");
@@ -2345,6 +2391,7 @@ async function setCurationDecision(decision) {
       method: "POST",
       body: JSON.stringify({ rel_paths: [targetPath], decision }),
     });
+    flashAutosaveBadge("curSaveStatusBadge");
     const it = c.items.find((x) => x.rel_path === targetPath);
     if (it) it.decision = decision;
     const autoNext = $("curAutoNextCheck").checked && decision !== "";
@@ -2379,6 +2426,7 @@ async function bulkSetCurationDecision(decision) {
       method: "POST",
       body: JSON.stringify({ rel_paths: targets, decision }),
     });
+    flashAutosaveBadge("curSaveStatusBadge");
     const set = new Set(targets);
     c.items.forEach((it) => {
       if (set.has(it.rel_path)) it.decision = decision;
@@ -2940,6 +2988,7 @@ function wireCurationEvents() {
         method: "POST",
         body: JSON.stringify({ rel_paths: [targetPath], bucket: nextBucket }),
       });
+      flashAutosaveBadge("curSaveStatusBadge");
       closeBucketEditor();
       applyCurationSnapshot(snap, { preserveScroll: true });
       const updated = state.curation.items.find((x) => x.rel_path === targetPath);
@@ -2982,7 +3031,6 @@ function wireCurationEvents() {
       closeBucketEditor();
     }
   });
-  $("curRefreshBtn").addEventListener("click", () => loadCurationState());
   $("curDeleteBtn").addEventListener("click", () => deleteCurationImage());
   $("curRecheckOneBtn").addEventListener("click", () => {
     if (!state.curation.selectedPath) return;
@@ -3593,10 +3641,13 @@ function updateMetaSaveStatus() {
   const key = normalizeLoraKey(state.metadata.selectedPath);
   const hadDraft = Boolean(state.metadata.drafts && state.metadata.drafts[key]);
   const dirty = isMetaDirty();
+  const nextState = dirty ? "dirty" : "saved";
+  const changed = !badge.classList.contains(nextState);
   syncCurrentMetaDraft();
-  badge.classList.remove("hidden", "saved", "dirty");
-  badge.classList.add(dirty ? "dirty" : "saved");
-  badge.textContent = t(dirty ? "meta.statusUnsaved" : "meta.statusSaved");
+  badge.classList.remove("hidden", "saved", "dirty", "autosave");
+  badge.classList.add(nextState);
+  badge.textContent = t(dirty ? "status.unsaved" : "status.saved");
+  if (changed) pulseBadge(badge);
   if (hadDraft !== dirty) {
     renderMetaFileList();
   }
@@ -4650,73 +4701,6 @@ function initPaneResizers() {
   });
 }
 
-const TEXTAREA_HEIGHTS_STORAGE_KEY = "lora_captioner.textarea_heights";
-const TEXTAREA_MIN_HEIGHT = 48;
-
-function loadTextareaHeights() {
-  try {
-    const raw = localStorage.getItem(TEXTAREA_HEIGHTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return (parsed && typeof parsed === "object") ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveTextareaHeights(heights) {
-  try {
-    localStorage.setItem(TEXTAREA_HEIGHTS_STORAGE_KEY, JSON.stringify(heights || {}));
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function clampTextareaHeight(el, rawHeight) {
-  const minH = Math.max(TEXTAREA_MIN_HEIGHT, parseFloat(getComputedStyle(el).minHeight) || 0);
-  const maxH = Math.max(minH, Math.round(window.innerHeight * 0.7));
-  return Math.round(Math.min(maxH, Math.max(minH, rawHeight)));
-}
-
-function initTextareaResizers() {
-  const saved = loadTextareaHeights();
-  let active = null;
-
-  const finishResize = () => {
-    if (!active) return;
-    const { el, startH } = active;
-    active = null;
-    const nextH = el.offsetHeight;
-    if (nextH <= 0 || nextH === startH || !el.style.height) return;
-    const clamped = clampTextareaHeight(el, nextH);
-    el.style.height = `${clamped}px`;
-    const cur = loadTextareaHeights();
-    cur[el.id] = clamped;
-    saveTextareaHeights(cur);
-  };
-
-  window.addEventListener("pointerup", finishResize);
-  window.addEventListener("pointercancel", finishResize);
-  window.addEventListener("mouseup", finishResize);
-
-  document.querySelectorAll("textarea[id]").forEach((ta) => {
-    const id = ta.id;
-    if (id === "captionTextarea") return;
-    if (getComputedStyle(ta).resize === "none") return;
-
-    const savedH = Number(saved[id]);
-    if (Number.isFinite(savedH) && savedH > 0) {
-      ta.style.height = `${clampTextareaHeight(ta, savedH)}px`;
-    }
-
-    const startResize = () => {
-      if (ta.offsetHeight > 0) active = { el: ta, startH: ta.offsetHeight };
-    };
-    ta.addEventListener("pointerdown", startResize);
-    ta.addEventListener("mousedown", startResize);
-  });
-}
-
 const LAYOUT_HEIGHTS_STORAGE_KEY = "lora_captioner.layout_heights";
 
 function loadLayoutHeights() {
@@ -4774,9 +4758,12 @@ function initRowResizers() {
     handle.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      const inScrollPane = handle.classList.contains("zone-bottom-resizer");
       const pane = handle.closest(".sidebar, .editor");
       const paneH = pane ? pane.getBoundingClientRect().height : window.innerHeight;
-      const maxH = Math.max(minH, Math.min(Math.round(paneH - 140), Math.round(paneH * 0.65)));
+      const maxH = inScrollPane
+        ? Math.max(minH, Math.round(window.innerHeight * 0.65))
+        : Math.max(minH, Math.min(Math.round(paneH - 140), Math.round(paneH * 0.65)));
       const startY = e.clientY;
       const startH = target.getBoundingClientRect().height;
       let lastH = Math.round(startH);
@@ -4824,7 +4811,6 @@ async function init() {
   prepPrefs.restore();
   initPaneResizers();
   initRowResizers();
-  initTextareaResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
     const data = await api("/api/bootstrap");
@@ -5388,6 +5374,7 @@ async function sendPrepDecision(relPaths, action) {
       body: JSON.stringify({ rel_paths: relPaths, action }),
     });
     applyPrepSnapshot(snap);
+    flashAutosaveBadge("prepSaveStatusBadge");
   } catch (err) {
     toast(err.message, "err");
   }
@@ -5667,8 +5654,6 @@ async function runPrepMoveDupes() {
 
 function wirePrepEvents() {
   $("modePrepBtn").addEventListener("click", () => setMode("prep"));
-  $("prepTopScanBtn").addEventListener("click", startPrepScan);
-  $("prepTopExportBtn").addEventListener("click", () => runPrepExport(false));
   $("prepRunScanBtn").addEventListener("click", startPrepScan);
   $("prepRunFaceScanBtn").addEventListener("click", startPrepFaceScan);
   $("prepInstallFaceBtn").addEventListener("click", startPrepFaceInstall);

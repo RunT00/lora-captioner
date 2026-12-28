@@ -15,14 +15,14 @@
     </div>
 
     <div class="mode-switch" role="tablist" aria-label="工作模式" data-i18n-aria-label="mode.aria">
-      <button id="modePrepBtn" class="mode-btn" data-mode="prep" data-i18n="mode.prep">预处理</button>
-      <button id="modeCurationBtn" class="mode-btn" data-mode="curation" data-i18n="mode.curation">筛选工作台</button>
-      <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption">打标画廊</button>
-      <button id="modeMetadataBtn" class="mode-btn" data-mode="metadata" data-i18n="mode.metadata">LoRA 元数据</button>
+      <button id="modePrepBtn" class="mode-btn" data-mode="prep" data-i18n="mode.prep" data-i18n-title="mode.prepTitle" title="去重、扫脸筛查与均衡抽样">预处理</button>
+      <button id="modeCurationBtn" class="mode-btn" data-mode="curation" data-i18n="mode.curation" data-i18n-title="mode.curationTitle" title="VLM 质检、人工筛选与导出">筛选</button>
+      <button id="modeCaptionBtn" class="mode-btn active" data-mode="caption" data-i18n="mode.caption" data-i18n-title="mode.captionTitle" title="批量打标与逐图编辑">打标</button>
+      <button id="modeMetadataBtn" class="mode-btn" data-mode="metadata" data-i18n="mode.metadata" data-i18n-title="mode.metadataTitle" title="编辑 .safetensors 模型元数据">元数据</button>
     </div>
 
     <div class="folder-bar">
-      <input id="folderInput" type="text" placeholder="粘贴图片数据集目录路径，如 /path/to/my_lora" data-i18n-placeholder="topbar.folderPlaceholder" list="recentFoldersList" />
+      <input id="folderInput" type="text" placeholder="数据集路径，如 /path/to/my_lora" data-i18n-placeholder="topbar.folderPlaceholder" list="recentFoldersList" />
       <datalist id="recentFoldersList"></datalist>
       <button id="pickFolderBtn" class="btn btn-ghost" title="选择文件夹" data-i18n="topbar.browse" data-i18n-title="topbar.browseTitle">浏览</button>
       <label class="inline-check" title="递归扫描子目录" data-i18n-title="topbar.recursiveTitle">
@@ -30,7 +30,7 @@
         <span data-i18n="topbar.recursive">子目录</span>
       </label>
       <button id="openFolderBtn" class="btn btn-primary" data-i18n="topbar.open">打开</button>
-      <button id="refreshFolderBtn" class="btn btn-ghost" title="重新扫描当前目录（同步磁盘新增/删除/外部修改）" data-i18n="topbar.refresh" data-i18n-title="topbar.refreshTitle">刷新</button>
+      <button id="refreshFolderBtn" class="btn btn-ghost" title="重新扫描当前目录，同步磁盘变化" data-i18n="topbar.refresh" data-i18n-title="topbar.refreshTitle">刷新</button>
       <span id="folderLoadStatus" class="folder-load-status hidden" role="status" aria-live="polite">
         <span class="mini-spinner" aria-hidden="true"></span>
         <span id="folderLoadText" data-i18n="topbar.loading">加载中...</span>
@@ -40,23 +40,19 @@
     <span class="topbar-divider" aria-hidden="true"></span>
 
     <div class="top-actions">
-      <span id="prepTopActions" class="top-action-group hidden">
-        <button id="prepTopScanBtn" class="btn btn-accent" data-i18n="topbar.prepScan">扫描去重</button>
-        <button id="prepTopExportBtn" class="btn btn-ghost" data-i18n="topbar.prepExport">导出副本</button>
-      </span>
       <span id="captionTopActions" class="top-action-group">
-        <button id="openBatchModalBtn" class="btn btn-accent" data-i18n="topbar.batchCaption">批量打标</button>
-        <button id="openToolsModalBtn" class="btn btn-ghost" data-i18n="topbar.qcBulk">批量改词</button>
+        <button id="openBatchModalBtn" class="btn btn-accent" data-i18n="topbar.batchCaption" data-i18n-title="topbar.batchCaptionTitle" title="打开批量自动打标设置">批量打标</button>
+        <button id="openToolsModalBtn" class="btn btn-ghost" data-i18n="topbar.qcBulk" data-i18n-title="topbar.qcBulkTitle" title="批量查找替换、去禁用词或补触发词">批量改词</button>
       </span>
       <span id="curationTopActions" class="top-action-group hidden">
-        <button id="openCurationRunBtn" class="btn btn-accent" data-i18n="topbar.curationRun">开始质检 / CSV</button>
-        <button id="openCurationExportBtn" class="btn btn-ghost" data-i18n="topbar.curationExport">导出数据集 / 分桶</button>
+        <button id="openCurationRunBtn" class="btn btn-accent" data-i18n="topbar.curationRun" data-i18n-title="topbar.curationRunTitle" title="运行 VLM 质检或载入报告 CSV">质检 / CSV</button>
+        <button id="openCurationExportBtn" class="btn btn-ghost" data-i18n="topbar.curationExport" data-i18n-title="topbar.curationExportTitle" title="导出 Train/Val 或按分组桶导出">导出</button>
       </span>
       <span id="metadataTopActions" class="top-action-group hidden">
-        <button id="metaRefreshBtn" class="btn btn-ghost" title="移除不存在的文件，并重新扫描加入新增文件" data-i18n="topbar.refresh" data-i18n-title="meta.refreshTitle">刷新</button>
-        <button id="openMetaSettingsBtn" class="btn btn-ghost" data-i18n="meta.settingsBtn">元数据设置</button>
+        <button id="metaRefreshBtn" class="btn btn-ghost" title="移除不存在的文件，并扫描加入新增文件" data-i18n="topbar.refresh" data-i18n-title="meta.refreshTitle">刷新</button>
+        <button id="openMetaSettingsBtn" class="btn btn-ghost" data-i18n="meta.settingsBtn" data-i18n-title="meta.settingsBtnTitle" title="配置常用根目录、默认值与 VLM 参数">模型设置</button>
       </span>
-      <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings">设置</button>
+      <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings" data-i18n-title="topbar.settingsTitle" title="配置全局 VLM 接口">设置</button>
     </div>
   </header>
 
@@ -133,35 +129,37 @@
 
     <aside class="editor prep-panel">
       <div class="editor-header">
-        <span data-i18n="prep.panelTitle">预处理流水线</span>
-        <span id="prepPanelBadge" class="muted mono">SHA-256 + dHash</span>
+        <span data-i18n="prep.panelTitle">预处理</span>
+        <span id="prepSaveStatusBadge" class="save-status autosave" data-i18n="status.autosave" data-i18n-title="prep.autosaveTitle" title="保留/跳过等操作会立即保存；原图始终只读">自动保存</span>
       </div>
 
       <div class="prep-panel-scroll">
-        <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secScan">1. 去重扫描</div>
+        <section class="ui-zone prep-card">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="prep.secScan" data-i18n-title="prep.scanNoteTitle" title="先按文件大小 + SHA-256 查完全重复，再用 64-bit dHash 聚类相似图">去重扫描</span>
+          </div>
+          <p class="ui-zone-desc" data-i18n="prep.scanNote">找出完全相同和连拍相似的图。</p>
           <div class="row-gap">
-            <label class="field flex-1">
-              <span data-i18n="prep.dhashThreshold">dHash 距离阈值</span>
+            <label class="field flex-1" data-i18n-title="prep.dhashThresholdTitle" title="dHash 距离阈值，越小越严，推荐 4–8">
+              <span data-i18n="prep.dhashThreshold">相似度阈值</span>
               <input id="prepDhashThreshold" type="number" min="0" max="20" step="1" value="6" />
             </label>
-            <label class="inline-check" style="margin-top: 18px;">
+            <label class="inline-check" style="margin-top: 18px;" data-i18n-title="prep.exactOnlyTitle" title="只比较文件大小和 SHA-256，不找近似图">
               <input id="prepExactOnlyCheck" type="checkbox" />
-              <span data-i18n="prep.exactOnly">仅精确去重</span>
+              <span data-i18n="prep.exactOnly">只查完全重复</span>
             </label>
           </div>
-          <p class="muted prep-note" data-i18n="prep.scanNote">先按文件大小 + SHA-256 精确去重，再用 64-bit dHash 聚类连拍相似图（推荐阈值 4–8）。</p>
           <button id="prepRunScanBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.runScan">开始扫描</button>
         </section>
 
-        <section class="prep-card">
-          <div class="prep-card-head">
-            <div class="prep-card-title" data-i18n="prep.secFace">2. 人脸筛查（可选插件）</div>
+        <section class="ui-zone prep-card">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="prep.secFace" data-i18n-title="prep.faceNoteTitle" title="基于 InsightFace / ArcFace，需另装可选插件，不影响其他功能">人脸筛查</span>
             <span id="prepFacePluginBadge" class="prep-plugin-badge muted" data-i18n="prep.faceChecking">探测中</span>
           </div>
-          <p id="prepFaceHintText" class="muted prep-note" data-i18n="prep.faceNote">基于 InsightFace / ArcFace 自动识别无脸背影、多人合照、非本人脸及头部朝向角（未安装不影响其他功能）。</p>
+          <p id="prepFaceHintText" class="ui-zone-desc" data-i18n="prep.faceNote">识别无脸、多人、非本人和大侧脸。</p>
           <div id="prepFaceInstallRow" class="row-gap hidden">
-            <button id="prepInstallFaceBtn" class="btn btn-accent flex-1" data-i18n="prep.faceInstallBtn">一键安装缺少的插件</button>
+            <button id="prepInstallFaceBtn" class="btn btn-accent flex-1" data-i18n="prep.faceInstallBtn">安装扫脸插件</button>
           </div>
           <div id="prepFaceInstallStatus" class="muted prep-note mono hidden" style="word-break:break-all;"></div>
           <div class="row-gap">
@@ -170,62 +168,66 @@
             <label class="inline-check"><input id="prepFaceOnlyUnscannedCheck" type="checkbox" checked /><span data-i18n="prep.faceOnlyUnscanned">仅未扫</span></label>
           </div>
           <div class="prep-form-grid">
-            <label class="field">
-              <span data-i18n="prep.minFaceSim">最小相似度 (0=不限)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="prep.minFaceSim">最小相似度</span>
               <input id="prepMinFaceSim" type="number" min="0" max="1" step="0.05" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
               <span data-i18n="prep.minFaceAreaPct">最小脸占比 %</span>
               <input id="prepMinFaceAreaPct" type="number" min="0" max="100" step="0.5" value="0" />
             </label>
-            <label class="field">
-              <span data-i18n="prep.maxAbsYaw">最大偏航角 ° (0=不限)</span>
+            <label class="field" data-i18n-title="prep.maxAbsYawTitle" title="头部左右偏航角，填 0 表示不限制">
+              <span data-i18n="prep.maxAbsYaw">最大侧脸角 °</span>
               <input id="prepMaxAbsYaw" type="number" min="0" max="180" step="5" value="0" />
             </label>
-            <label class="field">
-              <span data-i18n="prep.minDetScore">检测置信度</span>
+            <label class="field" data-i18n-title="prep.minDetScoreTitle" title="检测置信度下限，默认 0.5">
+              <span data-i18n="prep.minDetScore">置信度</span>
               <input id="prepMinDetScore" type="number" min="0.1" max="0.99" step="0.05" value="0.5" />
             </label>
           </div>
           <div class="row-gap">
-            <button id="prepRunFaceScanBtn" class="btn btn-primary flex-1" data-i18n="prep.runFaceScan">运行扫脸筛查</button>
-            <button id="prepClearFaceRefBtn" class="btn btn-ghost btn-sm" title="清空手动参考脸，恢复自动质心" data-i18n="prep.faceAutoRef">自动质心</button>
+            <button id="prepRunFaceScanBtn" class="btn btn-primary flex-1" data-i18n="prep.runFaceScan">开始扫脸</button>
+            <button id="prepClearFaceRefBtn" class="btn btn-ghost btn-sm" title="清空手动参考脸，恢复自动找主角脸" data-i18n="prep.faceAutoRef" data-i18n-title="prep.faceAutoRefTitle">自动参考</button>
           </div>
           <div id="prepFaceRefInfo" class="muted prep-note"></div>
         </section>
 
-        <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secSample">3. 跨套均衡抽样（可选）</div>
+        <section class="ui-zone prep-card">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="prep.secSample" data-i18n-title="prep.secSampleTitle" title="按目录上限、横竖图比例与清晰度做均衡抽样（可选）">均衡抽样</span>
+          </div>
           <div class="prep-form-grid">
-            <label class="field">
-              <span data-i18n="prep.targetTotal">总目标张数 (0=不限)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="prep.targetTotal">总目标数</span>
               <input id="prepTargetTotal" type="number" min="0" step="10" value="0" />
             </label>
-            <label class="field">
-              <span data-i18n="prep.defaultCap">单目录上限 (0=不限)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="prep.defaultCap">单目录上限</span>
               <input id="prepDefaultCap" type="number" min="0" step="1" value="0" />
             </label>
-            <label class="field">
-              <span data-i18n="prep.landscapeRatio">横图占比 % (0=自动)</span>
+            <label class="field" data-i18n-title="prep.landscapeRatioTitle" title="填 0 表示跟随原图比例">
+              <span data-i18n="prep.landscapeRatio">横图占比 %</span>
               <input id="prepLandscapeRatio" type="number" min="0" max="100" step="5" value="0" />
             </label>
-            <label class="field">
+            <label class="field" data-i18n-title="prep.dropBlurPctTitle" title="先淘汰最糊的指定百分比图片">
               <span data-i18n="prep.dropBlurPct">剔除最糊 %</span>
               <input id="prepDropBlurPct" type="number" min="0" max="80" step="5" value="0" />
             </label>
           </div>
           <label class="field">
-            <span data-i18n="prep.strategy">套内抽样策略</span>
+            <span data-i18n="prep.strategy">抽样方式</span>
             <select id="prepStrategySelect">
-              <option value="fps" data-i18n="prep.strategyFps">dHash 最远点采样 (差异最大化，推荐)</option>
-              <option value="sharpness" data-i18n="prep.strategySharp">仅按分辨率与锐度排序</option>
+              <option value="fps" data-i18n="prep.strategyFps">优先留差异大的图（推荐）</option>
+              <option value="sharpness" data-i18n="prep.strategySharp">按清晰度和分辨率排</option>
             </select>
           </label>
-          <button id="prepApplySampleBtn" class="btn btn-primary" style="width:100%;" data-i18n="prep.applySample">应用抽样规则</button>
+          <button id="prepApplySampleBtn" class="btn btn-primary" style="width:100%;" data-i18n="prep.applySample">应用抽样</button>
         </section>
 
-        <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secExport">4. 导出轻量副本（原图只读）</div>
+        <section class="ui-zone prep-card">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="prep.secExport" data-i18n-title="prep.secExportTitle" title="导出轻量副本，不会修改原图">导出副本</span>
+          </div>
           <label class="field">
             <span data-i18n="prep.exportDir">输出目录</span>
             <div class="row-gap">
@@ -235,44 +237,46 @@
           </label>
           <div class="prep-form-grid">
             <label class="field">
-              <span data-i18n="prep.exportMode">导出模式</span>
+              <span data-i18n="prep.exportMode">模式</span>
               <select id="prepExportModeSelect">
-                <option value="resize" data-i18n="prep.modeResize">缩放 JPG 副本</option>
-                <option value="copy" data-i18n="prep.modeCopy">原图复制</option>
-                <option value="hardlink" data-i18n="prep.modeHardlink">硬链接 (省空间)</option>
+                <option value="resize" data-i18n="prep.modeResize">缩放 JPG</option>
+                <option value="copy" data-i18n="prep.modeCopy">复制原图</option>
+                <option value="hardlink" data-i18n="prep.modeHardlink">硬链接</option>
               </select>
             </label>
-            <label class="field">
-              <span data-i18n="prep.maxSide">长边上限 (0=不缩)</span>
+            <label class="field" data-i18n-title="prep.maxSideTitle" title="填 0 表示不缩放">
+              <span data-i18n="prep.maxSide">长边上限</span>
               <input id="prepMaxSideInput" type="number" min="0" step="128" value="1536" />
             </label>
             <label class="field">
-              <span data-i18n="prep.jpegQuality">JPEG 质量</span>
+              <span data-i18n="prep.jpegQuality">JPG 质量</span>
               <input id="prepQualityInput" type="number" min="60" max="100" step="1" value="95" />
             </label>
             <label class="field">
-              <span data-i18n="prep.naming">文件命名</span>
+              <span data-i18n="prep.naming">命名</span>
               <select id="prepNamingSelect">
-                <option value="group_seq" data-i18n="prep.namingSeq">扁平编号 (g01_001)</option>
-                <option value="preserve" data-i18n="prep.namingPreserve">保留原相对路径</option>
+                <option value="group_seq" data-i18n="prep.namingSeq">扁平编号</option>
+                <option value="preserve" data-i18n="prep.namingPreserve">保留原路径</option>
               </select>
             </label>
           </div>
-          <label class="inline-check">
+          <label class="inline-check" data-i18n-title="prep.writeManifestTitle" title="同时生成 prep_manifest.csv 记录原图映射">
             <input id="prepWriteManifestCheck" type="checkbox" checked />
-            <span data-i18n="prep.writeManifest">同时写入来源映射 CSV (prep_manifest.csv)</span>
+            <span data-i18n="prep.writeManifest">导出映射表 CSV</span>
           </label>
-          <button id="prepExportBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.exportRun">导出选中副本</button>
+          <button id="prepExportBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.exportRun">导出</button>
           <div id="prepExportResult" class="cur-export-result hidden"></div>
           <div id="prepExportJumpRow" class="prep-jump-row hidden">
-            <button id="prepOpenForCurationBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCuration">打开去筛选工作台</button>
-            <button id="prepOpenForCaptionBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCaption">打开去打标画廊</button>
+            <button id="prepOpenForCurationBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCuration">去筛选</button>
+            <button id="prepOpenForCaptionBtn" class="btn btn-ghost btn-sm" data-i18n="prep.openInCaption">去打标</button>
           </div>
         </section>
 
-        <section class="prep-card">
-          <div class="prep-card-title" data-i18n="prep.secMoveDupes">5. 移动重复样本</div>
-          <p class="muted prep-note" data-i18n="prep.moveDupesNote">将当前标记为重复的原图剪切移动到隔离目录（保留相对路径与同名防撞，并生成 dedupe_move_report.csv）。操作前会二次确认。</p>
+        <section class="ui-zone prep-card">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="prep.secMoveDupes" data-i18n-title="prep.moveDupesNoteTitle" title="剪切重复原图到隔离目录，保留相对路径并生成 dedupe_move_report.csv；执行前会确认">移走重复图</span>
+          </div>
+          <p class="ui-zone-desc" data-i18n="prep.moveDupesNote">把重复原图移到隔离目录（会先确认）。</p>
           <label class="field">
             <span data-i18n="prep.moveDupesDir">隔离目录</span>
             <div class="row-gap">
@@ -281,10 +285,10 @@
             </div>
           </label>
           <div class="row-gap">
-            <label class="inline-check"><input id="prepMoveExactOnlyCheck" type="checkbox" /><span data-i18n="prep.moveExactOnly">仅精确重复</span></label>
-            <label class="inline-check"><input id="prepMoveSidecarCheck" type="checkbox" checked /><span data-i18n="prep.moveSidecar">同步移动 .txt</span></label>
+            <label class="inline-check"><input id="prepMoveExactOnlyCheck" type="checkbox" /><span data-i18n="prep.moveExactOnly">只移完全重复</span></label>
+            <label class="inline-check"><input id="prepMoveSidecarCheck" type="checkbox" checked /><span data-i18n="prep.moveSidecar">带走同名 .txt</span></label>
           </div>
-          <button id="prepMoveDupesBtn" class="btn btn-danger-outline" style="width:100%;" data-i18n="prep.moveDupesBtn">移动重复样本到新文件夹</button>
+          <button id="prepMoveDupesBtn" class="btn btn-danger-outline" style="width:100%;" data-i18n="prep.moveDupesBtn">移到隔离目录</button>
           <div id="prepMoveDupesResult" class="cur-export-result hidden"></div>
         </section>
       </div>
@@ -335,53 +339,63 @@
 
     <div class="pane-resizer" data-resize="right" role="separator" aria-orientation="vertical"></div>
 
-    <aside class="editor">
-      <div class="editor-header">
-        <span data-i18n="editor.header">标注内容 (.txt)</span>
-        <span id="charCount" class="muted mono">0 chars</span>
-      </div>
+    <aside class="editor caption-editor-pane">
+      <section id="captionZone" class="ui-zone ui-zone-fill">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="editor.header" data-i18n-title="editor.headerTitle" title="编辑当前图片的英文标注文件（.txt）">标注 (.txt)</span>
+          <div class="ui-zone-head-right">
+            <span id="captionSaveStatusBadge" class="save-status hidden"></span>
+            <span id="charCount" class="muted mono">0 chars</span>
+          </div>
+        </div>
 
-      <div class="editor-trigger-row">
-        <label class="field-label-inline" for="activeTriggerInput">Trigger</label>
-        <input id="activeTriggerInput" type="text" placeholder="如 ohwx_char（用于校验与打标）" data-i18n-placeholder="editor.triggerPlaceholder" />
-        <button id="insertTriggerBtn" class="btn btn-ghost btn-sm" title="在开头插入触发词" data-i18n="editor.insertPrefix" data-i18n-title="editor.insertPrefixTitle">插前缀</button>
-      </div>
+        <div class="editor-trigger-row">
+          <label class="field-label-inline" for="activeTriggerInput" data-i18n="editor.triggerLabel">触发词</label>
+          <input id="activeTriggerInput" type="text" placeholder="如 ohwx_char" data-i18n-placeholder="editor.triggerPlaceholder" />
+          <button id="insertTriggerBtn" class="btn btn-ghost btn-sm" title="在开头插入触发词" data-i18n="editor.insertPrefix" data-i18n-title="editor.insertPrefixTitle">插前缀</button>
+        </div>
 
-      <div id="issueBadges" class="issue-badges"></div>
+        <div id="issueBadges" class="issue-badges"></div>
 
-      <textarea id="captionTextarea" placeholder="在这里编辑英文自然语言标注...（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
+        <textarea id="captionTextarea" placeholder="写英文描述…（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
-      <div id="zhPanelResizer" class="row-resizer hidden" data-row-resize="zhTranslationPanel" data-row-target="zhTranslationPanel" data-row-dir="bottom" data-row-min="72" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+        <div class="editor-primary-row">
+          <button id="revertBtn" class="btn btn-ghost btn-sm" data-i18n="editor.revert" data-i18n-title="editor.revertTitle" title="放弃修改，恢复已保存内容">撤销</button>
+          <button id="saveBtn" class="btn btn-primary btn-sm" data-i18n="editor.save" data-i18n-title="editor.saveTitle" title="保存（Ctrl+S）">保存</button>
+          <button id="saveNextBtn" class="btn btn-accent btn-sm" data-i18n="editor.saveNext" data-i18n-title="editor.saveNextTitle" title="保存并切到下一张（Ctrl+Enter）">保存并下一张</button>
+        </div>
+      </section>
 
-      <div id="zhTranslationPanel" class="zh-trans-panel hidden">
-        <div class="zh-trans-header">
-          <span class="zh-trans-title" data-i18n="editor.zhTitle">中文对照（仅供阅读，不写入 .txt）</span>
-          <span id="zhOutdatedBadge" class="issue-pill zh-outdated-pill hidden" data-i18n="editor.zhOutdated">英文已改，译文可能过期</span>
-          <div class="zh-trans-actions">
+      <div id="zhPanelResizer" class="row-resizer hidden" data-row-resize="zhTranslationPanel" data-row-target="zhTranslationPanel" data-row-dir="bottom" data-row-min="68" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+      <section id="zhTranslationPanel" class="ui-zone zh-trans-panel hidden">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="editor.zhTitle" data-i18n-title="editor.zhTitleTip" title="仅供阅读对照，不会写入 .txt 文件">中文对照</span>
+          <span id="zhOutdatedBadge" class="issue-pill zh-outdated-pill hidden" data-i18n="editor.zhOutdated" data-i18n-title="editor.zhOutdatedTitle" title="英文已修改，译文可能不一致">可能过期</span>
+          <div class="ui-zone-actions">
             <button id="zhToggleBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" data-i18n="editor.zhHide">收起</button>
-            <button id="zhClearBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" title="清除该图的中文对照翻译" data-i18n="editor.zhClear" data-i18n-title="editor.zhClearTitle">清除</button>
+            <button id="zhClearBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" title="清除中文对照" data-i18n="editor.zhClear" data-i18n-title="editor.zhClearTitle">清除</button>
           </div>
         </div>
         <div id="zhTranslationText" class="zh-trans-text"></div>
-      </div>
+      </section>
 
-      <div class="editor-actions">
-        <div class="editor-primary-row">
-          <button id="revertBtn" class="btn btn-ghost" data-i18n="editor.revert">撤销</button>
-          <button id="saveBtn" class="btn btn-primary" data-i18n="editor.save">保存</button>
-          <button id="saveNextBtn" class="btn btn-accent" data-i18n="editor.saveNext">保存并下一张</button>
+      <div id="feedbackZoneResizer" class="row-resizer" data-row-resize="recaptionFeedbackZone" data-row-target="recaptionFeedbackZone" data-row-dir="bottom" data-row-min="84" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+      <section id="recaptionFeedbackZone" class="ui-zone recaption-feedback-zone">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="editor.feedbackTitle" data-i18n-title="editor.feedbackTitleTip" title="可选：输入中英文修改意见，Ctrl+Enter 直接按意见重打">修改意见</span>
+          <div class="ui-zone-actions">
+            <button id="recaptionOptsToggleBtn" class="btn btn-ghost btn-sm" type="button" title="调整单图重打预设和参数" data-i18n="editor.recaptionOpts" data-i18n-title="editor.recaptionOptsTitle">参数</button>
+            <button id="recaptionOneBtn" class="btn btn-ghost btn-sm" data-i18n="editor.recaptionOne">VLM 重打</button>
+          </div>
         </div>
-        <div class="recaption-feedback-box">
-          <textarea id="recaptionFeedbackInput" rows="2" placeholder="可选：输入修改意见（支持中文），如「夹克是深蓝不是黑，去掉水印描述」；Ctrl+Enter 直接按意见重打" data-i18n-placeholder="editor.feedbackPlaceholder"></textarea>
-        </div>
-        <div class="recaption-box">
-          <button id="recaptionOptsToggleBtn" class="btn btn-ghost" type="button" title="打开单图重打预设与参数弹窗" data-i18n="editor.recaptionOpts" data-i18n-title="editor.recaptionOptsTitle">参数</button>
-          <button id="recaptionOneBtn" class="btn btn-ghost flex-1" data-i18n="editor.recaptionOne">VLM 重打当前图</button>
-        </div>
-      </div>
+        <textarea id="recaptionFeedbackInput" placeholder="想怎么改？如「外套是深蓝不是黑」（Ctrl+Enter 按意见重打）" data-i18n-placeholder="editor.feedbackPlaceholder"></textarea>
+      </section>
+
       <div class="editor-footer-row">
-        <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint">快捷键：Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图</div>
-        <button id="deleteImgBtn" class="btn btn-danger-outline btn-sm" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
+        <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint" data-i18n-title="editor.hintTitle" title="Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图 · 点击图片放大">Ctrl+S 保存 · Alt+←/→ 切图</div>
+        <button id="deleteImgBtn" class="btn btn-danger-outline btn-sm" title="永久删除图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除</button>
       </div>
     </aside>
   </main>
@@ -462,8 +476,11 @@
 
     <aside class="editor curation-inspector">
       <div class="editor-header">
-        <span data-i18n="cur.inspectorHeader">筛选判定 & VLM 质检报告</span>
-        <span id="curProgressSummary" class="muted mono">0 / 0</span>
+        <span data-i18n="cur.inspectorHeader">筛选与质检</span>
+        <div class="ui-zone-head-right">
+          <span id="curSaveStatusBadge" class="save-status autosave" data-i18n="status.autosave" data-i18n-title="cur.autosaveTitle" title="Train/Val/Skip 与分组修改会立即写入 .selection.json">自动保存</span>
+          <span id="curProgressSummary" class="muted mono">0 / 0</span>
+        </div>
       </div>
 
       <div class="decision-bar">
@@ -473,16 +490,16 @@
         <button id="curBtnClear" class="btn btn-ghost" title="清除标记" data-i18n="cur.btnClear" data-i18n-title="cur.btnClearTitle">清除</button>
       </div>
       <div class="row-between">
-        <label class="inline-check"><input id="curAutoNextCheck" type="checkbox" checked /><span data-i18n="cur.autoNext">标记后自动下一张</span></label>
+        <label class="inline-check"><input id="curAutoNextCheck" type="checkbox" checked /><span data-i18n="cur.autoNext">标完下一张</span></label>
         <div class="inline-sharp">
-          <span class="muted" data-i18n="cur.sharpLabel">锐度阈值</span>
-          <input id="curSharpInput" type="number" min="0" step="1" value="25" title="按回车应用锐度阈值并重算分桶" data-i18n-title="cur.sharpInputTitle" />
+          <span class="muted" data-i18n="cur.sharpLabel">锐度</span>
+          <input id="curSharpInput" type="number" min="0" step="1" value="25" title="按回车重算分组" data-i18n-title="cur.sharpInputTitle" />
           <button id="curBucketEditBtn" class="btn btn-ghost btn-sm" data-i18n="cur.bucketEdit">改分组</button>
         </div>
       </div>
       <div id="curBucketEditor" class="cur-bucket-editor hidden">
         <select id="curBucketSelect">
-          <option value="" data-i18n="cur.bucketAuto">自动（按规则）</option>
+          <option value="" data-i18n="cur.bucketAuto">自动</option>
           <option value="train_candidates" data-i18n="bucket.train_candidates">候选</option>
           <option value="watermark_review" data-i18n="bucket.watermark_review">水印待审</option>
           <option value="needs_review" data-i18n="bucket.needs_review">待复核</option>
@@ -495,24 +512,27 @@
 
       <div id="curMetaGrid" class="cur-meta-grid"></div>
 
-      <div class="cur-text-box">
-        <span class="field-label" data-i18n="cur.noteHeader">主题匹配说明 (match_reason) & 质检备注 (note)</span>
+      <section id="curNoteZone" class="ui-zone cur-note-zone">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="cur.noteHeader" data-i18n-title="cur.noteHeaderTitle" title="主题匹配说明 (match_reason) 与质检备注 (note)">匹配说明与备注</span>
+        </div>
         <div id="curNoteBox" class="cur-readonly-box muted">—</div>
-      </div>
+      </section>
 
-      <div class="row-resizer" data-row-resize="curNoteBox" data-row-target="curNoteBox" data-row-dir="top" data-row-min="44" role="separator" aria-orientation="horizontal" title="拖拽调整高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+      <div class="row-resizer" data-row-resize="curNoteZone" data-row-target="curNoteZone" data-row-dir="top" data-row-min="68" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
 
-      <div class="cur-text-box flex-fill">
-        <span class="field-label" data-i18n="cur.captionHeader">VLM 初标描述 (caption)</span>
+      <section id="curCaptionZone" class="ui-zone ui-zone-fill">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="cur.captionHeader" data-i18n-title="cur.captionHeaderTitle" title="VLM 质检时生成的初标描述 (caption)">VLM 初标</span>
+        </div>
         <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
-      </div>
+      </section>
 
       <div class="cur-actions-bottom">
-        <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne">重新质检当前图</button>
-        <button id="curRefreshBtn" class="btn btn-ghost" data-i18n="cur.refresh">刷新列表</button>
-        <button id="curDeleteBtn" class="btn btn-danger-outline" title="永久物理删除磁盘上的图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除原图</button>
+        <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne" data-i18n-title="cur.recheckOneTitle" title="对当前图片重新运行 VLM 质检">重新质检</button>
+        <button id="curDeleteBtn" class="btn btn-danger-outline" title="永久删除图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除</button>
       </div>
-      <div class="editor-hint muted" data-i18n="cur.hint">快捷键：T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放</div>
+      <div class="editor-hint muted" data-i18n="cur.hint" data-i18n-title="cur.hintTitle" title="T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放">T 训练 · V 验证 · S 跳过</div>
     </aside>
   </main>
 
@@ -563,52 +583,65 @@
           <div id="metaCurrentSub" class="muted mono" style="font-size:11px;"></div>
         </div>
         <div class="row-gap">
-          <span id="metaSaveStatusBadge" class="meta-save-status hidden"></span>
-          <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm" data-i18n="meta.reload">重新读取</button>
-          <button id="metaSaveBtn" class="btn btn-primary" data-i18n="meta.save">写入 .safetensors</button>
+          <span id="metaSaveStatusBadge" class="save-status hidden"></span>
+          <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm" data-i18n="meta.reload" data-i18n-title="meta.reloadTitle" title="放弃未保存修改，从磁盘重新读取">重读</button>
+          <button id="metaSaveBtn" class="btn btn-primary" data-i18n="meta.save" data-i18n-title="meta.saveTitle" title="写入 .safetensors 元数据">写入</button>
         </div>
       </div>
 
       <div class="meta-form-scroll">
-        <div class="meta-form-grid">
-          <label class="field meta-col-span-2">
-            <span data-i18n="meta.fieldTitle">标题 (modelspec.title)</span>
-            <input id="metaTitleInput" type="text" placeholder="e.g. Krea-2 LoRA" />
-          </label>
-          <label class="field">
-            <span data-i18n="meta.fieldTrigger">触发词 (trigger_word)</span>
-            <input id="metaTriggerInput" type="text" placeholder="e.g. ohwx_char" />
-          </label>
-          <label class="field">
-            <span data-i18n="meta.fieldWeight">推荐权重 (recommended_weight)</span>
-            <input id="metaWeightInput" type="text" placeholder="e.g. 0.8" />
-          </label>
-          <label class="field">
-            <span data-i18n="meta.fieldResolution">分辨率 (modelspec.resolution)</span>
-            <input id="metaResInput" type="text" placeholder="e.g. 1024x1024" />
-          </label>
-          <label class="field">
-            <span data-i18n="meta.fieldArch">架构（只读）</span>
-            <input id="metaArchReadonly" type="text" readonly />
-          </label>
-          <label class="field meta-col-span-2">
-            <span data-i18n="meta.fieldDesc">能力描述 (modelspec.description)</span>
-            <textarea id="metaDescInput" rows="4" data-i18n-placeholder="meta.descPlaceholder" placeholder="2-3 句讲清楚这个 LoRA 能生成什么（不必重复训练超参数）..."></textarea>
-          </label>
-          <label class="field meta-col-span-2">
-            <span data-i18n="meta.fieldUsage">使用提示 (modelspec.usage_hint)</span>
-            <textarea id="metaUsageInput" rows="3" data-i18n-placeholder="meta.usagePlaceholder" placeholder="触发词 + 建议搭配的具体 prompt 维度..."></textarea>
-          </label>
-        </div>
+        <section class="ui-zone meta-basic-zone">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="meta.basicHeader">基本信息</span>
+          </div>
+          <div class="meta-form-grid">
+            <label class="field meta-col-span-2" data-i18n-title="meta.fieldTitleTip" title="modelspec.title">
+              <span data-i18n="meta.fieldTitle">标题</span>
+              <input id="metaTitleInput" type="text" placeholder="e.g. Krea-2 LoRA" />
+            </label>
+            <label class="field" data-i18n-title="meta.fieldTriggerTip" title="trigger_word">
+              <span data-i18n="meta.fieldTrigger">触发词</span>
+              <input id="metaTriggerInput" type="text" placeholder="e.g. ohwx_char" />
+            </label>
+            <label class="field" data-i18n-title="meta.fieldWeightTip" title="recommended_weight">
+              <span data-i18n="meta.fieldWeight">推荐权重</span>
+              <input id="metaWeightInput" type="text" placeholder="e.g. 0.8" />
+            </label>
+            <label class="field" data-i18n-title="meta.fieldResolutionTip" title="modelspec.resolution">
+              <span data-i18n="meta.fieldResolution">分辨率</span>
+              <input id="metaResInput" type="text" placeholder="e.g. 1024x1024" />
+            </label>
+            <label class="field" data-i18n-title="meta.fieldArchTip" title="只读，自动从模型读取">
+              <span data-i18n="meta.fieldArch">架构</span>
+              <input id="metaArchReadonly" type="text" readonly />
+            </label>
+          </div>
+        </section>
 
-        <label class="inline-check meta-ot-strip">
+        <section id="metaDescZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="meta.fieldDesc" data-i18n-title="meta.fieldDescTip" title="modelspec.description">描述</span>
+          </div>
+          <textarea id="metaDescInput" data-i18n-placeholder="meta.descPlaceholder" placeholder="2-3 句讲清楚能生成什么…"></textarea>
+        </section>
+        <div class="row-resizer zone-bottom-resizer" data-row-resize="metaDescZone" data-row-target="metaDescZone" data-row-dir="top" data-row-min="92" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+        <section id="metaUsageZone" class="ui-zone ui-zone-resizable" style="height: 120px;">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="meta.fieldUsage" data-i18n-title="meta.fieldUsageTip" title="modelspec.usage_hint">使用提示</span>
+          </div>
+          <textarea id="metaUsageInput" data-i18n-placeholder="meta.usagePlaceholder" placeholder="触发词 + 建议搭配的提示词…"></textarea>
+        </section>
+        <div class="row-resizer zone-bottom-resizer" data-row-resize="metaUsageZone" data-row-target="metaUsageZone" data-row-dir="top" data-row-min="80" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+        <label class="inline-check meta-ot-strip" data-i18n-title="meta.stripConfigTip" title="移除可能包含本机路径的训练配置字段">
           <input id="metaStripConfigCheck" type="checkbox" />
-          <span data-i18n="meta.stripConfig">写入时同时移除内嵌训练配置（去除可能包含本机路径的字段）</span>
+          <span data-i18n="meta.stripConfig">移除内嵌训练配置</span>
           <span id="metaConfigBadge" class="badge hidden" style="margin-left:auto;"></span>
         </label>
 
         <details class="meta-kv-details" open>
-          <summary data-i18n="meta.techFields">其余元数据与训练字段（hash 等只读字段自动保留）</summary>
+          <summary data-i18n="meta.techFields" data-i18n-title="meta.techFieldsTip" title="hash 等只读字段会自动保留">其他字段</summary>
           <div id="metaExtraKvBox" class="meta-extra-kv"></div>
         </details>
       </div>
@@ -618,18 +651,17 @@
 
     <aside class="editor meta-gen-pane">
       <div class="editor-header">
-        <span data-i18n="meta.genHeader">自动提取 &amp; VLM 总结预览</span>
+        <span data-i18n="meta.genHeader" data-i18n-title="meta.genHintTitle" title="结果只填进表单，点写入才会改动文件">自动提取与生成</span>
       </div>
-      <p class="muted" style="margin:0;font-size:12px;" data-i18n="meta.genHint">生成结果仅填入中间表单供你审阅修改，不会直接写入磁盘。</p>
 
-      <div class="meta-gen-fields">
-        <div class="row-between">
-          <span class="muted" style="font-size:11px;" data-i18n="meta.pathsHeader">关联目录（按模型独立记忆）</span>
-          <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch">按根目录自动匹配</button>
+      <section class="ui-zone meta-paths-zone">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="meta.pathsHeader" data-i18n-title="meta.pathsHeaderTip" title="按模型分别记住关联目录">关联目录</span>
+          <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch" data-i18n-title="meta.autoMatchTitle" title="从根目录按模型名自动匹配">自动匹配</button>
         </div>
 
-        <label class="field">
-          <span data-i18n="meta.wsLabel">训练工作目录（可选，如 OneTrainer workspace）</span>
+        <label class="field" data-i18n-title="meta.wsLabelTip" title="可选，如 OneTrainer workspace 目录">
+          <span data-i18n="meta.wsLabel">训练目录</span>
           <div class="input-with-btn">
             <input id="metaWorkspaceInput" type="text" placeholder="/path/to/trainer/workspace/my_run" list="metaWorkspaceHistory" />
             <datalist id="metaWorkspaceHistory"></datalist>
@@ -637,8 +669,8 @@
           </div>
           <small id="metaWorkspaceStatus" class="meta-path-status hidden"></small>
         </label>
-        <label class="field">
-          <span data-i18n="meta.dsLabel">训练集目录（可选，含 .txt 标注）</span>
+        <label class="field" data-i18n-title="meta.dsLabelTip" title="可选，含 .txt 标注的训练集目录">
+          <span data-i18n="meta.dsLabel">训练集</span>
           <div class="input-with-btn">
             <input id="metaDatasetInput" type="text" placeholder="/path/to/datasets/train" list="metaDatasetHistory" />
             <datalist id="metaDatasetHistory"></datalist>
@@ -646,8 +678,8 @@
           </div>
           <small id="metaDatasetStatus" class="meta-path-status hidden"></small>
         </label>
-        <label class="field">
-          <span data-i18n="meta.valDsLabel">验证集目录（可选）</span>
+        <label class="field" data-i18n-title="meta.valDsLabelTip" title="可选，验证集目录">
+          <span data-i18n="meta.valDsLabel">验证集</span>
           <div class="input-with-btn">
             <input id="metaValDatasetInput" type="text" placeholder="/path/to/datasets/val" list="metaValDatasetHistory" />
             <datalist id="metaValDatasetHistory"></datalist>
@@ -655,8 +687,8 @@
           </div>
           <small id="metaValDatasetStatus" class="meta-path-status hidden"></small>
         </label>
-        <label class="field">
-          <span data-i18n="meta.samplesLabel">样图目录（可选，默认 &lt;workspace&gt;/samples）</span>
+        <label class="field" data-i18n-title="meta.samplesLabelTip" title="可选，默认读取 <workspace>/samples">
+          <span data-i18n="meta.samplesLabel">样图目录</span>
           <div class="input-with-btn">
             <input id="metaSamplesInput" type="text" placeholder="/path/to/samples" list="metaSamplesHistory" />
             <datalist id="metaSamplesHistory"></datalist>
@@ -664,17 +696,19 @@
           </div>
           <small id="metaSamplesStatus" class="meta-path-status hidden"></small>
         </label>
-        <label class="field">
-          <span data-i18n="meta.extraPromptLabel">额外提示词（可选，让 VLM 生成时着重强调）</span>
-          <textarea id="metaExtraPromptInput" rows="4" placeholder="例如：重点强调材质细节、光影氛围、镜头角度或适用场景..." data-i18n-placeholder="meta.extraPromptPlaceholder"></textarea>
-        </label>
-        <div id="metaActiveCfgHint" class="muted mono meta-active-cfg-hint">—</div>
-      </div>
+      </section>
 
-      <div class="meta-gen-actions">
-        <button id="metaExtractFactsBtn" class="btn btn-ghost" data-i18n="meta.extractOnly">仅提取事实</button>
-        <button id="metaGenerateVlmBtn" class="btn btn-accent" data-i18n="meta.generateVlm">VLM 生成预览</button>
-      </div>
+      <section id="metaExtraPromptZone" class="ui-zone ui-zone-fill meta-prompt-zone">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="meta.extraPromptLabel" data-i18n-title="meta.extraPromptLabelTip" title="可选，让 AI 总结时重点强调">补充提示词</span>
+        </div>
+        <textarea id="metaExtraPromptInput" placeholder="想重点强调什么？如材质、光影、镜头感…" data-i18n-placeholder="meta.extraPromptPlaceholder"></textarea>
+        <div id="metaActiveCfgHint" class="muted mono meta-active-cfg-hint">—</div>
+        <div class="meta-gen-actions">
+          <button id="metaExtractFactsBtn" class="btn btn-ghost" data-i18n="meta.extractOnly" data-i18n-title="meta.extractOnlyTitle" title="只读取目录里的事实信息，不调用 VLM">提取事实</button>
+          <button id="metaGenerateVlmBtn" class="btn btn-accent" data-i18n="meta.generateVlm" data-i18n-title="meta.generateVlmTitle" title="调用 VLM 生成标题、描述和使用提示">VLM 生成</button>
+        </div>
+      </section>
 
       <div id="metaGenStatusBox" class="cur-readonly-box muted" style="font-size:12px;">—</div>
     </aside>
@@ -698,24 +732,24 @@
             </div>
             <small id="batchPresetDesc" class="muted"></small>
           </label>
-          <label class="field">
-            <span data-i18n="batch.trigger">Trigger Word（Python 硬拼接，防漏写）</span>
-            <input id="batchTriggerInput" type="text" placeholder="留空则不插入" data-i18n-placeholder="batch.triggerPlaceholder" />
+          <label class="field" data-i18n-title="batch.triggerTip" title="由 Python 硬拼接在开头，避免漏写">
+            <span data-i18n="batch.trigger">触发词</span>
+            <input id="batchTriggerInput" type="text" placeholder="留空不插入" data-i18n-placeholder="batch.triggerPlaceholder" />
           </label>
           <label class="field">
-            <span data-i18n="batch.triggerMode">Trigger 插入方式</span>
+            <span data-i18n="batch.triggerMode">插入方式</span>
             <select id="batchTriggerMode">
-              <option value="prefix" data-i18n="batch.triggerMode.prefix">前缀硬拼接（trigger, ...）</option>
-              <option value="placeholder" data-i18n="batch.triggerMode.placeholder">占位符模式（无则回退前缀）</option>
-              <option value="none" data-i18n="batch.triggerMode.none">不自动插入</option>
+              <option value="prefix" data-i18n="batch.triggerMode.prefix">前缀拼接</option>
+              <option value="placeholder" data-i18n="batch.triggerMode.placeholder">占位符替换</option>
+              <option value="none" data-i18n="batch.triggerMode.none">不插入</option>
             </select>
           </label>
-          <label class="field" data-batch-only>
-            <span data-i18n="batch.concurrency">并发数（本地单卡建议 1）</span>
+          <label class="field" data-batch-only data-i18n-title="batch.concurrencyTip" title="本地单卡建议设为 1">
+            <span data-i18n="batch.concurrency">并发数</span>
             <input id="batchConcurrency" type="number" min="1" max="16" value="1" />
           </label>
-          <label class="field">
-            <span data-i18n="batch.maxSide">送检图最长边 px（0=原图，原文件永不修改）</span>
+          <label class="field" data-i18n-title="batch.maxSideTip" title="送检缩放最长边，0 = 原图（原文件不会被修改）">
+            <span data-i18n="batch.maxSide">送检最长边 px</span>
             <input id="batchMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
           <label class="field">
@@ -726,45 +760,50 @@
             <span data-i18n="batch.maxTokens">Max Tokens</span>
             <input id="batchMaxTokens" type="number" min="64" max="16384" step="128" value="2048" />
           </label>
-          <label class="field">
-            <span data-i18n="batch.reasoningBudget">思考预算 Think Budget（留空=默认，0=禁用）</span>
+          <label class="field" data-i18n-title="batch.reasoningBudgetTip" title="留空跟随模型默认，填 0 关闭思考">
+            <span data-i18n="batch.reasoningBudget">思考预算</span>
             <input id="batchReasoningBudget" type="number" min="0" max="65536" step="128" placeholder="默认" data-i18n-placeholder="batch.reasoningBudgetPlaceholder" />
           </label>
         </div>
-        <label class="inline-check">
+        <label class="inline-check" data-i18n-title="batch.disableReasoningTip" title="发送 reasoning_effort=none 关闭模型思考">
           <input id="batchDisableReasoningCheck" type="checkbox" />
-          <span data-i18n="batch.disableReasoning">禁用思考模式 (reasoning_effort=none)</span>
+          <span data-i18n="batch.disableReasoning">关闭思考模式</span>
         </label>
-        <label class="inline-check">
+        <label class="inline-check" data-i18n-title="batch.includeZhTip" title="仅用于画廊阅读对照，绝不会写入 .txt 文件">
           <input id="batchIncludeZhCheck" type="checkbox" />
-          <span data-i18n="batch.includeZh">同时生成忠实中文对照翻译（仅用于画廊对照，不写入 .txt）</span>
+          <span data-i18n="batch.includeZh">同时生成中文对照</span>
         </label>
-        <div class="field">
-          <div class="cur-prompt-header">
-            <span data-i18n="batch.extra">额外补充指令（可选）</span>
+        <section id="batchExtraZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="batch.extra" data-i18n-title="batch.extraTip" title="可选，对所有图片附加的额外要求">补充指令</span>
             <div class="cur-saved-bar">
-              <select id="batchSavedExtraSelect" title="选择已保存的额外补充指令标准" data-i18n-title="batch.savedExtraTitle">
-                <option value="" data-i18n="batch.savedExtraEmpty">暂无已保存标准</option>
+              <select id="batchSavedExtraSelect" title="选择已保存的指令模板" data-i18n-title="batch.savedExtraTitle">
+                <option value="" data-i18n="batch.savedExtraEmpty">暂无模板</option>
               </select>
-              <button id="batchSaveExtraBtn" class="btn btn-ghost btn-sm" type="button" title="将当前额外补充指令存为可复用标准（输入同名可覆盖）" data-i18n="batch.saveExtra" data-i18n-title="batch.saveExtraTitle">保存当前</button>
-              <button id="batchOverwriteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="用当前输入内容覆盖所选已保存标准" data-i18n="batch.overwriteExtra" data-i18n-title="batch.overwriteExtraTitle">覆盖保存</button>
-              <button id="batchDeleteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="删除选中的已保存标准" data-i18n="batch.deleteExtra" data-i18n-title="batch.deleteExtraTitle">删除</button>
+              <button id="batchSaveExtraBtn" class="btn btn-ghost btn-sm" type="button" title="另存为模板" data-i18n="batch.saveExtra" data-i18n-title="batch.saveExtraTitle">保存</button>
+              <button id="batchOverwriteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="覆盖所选模板" data-i18n="batch.overwriteExtra" data-i18n-title="batch.overwriteExtraTitle">覆盖</button>
+              <button id="batchDeleteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="删除所选模板" data-i18n="batch.deleteExtra" data-i18n-title="batch.deleteExtraTitle">删</button>
             </div>
           </div>
-          <textarea id="batchExtraInput" rows="6" placeholder="例如：Do not describe hair color or eye color. Focus on clothing and lighting." data-i18n-placeholder="batch.extraPlaceholder"></textarea>
-        </div>
-        <label class="field">
-          <span data-i18n="batch.systemPrompt">System Prompt（默认使用所选预设，可临时微调）</span>
-          <textarea id="batchSystemPrompt" rows="6"></textarea>
-        </label>
+          <textarea id="batchExtraInput" placeholder="如：不要描述发色和瞳色，重点写服装和光线。" data-i18n-placeholder="batch.extraPlaceholder"></textarea>
+        </section>
+        <div class="row-resizer zone-bottom-resizer" data-row-resize="batchExtraZone" data-row-target="batchExtraZone" data-row-dir="top" data-row-min="96" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+        <section id="batchSystemZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="batch.systemPrompt" data-i18n-title="batch.systemPromptTip" title="默认沿用所选预设，可临时微调">System Prompt</span>
+          </div>
+          <textarea id="batchSystemPrompt"></textarea>
+        </section>
+        <div class="row-resizer zone-bottom-resizer" data-row-resize="batchSystemZone" data-row-target="batchSystemZone" data-row-dir="top" data-row-min="96" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
         <div class="row-gap" data-batch-only>
-          <label class="inline-check">
+          <label class="inline-check" data-i18n-title="batch.overwriteTip" title="默认关闭，断点续跑跳过已有标注">
             <input id="batchOverwriteCheck" type="checkbox" />
-            <span data-i18n="batch.overwrite">覆盖已有非空 .txt（默认关闭，断点续跑跳过已标图）</span>
+            <span data-i18n="batch.overwrite">覆盖已有标注</span>
           </label>
           <label class="inline-check">
             <input id="batchOnlyMissingCheck" type="checkbox" />
-            <span data-i18n="batch.onlyMissing">仅运行当前筛选为“未标/异常”的图</span>
+            <span data-i18n="batch.onlyMissing">仅跑未标 / 异常</span>
           </label>
         </div>
       </div>
@@ -866,14 +905,21 @@
                 <span data-i18n="presets.description">简短说明（可选）</span>
                 <input id="pmDescription" type="text" />
               </label>
-              <label class="field">
-                <span data-i18n="presets.systemPrompt">System Prompt</span>
-                <textarea id="pmSystemPrompt" rows="5"></textarea>
-              </label>
-              <label class="field">
-                <span data-i18n="presets.userPrompt">User Prompt（留空使用默认）</span>
-                <textarea id="pmUserPrompt" rows="2"></textarea>
-              </label>
+              <section id="pmSystemZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
+                <div class="ui-zone-head">
+                  <span class="ui-zone-title" data-i18n="presets.systemPrompt">System Prompt</span>
+                </div>
+                <textarea id="pmSystemPrompt"></textarea>
+              </section>
+              <div class="row-resizer zone-bottom-resizer" data-row-resize="pmSystemZone" data-row-target="pmSystemZone" data-row-dir="top" data-row-min="92" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+
+              <section id="pmUserZone" class="ui-zone ui-zone-resizable" style="height: 92px;">
+                <div class="ui-zone-head">
+                  <span class="ui-zone-title" data-i18n="presets.userPrompt" data-i18n-title="presets.userPromptTip" title="留空使用默认指令">User Prompt</span>
+                </div>
+                <textarea id="pmUserPrompt"></textarea>
+              </section>
+              <div class="row-resizer zone-bottom-resizer" data-row-resize="pmUserZone" data-row-target="pmUserZone" data-row-dir="top" data-row-min="68" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
               <div id="pmReadonlyHint" class="muted hidden" style="font-size:11px;" data-i18n="presets.builtinReadonly">内置预设只读；点击「复制为自定义」可基于它创建新预设，或手动保留相同 ID 进行覆盖。</div>
               <div class="row-gap" style="justify-content:flex-end;">
                 <button id="pmDeleteBtn" class="btn btn-danger-outline btn-sm hidden" type="button" data-i18n="presets.delete">删除预设</button>
@@ -900,26 +946,26 @@
       <div class="modal-body">
         <div id="cfgVlmPane" class="subpane">
           <div class="form-grid">
-            <label class="field">
-              <span data-i18n="settings.apiUrl">API URL（OpenAI 兼容，如 Ollama / LM Studio / vLLM）</span>
-              <input id="cfgApiUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
-            </label>
-            <label class="field">
-              <span data-i18n="settings.apiKey">API Key（本地一般填 EMPTY）</span>
-              <input id="cfgApiKey" type="password" autocomplete="off" placeholder="EMPTY" />
-            </label>
-            <label class="field">
-              <span data-i18n="settings.model">模型名（Model ID）</span>
-              <div class="input-with-btn">
-                <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" data-i18n-placeholder="settings.modelPlaceholder" list="modelsDatalist" />
-                <datalist id="modelsDatalist"></datalist>
-                <button id="fetchModelsBtn" class="btn btn-ghost btn-sm" data-i18n="settings.detect">探测</button>
-              </div>
-            </label>
-            <label class="field">
-              <span data-i18n="settings.timeout">超时秒数</span>
-              <input id="cfgTimeout" type="number" min="5" max="600" value="120" />
-            </label>
+          <label class="field" data-i18n-title="settings.apiUrlTip" title="OpenAI 兼容接口，如 Ollama / LM Studio / vLLM">
+            <span data-i18n="settings.apiUrl">API 地址</span>
+            <input id="cfgApiUrl" type="text" placeholder="http://127.0.0.1:11434/v1" />
+          </label>
+          <label class="field" data-i18n-title="settings.apiKeyTip" title="本地服务一般填 EMPTY">
+            <span data-i18n="settings.apiKey">API Key</span>
+            <input id="cfgApiKey" type="password" autocomplete="off" placeholder="EMPTY" />
+          </label>
+          <label class="field">
+            <span data-i18n="settings.model">模型名</span>
+            <div class="input-with-btn">
+              <input id="cfgModel" type="text" placeholder="如 qwen2.5vl:7b" data-i18n-placeholder="settings.modelPlaceholder" list="modelsDatalist" />
+              <datalist id="modelsDatalist"></datalist>
+              <button id="fetchModelsBtn" class="btn btn-ghost btn-sm" data-i18n="settings.detect">探测</button>
+            </div>
+          </label>
+          <label class="field">
+            <span data-i18n="settings.timeout">超时（秒）</span>
+            <input id="cfgTimeout" type="number" min="5" max="600" value="120" />
+          </label>
           </div>
         </div>
       </div>
@@ -945,16 +991,16 @@
         </div>
 
         <div id="metaSetPathsPane" class="subpane">
-          <label class="field">
-            <span data-i18n="meta.wsRootLabel">训练工作根目录（用于自动匹配）</span>
+          <label class="field" data-i18n-title="meta.wsRootLabelTip" title="用于按模型名自动匹配训练目录">
+            <span data-i18n="meta.wsRootLabel">训练根目录</span>
             <div class="input-with-btn">
               <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
               <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
             </div>
             <small id="metaWorkspaceRootStatus" class="meta-path-status hidden"></small>
           </label>
-          <label class="field">
-            <span data-i18n="meta.dsRootLabel">数据集根目录（用于自动匹配）</span>
+          <label class="field" data-i18n-title="meta.dsRootLabelTip" title="用于按模型名自动匹配数据集目录">
+            <span data-i18n="meta.dsRootLabel">数据集根目录</span>
             <div class="input-with-btn">
               <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
               <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
@@ -963,58 +1009,58 @@
           </label>
           <div class="form-grid">
             <label class="field">
-              <span data-i18n="meta.trainerLabel">默认训练器标签</span>
+              <span data-i18n="meta.trainerLabel">默认训练器</span>
               <input id="metaTrainerInput" type="text" placeholder="OneTrainer / kohya_ss / ai-toolkit" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.defWeightLabel">默认推荐权重 (recommended_weight)</span>
+            <label class="field" data-i18n-title="meta.fieldWeightTip" title="recommended_weight">
+              <span data-i18n="meta.defWeightLabel">默认权重</span>
               <input id="metaDefWeightInput" type="text" placeholder="e.g. 0.8" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.defAuthorLabel">默认作者 (modelspec.author)</span>
+            <label class="field" data-i18n-title="meta.defAuthorTip" title="modelspec.author">
+              <span data-i18n="meta.defAuthorLabel">默认作者</span>
               <input id="metaDefAuthorInput" type="text" placeholder="e.g. my_studio" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.defLicenseLabel">默认协议 (modelspec.license)</span>
+            <label class="field" data-i18n-title="meta.defLicenseTip" title="modelspec.license">
+              <span data-i18n="meta.defLicenseLabel">默认协议</span>
               <input id="metaDefLicenseInput" type="text" placeholder="e.g. Apache-2.0" />
             </label>
           </div>
-          <label class="inline-check">
+          <label class="inline-check" data-i18n-title="meta.stripConfigTip" title="移除可能包含本机路径的训练配置字段">
             <input id="metaDefStripConfigCheck" type="checkbox" />
-            <span data-i18n="meta.defStripConfig">打开含内嵌配置的 LoRA 时默认勾选「写入时移除配置」</span>
+            <span data-i18n="meta.defStripConfig">默认勾选移除内嵌配置</span>
           </label>
         </div>
 
         <div id="metaSetSamplePane" class="subpane hidden">
           <div class="form-grid">
-            <label class="field">
-              <span data-i18n="meta.maxCaps">默认抽样标注数 (0=全量)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="meta.maxCaps">抽样标注数</span>
               <input id="metaMaxCapsInput" type="number" min="0" step="5" value="30" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.maxSamples">默认抽样样图数 (0=全量)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="meta.maxSamples">抽样样图数</span>
               <input id="metaMaxSamplesInput" type="number" min="0" step="1" value="3" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.sampleMaxSide">样图送检缩放上限 px (0=原图)</span>
+            <label class="field" data-i18n-title="prep.maxSideTitle" title="填 0 表示不缩放">
+              <span data-i18n="meta.sampleMaxSide">样图最长边 px</span>
               <input id="metaSampleMaxSideInput" type="number" min="0" step="64" value="768" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.captionMaxChars">单条标注截断字符数 (0=不截断)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="meta.captionMaxChars">标注截断字数</span>
               <input id="metaCaptionMaxCharsInput" type="number" min="0" step="50" value="400" />
             </label>
-            <label class="field">
-              <span data-i18n="meta.triggerThreshold">触发词自动识别阈值 (0~1)</span>
+            <label class="field" data-i18n-title="meta.triggerThresholdTip" title="0~1，越高越严格">
+              <span data-i18n="meta.triggerThreshold">触发词识别阈值</span>
               <input id="metaTriggerThresholdInput" type="number" min="0" max="1" step="0.05" value="0.7" />
             </label>
           </div>
           <label class="inline-check">
             <input id="metaIncludeValCapsCheck" type="checkbox" />
-            <span data-i18n="meta.includeValCaps">VLM 生成预览时同时读取验证集 .txt 标注</span>
+            <span data-i18n="meta.includeValCaps">纳入验证集 .txt 标注</span>
           </label>
           <label class="inline-check">
             <input id="metaIncludeValImgsCheck" type="checkbox" />
-            <span data-i18n="meta.includeValImgs">VLM 生成预览时同时附带验证集图片</span>
+            <span data-i18n="meta.includeValImgs">纳入验证集图片</span>
           </label>
         </div>
 
@@ -1025,19 +1071,19 @@
               <select id="metaOutputLangSelect">
                 <option value="en">English</option>
                 <option value="zh-CN" data-i18n="meta.langZh">简体中文</option>
-                <option value="auto" data-i18n="meta.langAuto">自动（跟随额外提示词）</option>
+                <option value="auto" data-i18n="meta.langAuto">跟随提示词</option>
               </select>
             </label>
-            <label class="field">
-              <span data-i18n="meta.titleMaxChars">标题字符上限提示 (0=不限制)</span>
+            <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
+              <span data-i18n="meta.titleMaxChars">标题字数上限</span>
               <input id="metaTitleMaxCharsInput" type="number" min="0" step="10" value="60" />
             </label>
             <label class="field">
-              <span data-i18n="meta.descSentences">能力描述句数提示</span>
+              <span data-i18n="meta.descSentences">描述句数</span>
               <input id="metaDescSentencesInput" type="text" placeholder="2-3" value="2-3" />
             </label>
             <label class="field">
-              <span data-i18n="meta.usageSentences">使用提示句数提示</span>
+              <span data-i18n="meta.usageSentences">提示句数</span>
               <input id="metaUsageSentencesInput" type="text" placeholder="1-2" value="1-2" />
             </label>
             <label class="field">
@@ -1049,17 +1095,18 @@
               <input id="metaMaxTokensInput" type="number" min="64" max="16384" step="128" value="1024" />
             </label>
           </div>
-          <label class="inline-check">
+          <label class="inline-check" data-i18n-title="batch.disableReasoningTip" title="发送 reasoning_effort=none 关闭模型思考">
             <input id="metaDisableReasoningCheck" type="checkbox" />
-            <span data-i18n="curRun.disableReasoning">禁用思考模式 (reasoning_effort=none)</span>
+            <span data-i18n="curRun.disableReasoning">关闭思考模式</span>
           </label>
-          <div class="field">
-            <div class="cur-prompt-header">
-              <span data-i18n="meta.customRulesLabel">自定义 VLM 基础规则 Prompt（留空使用默认）</span>
-              <button id="metaFillDefaultRulesBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.fillDefaultRules">填入默认规则</button>
+          <section id="metaCustomRulesZone" class="ui-zone ui-zone-resizable" style="height: 180px;">
+            <div class="ui-zone-head">
+              <span class="ui-zone-title" data-i18n="meta.customRulesLabel" data-i18n-title="meta.customRulesTip" title="留空使用内置规则，会自动套用上面的语言和句数设置">自定义 VLM 规则</span>
+              <button id="metaFillDefaultRulesBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.fillDefaultRules">填入默认</button>
             </div>
-            <textarea id="metaCustomRulesInput" rows="7" placeholder="留空将使用内置规则（自动应用上方语言与句数设置）..." data-i18n-placeholder="meta.customRulesPlaceholder"></textarea>
-          </div>
+            <textarea id="metaCustomRulesInput" placeholder="留空使用内置规则…" data-i18n-placeholder="meta.customRulesPlaceholder"></textarea>
+          </section>
+          <div class="row-resizer zone-bottom-resizer" data-row-resize="metaCustomRulesZone" data-row-target="metaCustomRulesZone" data-row-dir="top" data-row-min="96" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
         </div>
       </div>
       <div class="modal-footer" style="justify-content:space-between;">
@@ -1081,34 +1128,34 @@
       </div>
       <div class="modal-body">
         <div class="cur-csv-box">
-          <span class="field-label" data-i18n="curRun.csvLabel">本次任务报告 CSV 路径（不同主题用不同 CSV，自动配对独立的 .selection.json）</span>
+          <span class="field-label" data-i18n="curRun.csvLabel" data-i18n-title="curRun.csvLabelTip" title="不同主题用不同 CSV，会自动配对独立的 .selection.json">报告 CSV</span>
           <div class="input-with-btn">
             <input id="curCsvPathInput" type="text" placeholder="datasets/reports/curation_report_my_dataset_1.csv" />
             <button id="curNewCsvBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.newCsv" data-i18n-title="curRun.newCsvTitle" title="自动递增编号新建报告 CSV">新建编号</button>
-            <button id="curLoadCsvBtn" class="btn btn-ghost btn-sm" data-i18n="curRun.loadCsv">仅载入 CSV</button>
+            <button id="curLoadCsvBtn" class="btn btn-ghost btn-sm" data-i18n="curRun.loadCsv">仅载入</button>
           </div>
-          <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel">可选：底表 CSV（跳过底表里已判低清/模糊/裁切的硬伤图，加速新主题重筛）</span>
-          <input id="curBaseCsvPathInput" type="text" placeholder="留空则全部按当前标准检查，如 datasets/reports/base_2048.csv" data-i18n-placeholder="curRun.baseCsvPlaceholder" />
+          <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel" data-i18n-title="curRun.baseCsvLabelTip" title="可选：跳过底表里已判低清、模糊或裁切的硬伤图">底表 CSV（可选）</span>
+          <input id="curBaseCsvPathInput" type="text" placeholder="留空则全部按当前标准检查" data-i18n-placeholder="curRun.baseCsvPlaceholder" />
         </div>
         <div class="form-grid">
           <label class="field">
-            <span data-i18n="curRun.preset">筛选预设（自动持久化）</span>
+            <span data-i18n="curRun.preset">筛选预设</span>
             <select id="curPresetSelect"></select>
           </label>
-          <label class="field">
-            <span data-i18n="curRun.minSide">最小短边 px（低于此值标 low_res 跳过）</span>
+          <label class="field" data-i18n-title="curRun.minSideTip" title="短边低于此值的图片直接标 low_res 跳过">
+            <span data-i18n="curRun.minSide">最小短边 px</span>
             <input id="curMinSide" type="number" min="0" step="32" value="512" />
           </label>
-          <label class="field">
-            <span data-i18n="curRun.maxSide">送检最长边 px（0=原图不缩放）</span>
+          <label class="field" data-i18n-title="batch.maxSideTip" title="送检缩放最长边，0 = 原图（原文件不会被修改）">
+            <span data-i18n="curRun.maxSide">送检最长边 px</span>
             <input id="curMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
-          <label class="field">
-            <span data-i18n="curRun.sharpThreshold">锐度阈值（train_candidates 下限）</span>
+          <label class="field" data-i18n-title="curRun.sharpThresholdTip" title="进入候选桶所需的最低锐度">
+            <span data-i18n="curRun.sharpThreshold">锐度阈值</span>
             <input id="curRunSharpThreshold" type="number" min="0" step="1" value="25" />
           </label>
-          <label class="field">
-            <span data-i18n="curRun.concurrency">并发数（单卡建议 1）</span>
+          <label class="field" data-i18n-title="batch.concurrencyTip" title="本地单卡建议设为 1">
+            <span data-i18n="curRun.concurrency">并发数</span>
             <input id="curConcurrency" type="number" min="1" max="16" value="1" />
           </label>
           <label class="field">
@@ -1117,28 +1164,29 @@
           </label>
         </div>
         <div class="row-gap">
-          <label class="inline-check"><input id="curRunRecursiveCheck" type="checkbox" checked /><span data-i18n="curRun.recursive">递归扫描子目录</span></label>
-          <label class="inline-check"><input id="curDisableReasoningCheck" type="checkbox" /><span data-i18n="curRun.disableReasoning">禁用思考模式 (reasoning_effort=none)</span></label>
-          <label class="inline-check"><input id="curOverwriteCheck" type="checkbox" /><span data-i18n="curRun.overwrite">覆盖已有 CSV 记录（否则断点续跑）</span></label>
+          <label class="inline-check"><input id="curRunRecursiveCheck" type="checkbox" checked /><span data-i18n="curRun.recursive">含子目录</span></label>
+          <label class="inline-check" data-i18n-title="batch.disableReasoningTip" title="发送 reasoning_effort=none 关闭模型思考"><input id="curDisableReasoningCheck" type="checkbox" /><span data-i18n="curRun.disableReasoning">关闭思考模式</span></label>
+          <label class="inline-check" data-i18n-title="curRun.overwriteTip" title="默认关闭，断点续跑跳过已有记录"><input id="curOverwriteCheck" type="checkbox" /><span data-i18n="curRun.overwrite">覆盖已有记录</span></label>
         </div>
-        <div class="field">
-          <div class="cur-prompt-header">
-            <span data-i18n="curRun.extraLabel">主题目标 / 额外筛选标准（自动持久化，刷新不丢失）</span>
+        <section id="curExtraZone" class="ui-zone ui-zone-resizable" style="height: 130px;">
+          <div class="ui-zone-head">
+            <span class="ui-zone-title" data-i18n="curRun.extraLabel" data-i18n-title="curRun.extraLabelTip" title="自动保存，刷新不丢失">筛选标准</span>
             <div class="cur-saved-bar">
-              <select id="curSavedPromptSelect" title="选择已保存的筛选标准模板" data-i18n-title="curRun.savedTemplatesTitle">
-                <option value="" data-i18n="curRun.savedEmpty">暂无已保存标准</option>
+              <select id="curSavedPromptSelect" title="选择已保存的筛选模板" data-i18n-title="curRun.savedTemplatesTitle">
+                <option value="" data-i18n="curRun.savedEmpty">暂无模板</option>
               </select>
-              <button id="curSavePromptBtn" class="btn btn-ghost btn-sm" type="button" title="将当前预设与筛选标准存为可复用模板" data-i18n="curRun.saveCurrent" data-i18n-title="curRun.saveCurrentTitle">保存当前</button>
-              <button id="curOverwritePromptBtn" class="btn btn-ghost btn-sm" type="button" title="用当前预设与筛选标准覆盖所选已保存模板" data-i18n="curRun.overwriteTpl" data-i18n-title="curRun.overwriteTplTitle">覆盖保存</button>
-              <button id="curDeletePromptBtn" class="btn btn-ghost btn-sm" type="button" title="删除选中的已保存模板" data-i18n="curRun.deleteTpl" data-i18n-title="curRun.deleteTplTitle">删除</button>
+              <button id="curSavePromptBtn" class="btn btn-ghost btn-sm" type="button" title="另存为模板" data-i18n="curRun.saveCurrent" data-i18n-title="curRun.saveCurrentTitle">保存</button>
+              <button id="curOverwritePromptBtn" class="btn btn-ghost btn-sm" type="button" title="覆盖所选模板" data-i18n="curRun.overwriteTpl" data-i18n-title="curRun.overwriteTplTitle">覆盖</button>
+              <button id="curDeletePromptBtn" class="btn btn-ghost btn-sm" type="button" title="删除所选模板" data-i18n="curRun.deleteTpl" data-i18n-title="curRun.deleteTplTitle">删</button>
             </div>
           </div>
-          <textarea id="curExtraPrompt" rows="3" placeholder="例如：仅筛选主体特写、自然光线、无重水印；在 note 中写明水印位置与大小。" data-i18n-placeholder="curRun.extraPlaceholder"></textarea>
+          <textarea id="curExtraPrompt" placeholder="如：只要主体特写、自然光、无重水印。" data-i18n-placeholder="curRun.extraPlaceholder"></textarea>
           <div id="curMetaHintRow" class="cur-meta-hint hidden">
             <span id="curMetaHintText" class="muted"></span>
-            <button id="curRestoreMetaBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.restoreMeta">恢复报告标准</button>
+            <button id="curRestoreMetaBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.restoreMeta">恢复标准</button>
           </div>
-        </div>
+        </section>
+        <div class="row-resizer zone-bottom-resizer" data-row-resize="curExtraZone" data-row-target="curExtraZone" data-row-dir="top" data-row-min="96" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
         <div id="curPresetDesc" class="muted" style="font-size:11px;"></div>
       </div>
       <div class="modal-footer">
@@ -1163,47 +1211,47 @@
 
         <div id="expTrainValPane" class="subpane">
           <p id="curExportCountsText" class="muted">Train 0 · Val 0 · Skip 0</p>
-          <label class="field">
-            <span data-i18n="curExp.outDir">导出目录（将自动创建 train/ 与 val/ 子目录，原图永不改动）</span>
+          <label class="field" data-i18n-title="curExp.outDirTip" title="会自动创建 train/ 与 val/ 子目录，原图不会改动">
+            <span data-i18n="curExp.outDir">输出目录</span>
             <input id="curExportDirInput" type="text" placeholder="datasets/final/my_dataset" />
           </label>
           <div class="row-gap">
             <label class="field flex-1">
               <span data-i18n="curExp.copyMode">文件模式</span>
               <select id="curExportCopyMode">
-                <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
-                <option value="hardlink" data-i18n="curExp.modeHardlink">hardlink（硬链接，省空间）</option>
+                <option value="copy" data-i18n="curExp.modeCopy">复制（安全）</option>
+                <option value="hardlink" data-i18n="curExp.modeHardlink">硬链接（省空间）</option>
               </select>
             </label>
             <label class="inline-check" style="margin-top: 18px;">
               <input id="curExportCaptionsCheck" type="checkbox" checked />
-              <span data-i18n="curExp.writeCaptions">同时导出 CSV 初标 .txt</span>
+              <span data-i18n="curExp.writeCaptions">同时导出初标 .txt</span>
             </label>
           </div>
           <div id="curExportResultBox" class="cur-export-result hidden"></div>
           <div class="row-gap" style="justify-content:flex-end;">
-            <button id="curOpenExportedTrainBtn" class="btn btn-ghost hidden" data-i18n="curExp.openTrain">打开 train 目录去打标</button>
-            <button id="confirmCurationExportBtn" class="btn btn-primary" data-i18n="curExp.confirmSplit">确认导出 Train/Val</button>
+            <button id="curOpenExportedTrainBtn" class="btn btn-ghost hidden" data-i18n="curExp.openTrain">去打标</button>
+            <button id="confirmCurationExportBtn" class="btn btn-primary" data-i18n="curExp.confirmSplit">导出 Train/Val</button>
           </div>
         </div>
 
         <div id="expBucketsPane" class="subpane hidden">
-          <p class="muted" style="margin:0;" data-i18n="curExp.bucketsHint">按当前分组桶复制或硬链接到独立子文件夹（例如只导出「水印待审」去批量消水印）。原图保持不动。</p>
-          <label class="field">
-            <span data-i18n="curExp.bucketsOutDir">输出目录（默认 datasets/review/目录名）</span>
+          <p class="muted" style="margin:0;" data-i18n="curExp.bucketsHint">按分组桶导出到独立子文件夹（不改原图）。</p>
+          <label class="field" data-i18n-title="curExp.bucketsOutDirTip" title="默认 datasets/review/目录名">
+            <span data-i18n="curExp.bucketsOutDir">输出目录</span>
             <input id="curBucketsOutDirInput" type="text" placeholder="datasets/review/my_dataset" />
           </label>
           <div class="row-gap">
             <label class="field" style="max-width:260px;">
               <span data-i18n="curExp.copyMode">文件模式</span>
               <select id="curBucketsCopyMode">
-                <option value="copy" data-i18n="curExp.modeCopy">copy（复制，最安全）</option>
-                <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">hardlink（硬链接，不占双倍空间）</option>
+                <option value="copy" data-i18n="curExp.modeCopy">复制（安全）</option>
+                <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">硬链接（省空间）</option>
               </select>
             </label>
-            <label class="inline-check" style="margin-top: 18px;">
+            <label class="inline-check" style="margin-top: 18px;" data-i18n-title="curExp.cleanAllTip" title="清空包括未勾选和旧版分组在内的全部内容">
               <input id="curBucketsCleanAllCheck" type="checkbox" />
-              <span data-i18n="curExp.cleanAll">清空整个输出目录（含未勾选/旧版分组目录）</span>
+              <span data-i18n="curExp.cleanAll">先清空输出目录</span>
             </label>
           </div>
           <div>
