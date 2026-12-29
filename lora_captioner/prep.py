@@ -672,6 +672,106 @@ def apply_sampling_rules(
                         it.status = "keep" if it.rel_path in sel_paths else "sampled_out"
 
 
+def build_base_prep_items(
+    root: Path,
+    image_paths: Sequence[Path],
+    size_getter: Optional[Callable[[Path], Tuple[int, int]]] = None,
+    with_metrics: bool = False,
+) -> List[PrepItem]:
+    """Create lightweight `keep` PrepItems without running SHA-256 or duplicate clustering."""
+    root_resolved = root.resolve()
+    items: List[PrepItem] = []
+    for path in image_paths:
+        rel_path = path.resolve().relative_to(root_resolved).as_posix()
+        parent = os.path.dirname(rel_path)
+        group_dir = parent if parent else "."
+        try:
+            st_size = path.stat().st_size
+        except OSError as exc:
+            items.append(
+                PrepItem(
+                    rel_path=rel_path,
+                    group_dir=group_dir,
+                    size_bytes=0,
+                    status="error",
+                    error=str(exc),
+                )
+            )
+            continue
+
+        if with_metrics:
+            try:
+                info = inspect_image_fast(path)
+                items.append(
+                    PrepItem(
+                        rel_path=rel_path,
+                        group_dir=group_dir,
+                        size_bytes=st_size,
+                        width=int(info["width"]),
+                        height=int(info["height"]),
+                        orientation=str(info["orientation"]),
+                        sharpness=float(info["sharpness"]),
+                        dhash_int=int(info["dhash"]),
+                        dhash_hex=f"{int(info['dhash']):016x}",
+                        dup_kind="unique",
+                        status="keep",
+                    )
+                )
+            except Exception as exc:
+                items.append(
+                    PrepItem(
+                        rel_path=rel_path,
+                        group_dir=group_dir,
+                        size_bytes=st_size,
+                        status="error",
+                        error=str(exc),
+                    )
+                )
+        else:
+            w, h = 0, 0
+            try:
+                if size_getter is not None:
+                    w, h = size_getter(path)
+                else:
+                    with Image.open(path) as im:
+                        w, h = im.size
+            except Exception:
+                w, h = 0, 0
+            orientation = "portrait" if w < h else ("landscape" if w > h else "square")
+            items.append(
+                PrepItem(
+                    rel_path=rel_path,
+                    group_dir=group_dir,
+                    size_bytes=st_size,
+                    width=int(w),
+                    height=int(h),
+                    orientation=orientation,
+                    dup_kind="unique",
+                    status="keep",
+                )
+            )
+    return items
+
+
+def ensure_prep_metrics(root: Path, items: Sequence[PrepItem]) -> None:
+    """Populate dHash and sharpness on demand for items initialized without metrics."""
+    root_resolved = root.resolve()
+    for it in items:
+        if it.error or it.dhash_int is not None:
+            continue
+        try:
+            src = resolve_safe_path(root_resolved, it.rel_path)
+            info = inspect_image_fast(src)
+            it.width = int(info["width"])
+            it.height = int(info["height"])
+            it.orientation = str(info["orientation"])
+            it.sharpness = float(info["sharpness"])
+            it.dhash_int = int(info["dhash"])
+            it.dhash_hex = f"{int(info['dhash']):016x}"
+        except Exception as exc:
+            it.error = str(exc)
+
+
 def build_prep_snapshot(
     root: Path,
     items: Sequence[PrepItem],
@@ -679,6 +779,7 @@ def build_prep_snapshot(
     scan_options: PrepScanOptions,
     sample_options: PrepSampleOptions,
     face_ref_paths: Optional[Sequence[str]] = None,
+    include_face_backend: bool = False,
 ) -> Dict[str, Any]:
     counts: Dict[str, int] = {
         "total": len(items),
@@ -791,7 +892,7 @@ def build_prep_snapshot(
         "scan_options": asdict(scan_options),
         "sample_options": asdict(sample_options),
         "face_ref_paths": list(face_ref_paths or []),
-        "face_backend": probe_face_backend(),
+        "face_backend": probe_face_backend() if include_face_backend else None,
     }
 
 

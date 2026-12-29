@@ -5630,8 +5630,8 @@ function startPrepJobPolling() {
 }
 
 async function applyPrepSampling() {
-  if (!state.prep.scanned) {
-    toast(t("prep.emptySummary"), "err");
+  if (!state.folder) {
+    toast(t("prep.openFolderFirst"), "err");
     return;
   }
   try {
@@ -5674,8 +5674,8 @@ async function sendPrepDecision(relPaths, action) {
 }
 
 async function runPrepExport(overwrite = false) {
-  if (!state.prep.scanned) {
-    toast(t("prep.emptySummary"), "err");
+  if (!state.folder) {
+    toast(t("prep.openFolderFirst"), "err");
     return;
   }
   const outDir = $("prepExportDirInput").value.trim() || state.prep.defaultExportDir;
@@ -5761,8 +5761,14 @@ function renderPrepFacePluginStatus() {
   if (!badge) return;
   if (!fb) {
     badge.className = "prep-plugin-badge muted";
-    badge.textContent = t("prep.faceChecking");
+    badge.textContent = t("prep.faceNotChecked");
+    hint.textContent = t("prep.faceNote");
+    btn.disabled = false;
     if (installRow) installRow.classList.add("hidden");
+    const refs = state.prep.faceRefPaths || [];
+    refInfo.textContent = refs.length
+      ? t("prep.faceRefManualInfo", { n: refs.length })
+      : t("prep.faceRefAutoInfo");
     return;
   }
   if (fb.available) {
@@ -5882,9 +5888,34 @@ function startPrepFaceInstallPolling() {
   }, 1000);
 }
 
+async function checkPrepFaceStatus() {
+  const badge = $("prepFacePluginBadge");
+  if (badge) {
+    badge.className = "prep-plugin-badge muted";
+    badge.textContent = t("prep.faceChecking");
+  }
+  try {
+    const fb = await api("/api/prep/face/status");
+    state.prep.faceBackend = fb;
+    renderPrepFacePluginStatus();
+    return fb;
+  } catch (err) {
+    toast(err.message, "err");
+    renderPrepFacePluginStatus();
+    return null;
+  }
+}
+
 async function startPrepFaceScan() {
-  if (!state.prep.scanned) {
-    toast(t("prep.faceScanFirst"), "err");
+  if (!state.folder) {
+    toast(t("prep.openFolderFirst"), "err");
+    return;
+  }
+  if (!state.prep.faceBackend) {
+    const fb = await checkPrepFaceStatus();
+    if (!fb || !fb.available) return;
+  } else if (!state.prep.faceBackend.available) {
+    renderPrepFacePluginStatus();
     return;
   }
   try {
@@ -6035,6 +6066,13 @@ function wirePrepEvents() {
   $("modePrepBtn").addEventListener("click", () => setMode("prep"));
   initImagePanZoom($("prepSingleView"), $("prepPreviewImg"));
   $("prepRunScanBtn").addEventListener("click", startPrepScan);
+  $("prepFacePluginBadge").addEventListener("click", () => checkPrepFaceStatus());
+  $("prepFacePluginBadge").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      checkPrepFaceStatus();
+    }
+  });
   $("prepRunFaceScanBtn").addEventListener("click", startPrepFaceScan);
   $("prepInstallFaceBtn").addEventListener("click", startPrepFaceInstall);
   $("prepClearFaceRefBtn").addEventListener("click", () => updatePrepFaceReference([], "clear"));

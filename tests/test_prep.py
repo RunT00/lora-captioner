@@ -350,11 +350,30 @@ class PrepApiTests(unittest.TestCase):
             # Opening a new folder updates default export/quarantine paths and hides previous refs
             ds2 = base / "demo_dataset_two"
             _make_patterned_image(ds2 / "01.jpg", (640, 480), variant=2)
+            _make_patterned_image(ds2 / "02.jpg", (480, 640), variant=3)
             routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(ds2), recursive=True))
             snap2 = routes[(("GET",), "/api/prep/state")]()
             self.assertTrue(snap2["default_export_dir"].endswith("demo_dataset_two_prep"))
             self.assertTrue(snap2["default_dupes_dir"].endswith("demo_dataset_two_dupes"))
             self.assertEqual(snap2["face_ref_paths"], [])
+            # Face backend probe must stay lazy on /api/prep/state
+            self.assertIsNone(snap2["face_backend"])
+
+            # Export works independently without running dedupe scan first
+            indep_out = base / "demo_indep_out"
+            indep_exp = routes[(("POST",), "/api/prep/export")](
+                PrepExportBody(output_dir=str(indep_out), mode="copy", naming="group_seq", write_manifest=True)
+            )
+            self.assertEqual(indep_exp["status"], "ok")
+            self.assertEqual(indep_exp["exported_count"], 2)
+            self.assertTrue((indep_out / "prep_manifest.csv").exists())
+
+            # Sampling also works independently without running dedupe scan first
+            indep_sample = routes[(("POST",), "/api/prep/sample")](
+                PrepSampleBody(target_total=1, strategy="fps")
+            )
+            self.assertEqual(indep_sample["counts"]["keep"], 1)
+            self.assertEqual(indep_sample["counts"]["total"], 2)
 
 
 if __name__ == "__main__":

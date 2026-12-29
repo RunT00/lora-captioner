@@ -92,9 +92,11 @@ from ..prep import (
     PrepScanOptions,
     analyze_images,
     apply_sampling_rules,
+    build_base_prep_items,
     build_prep_snapshot,
     check_prep_export_target,
     check_prep_move_target,
+    ensure_prep_metrics,
     export_prep_selection,
     move_prep_duplicates,
     prune_moved_items,
@@ -1633,6 +1635,7 @@ def create_app(
             scan_options=scan_opts,
             sample_options=sample_opts,
             face_ref_paths=ref_paths,
+            include_face_backend=False,
         )
         snap["default_export_dir"] = str(PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep")
         snap["default_dupes_dir"] = str(root.parent / f"{root.name}_dupes")
@@ -1763,12 +1766,29 @@ def create_app(
     @app.post("/api/prep/sample")
     def api_prep_sample(body: PrepSampleBody) -> Dict[str, Any]:
         root = state.require_folder()
+        need_init = False
+        recursive = state.recursive
         with state.lock:
-            if not state.prep_items or state.prep_folder != root:
+            if not state.prep_items or state.prep_folder != root or state.prep_recursive != recursive:
+                need_init = True
+        if need_init:
+            images = scan_images(root, recursive=recursive)
+            if not images:
                 raise HTTPException(
                     status_code=400,
-                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
+                    detail=tr(
+                        "No supported images found in this folder (enable Subfolders if images are nested).",
+                        "当前目录未找到支持的图片（若图片在子目录中，请勾选「子目录」）。",
+                    ),
                 )
+            base_items = build_base_prep_items(root, images, with_metrics=True)
+            with state.lock:
+                state.prep_items = base_items
+                state.prep_folder = root
+                state.prep_recursive = recursive
+        with state.lock:
+            if any(not it.error and it.dhash_int is None for it in state.prep_items):
+                ensure_prep_metrics(root, state.prep_items)
             sample_opts = PrepSampleOptions(
                 target_total=max(0, int(body.target_total or 0)),
                 default_dir_cap=max(0, int(body.default_dir_cap or 0)),
@@ -1835,16 +1855,26 @@ def create_app(
             apply_sampling_rules(state.prep_items, state.prep_sample_options)
         return _prep_snapshot_response(root)
 
+    def _get_or_init_prep_export_items(root: Path) -> List[PrepItem]:
+        recursive = state.recursive
+        with state.lock:
+            if state.prep_items and state.prep_folder == root and state.prep_recursive == recursive:
+                return list(state.prep_items)
+        images = scan_images(root, recursive=recursive)
+        if not images:
+            raise HTTPException(
+                status_code=400,
+                detail=tr(
+                    "No supported images found in this folder (enable Subfolders if images are nested).",
+                    "当前目录未找到支持的图片（若图片在子目录中，请勾选「子目录」）。",
+                ),
+            )
+        return build_base_prep_items(root, images, size_getter=state.size_cache.get_or_read, with_metrics=False)
+
     @app.post("/api/prep/export")
     def api_prep_export(body: PrepExportBody) -> Dict[str, Any]:
         root = state.require_folder()
-        with state.lock:
-            if not state.prep_items or state.prep_folder != root:
-                raise HTTPException(
-                    status_code=400,
-                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
-                )
-            items_snapshot = list(state.prep_items)
+        items_snapshot = _get_or_init_prep_export_items(root)
         out_dir = (body.output_dir or "").strip() or str(
             PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep"
         )
@@ -1882,12 +1912,7 @@ def create_app(
                         "当前正在移动重复图，请等待完成后再导出。",
                     ),
                 )
-            if not state.prep_items or state.prep_folder != root:
-                raise HTTPException(
-                    status_code=400,
-                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
-                )
-            items_snapshot = list(state.prep_items)
+        items_snapshot = _get_or_init_prep_export_items(root)
 
         out_dir = (body.output_dir or "").strip() or str(
             PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep"
@@ -2174,11 +2199,24 @@ def create_app(
                         "当前已有扫脸筛选任务正在运行。",
                     ),
                 )
-            if not state.prep_items or state.prep_folder != root:
+            need_init = not state.prep_items or state.prep_folder != root or state.prep_recursive != state.recursive
+            recursive = state.recursive
+        if need_init:
+            images = scan_images(root, recursive=recursive)
+            if not images:
                 raise HTTPException(
                     status_code=400,
-                    detail=tr("Please run the dedupe scan first.", "请先执行一次去重扫描。"),
+                    detail=tr(
+                        "No supported images found in this folder (enable Subfolders if images are nested).",
+                        "当前目录未找到支持的图片（若图片在子目录中，请勾选「子目录」）。",
+                    ),
                 )
+            base_items = build_base_prep_items(root, images, size_getter=state.size_cache.get_or_read, with_metrics=False)
+            with state.lock:
+                state.prep_items = base_items
+                state.prep_folder = root
+                state.prep_recursive = recursive
+        with state.lock:
             # Scan non-error items (skip non-primary duplicates to save time unless already unique)
             targets = [
                 it.rel_path
