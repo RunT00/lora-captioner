@@ -831,12 +831,12 @@ def _copy_or_link(src: Path, dst: Path, mode: str) -> None:
     shutil.copy2(src, dst)
 
 
-def export_prep_selection(
+def check_prep_export_target(
     root: Path,
     items: Sequence[PrepItem],
     options: PrepExportOptions,
-) -> Dict[str, Any]:
-    """Export all `keep` items to a separate output directory without touching source images."""
+) -> Tuple[Path, List[PrepItem], Optional[Dict[str, Any]]]:
+    """Validate export destination and return (out_dir, kept_items, optional_conflict_response)."""
     raw_out = (options.output_dir or "").strip().strip('"')
     if not raw_out:
         raise ValueError(tr("Output directory is required.", "请填写导出目录。"))
@@ -869,21 +869,41 @@ def export_prep_selection(
     if out_dir.exists():
         existing = list(out_dir.iterdir())
         if existing and not options.overwrite:
-            return {
-                "status": "conflict",
-                "output_dir": str(out_dir),
-                "existing_count": len(existing),
-                "message": tr(
-                    f"Output directory is not empty ({len(existing)} entries). Confirm overwrite to continue.",
-                    f"导出目录非空（已有 {len(existing)} 项），请确认覆盖后继续。",
-                ),
-            }
-        if existing and options.overwrite:
-            for entry in existing:
-                if entry.is_dir():
-                    shutil.rmtree(entry)
-                else:
-                    entry.unlink()
+            return (
+                out_dir,
+                kept,
+                {
+                    "status": "conflict",
+                    "output_dir": str(out_dir),
+                    "existing_count": len(existing),
+                    "message": tr(
+                        f"Output directory is not empty ({len(existing)} entries). Confirm overwrite to continue.",
+                        f"导出目录非空（已有 {len(existing)} 项），请确认覆盖后继续。",
+                    ),
+                },
+            )
+    return out_dir, kept, None
+
+
+def export_prep_selection(
+    root: Path,
+    items: Sequence[PrepItem],
+    options: PrepExportOptions,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, int, str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Export all `keep` items to a separate output directory without touching source images."""
+    root_resolved = root.expanduser().resolve()
+    out_dir, kept, conflict = check_prep_export_target(root_resolved, items, options)
+    if conflict is not None:
+        return conflict
+
+    if out_dir.exists() and options.overwrite:
+        for entry in list(out_dir.iterdir()):
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
 
     out_dir.mkdir(parents=True, exist_ok=True)
     mode = options.mode if options.mode in ("resize", "copy", "hardlink") else "resize"
@@ -899,10 +919,18 @@ def export_prep_selection(
     manifest_rows: List[Dict[str, Any]] = []
     total_bytes = 0
     exported_count = 0
+    ordered_kept = sorted(kept, key=lambda x: (x.group_dir, x.rel_path))
+    total_count = len(ordered_kept)
+    cancelled = False
 
-    for it in sorted(kept, key=lambda x: (x.group_dir, x.rel_path)):
+    for idx, it in enumerate(ordered_kept, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         src = resolve_safe_path(root_resolved, it.rel_path)
         if not src.exists():
+            if progress_cb is not None:
+                progress_cb(idx, total_count, it.rel_path, "skipped")
             continue
         if naming == "preserve":
             dst_rel = Path(it.rel_path)
@@ -956,9 +984,11 @@ def export_prep_selection(
                 "est_angle": it.face_est_angle,
             }
         )
+        if progress_cb is not None:
+            progress_cb(idx, total_count, it.rel_path, "done")
 
     manifest_path = ""
-    if options.write_manifest:
+    if options.write_manifest and manifest_rows:
         m_path = out_dir / "prep_manifest.csv"
         tmp_m = m_path.with_name(".prep_manifest.csv.tmp")
         fields = [
@@ -989,7 +1019,8 @@ def export_prep_selection(
         manifest_path = str(m_path)
 
     return {
-        "status": "ok",
+        "status": "cancelled" if cancelled else "ok",
+        "cancelled": cancelled,
         "output_dir": str(out_dir),
         "exported_count": exported_count,
         "total_bytes": total_bytes,
@@ -1032,12 +1063,12 @@ def _load_dedupe_script():
         return mod
 
 
-def move_prep_duplicates(
+def check_prep_move_target(
     root: Path,
     items: Sequence[PrepItem],
     options: PrepMoveDupesOptions,
-) -> Dict[str, Any]:
-    """Move detected duplicate originals into a quarantine directory using scripts/dedupe_images.py helpers."""
+) -> Tuple[Path, List[PrepItem]]:
+    """Validate quarantine destination and return (move_to, matching_duplicate_items)."""
     raw_dest = (options.move_to or "").strip().strip('"')
     if not raw_dest:
         raise ValueError(tr("Quarantine folder path is required.", "请填写重复样本隔离目录。"))
@@ -1066,6 +1097,19 @@ def move_prep_duplicates(
                 "当前没有符合条件的重复样本可移动。",
             )
         )
+    return move_to, dupes
+
+
+def move_prep_duplicates(
+    root: Path,
+    items: Sequence[PrepItem],
+    options: PrepMoveDupesOptions,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, int, str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Move detected duplicate originals into a quarantine directory using scripts/dedupe_images.py helpers."""
+    root_resolved = root.expanduser().resolve()
+    move_to, dupes = check_prep_move_target(root_resolved, items, options)
 
     dedupe_mod = _load_dedupe_script()
     primaries: Dict[str, PrepItem] = {
@@ -1079,11 +1123,18 @@ def move_prep_duplicates(
     near_count = 0
     sidecar_count = 0
     skipped_count = 0
+    total_count = len(dupes)
+    cancelled = False
 
-    for it in dupes:
+    for idx, it in enumerate(dupes, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         src = resolve_safe_path(root_resolved, it.rel_path)
         if not src.exists():
             skipped_count += 1
+            if progress_cb is not None:
+                progress_cb(idx, total_count, it.rel_path, "skipped")
             continue
         dst, sidecar_moved = dedupe_mod.move_duplicate_file(
             src=src,
@@ -1118,6 +1169,8 @@ def move_prep_duplicates(
                 "kept_file": keeper.rel_path if keeper else "",
             }
         )
+        if progress_cb is not None:
+            progress_cb(idx, total_count, it.rel_path, "done")
 
     report_path = ""
     if options.write_report and report_rows:
@@ -1126,7 +1179,8 @@ def move_prep_duplicates(
         report_path = str(r_path)
 
     return {
-        "status": "ok",
+        "status": "cancelled" if cancelled else "ok",
+        "cancelled": cancelled,
         "move_to": str(move_to),
         "moved_count": len(moved_rels),
         "exact_count": exact_count,

@@ -58,6 +58,7 @@
 
   <section id="jobBanner" class="job-banner hidden">
     <div class="job-info">
+      <span id="jobKindLabel" class="job-kind-label hidden"></span>
       <span id="jobStatusBadge" class="badge" data-i18n="job.status.running">运行中</span>
       <span id="jobProgressText">0 / 0</span>
       <span id="jobStatsText" class="muted"></span>
@@ -113,6 +114,10 @@
           <button id="prepFaceRefBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.faceSetRef">设为参考脸</button>
           <button id="prepPromoteBtn" class="btn btn-primary btn-sm hidden" data-i18n="prep.promote">设为主副本</button>
           <button id="prepClearBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.clearOverride">恢复自动</button>
+          <button id="prepBackClusterBtn" class="btn btn-ghost btn-sm hidden" title="返回当前聚类的并排对比视图" data-i18n="prep.backToCluster" data-i18n-title="prep.backToClusterTitle">返回聚类</button>
+          <button id="prepPrevBtn" class="btn btn-ghost btn-sm hidden" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
+          <span id="prepNavIndex" class="muted mono prep-nav-index hidden"></span>
+          <button id="prepNextBtn" class="btn btn-ghost btn-sm hidden" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
         </div>
       </div>
 

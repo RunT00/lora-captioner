@@ -174,6 +174,8 @@ textarea {
   line-height: 1.4;
   color: var(--muted);
   flex-shrink: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .ui-zone textarea {
   flex: 1 1 0;
@@ -340,6 +342,16 @@ textarea {
   overflow: hidden;
 }
 .job-info > :not(#jobCurrentFile) { flex-shrink: 0; }
+.job-kind-label {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+}
 #jobCurrentFile {
   min-width: 0;
   overflow: hidden;
@@ -868,17 +880,21 @@ body.row-resizing * {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .qc-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: pointer; }
 .qc-item:hover { border-color: var(--primary); }
-.diff-before { color: #fca5a5; font-size: 12px; margin-top: 4px; }
-.diff-after { color: #86efac; font-size: 12px; margin-top: 2px; }
+.diff-before { color: #fca5a5; font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; word-break: break-word; }
+.diff-after { color: #86efac; font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; word-break: break-word; }
 
 /* Toasts */
 .toast-container {
   position: fixed;
   right: 16px;
   bottom: 16px;
+  max-width: calc(100vw - 32px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -890,7 +906,9 @@ body.row-resizing * {
   background: var(--panel-2);
   border: 1px solid var(--border);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  word-break: break-word;
   animation: lc-toast-in 0.2s var(--ease-out);
 }
 .toast.is-leaving { animation: lc-toast-out 0.18s var(--ease-out) forwards; }
@@ -1059,7 +1077,7 @@ body.row-resizing * {
   gap: 2px;
 }
 .meta-kv .k { font-size: 10px; color: var(--muted); }
-.meta-kv .v { font-size: 12px; font-weight: 600; }
+.meta-kv .v { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
 .meta-kv .v.bad { color: #fca5a5; }
 .meta-kv .v.good { color: #86efac; }
 .meta-kv .v.warn { color: #fcd34d; }
@@ -1074,6 +1092,8 @@ body.row-resizing * {
   line-height: 1.5;
   overflow-y: auto;
   white-space: pre-line;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .cur-note-zone {
   height: 108px;
@@ -1126,6 +1146,10 @@ body.row-resizing * {
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-line;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .cur-bucket-checklist {
   display: grid;
@@ -1256,6 +1280,8 @@ body.row-resizing * {
   border-radius: 6px;
   background: var(--panel);
   font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .meta-kv-details {
   border: 1px solid var(--border);
@@ -1325,6 +1351,8 @@ body.row-resizing * {
   font-size: 11px;
   line-height: 1.4;
   padding: 4px 2px 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prep-groups-details {
   border-bottom: 1px solid var(--border);
@@ -1435,6 +1463,25 @@ body.row-resizing * {
 .prep-cluster-sub {
   font-size: 11px;
   color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.prep-viewer .viewer-toolbar {
+  height: auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.prep-viewer .viewer-nav {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prep-nav-index {
+  font-size: 11px;
+  min-width: 34px;
+  text-align: center;
+  white-space: nowrap;
 }
 .prep-stage-body {
   flex: 1;
@@ -1500,6 +1547,9 @@ body.row-resizing * {
   flex-direction: column;
   gap: 4px;
   font-size: 11px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prep-member-name {
   font-weight: 600;
@@ -1574,6 +1624,8 @@ body.row-resizing * {
   margin: 0;
   font-size: 11px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prep-jump-row {
   display: grid;

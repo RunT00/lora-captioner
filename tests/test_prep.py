@@ -296,6 +296,66 @@ class PrepApiTests(unittest.TestCase):
             self.assertGreaterEqual(mv["moved_count"], 1)
             self.assertTrue((dupes_out / "dedupe_move_report.csv").exists())
 
+            # Async export job endpoints + progress reporting + conflict guard
+            async_out = base / "demo_async_out"
+            exp_job = routes[(("POST",), "/api/prep/export/start")](
+                PrepExportBody(output_dir=str(async_out), mode="resize", max_side=512, write_manifest=True)
+            )
+            self.assertIn(exp_job["status"], ("running", "done"))
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                ej = routes[(("GET",), "/api/prep/export/job")]()
+                if ej["job"] and ej["job"]["status"] != "running":
+                    self.assertEqual(ej["job"]["status"], "done")
+                    self.assertEqual(ej["job"]["completed"], ej["job"]["total"])
+                    self.assertEqual(ej["result"]["status"], "ok")
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("async prep export did not finish in time")
+            self.assertTrue((async_out / "prep_manifest.csv").exists())
+            conflict = routes[(("POST",), "/api/prep/export/start")](
+                PrepExportBody(output_dir=str(async_out), overwrite=False)
+            )
+            self.assertEqual(conflict["status"], "conflict")
+
+            # Async move-dupes job endpoints + default folder isolation when switching dataset
+            extra_dup2 = ds / "d" / "02_dup_async.jpg"
+            extra_dup2.parent.mkdir(parents=True, exist_ok=True)
+            extra_dup2.write_bytes(p3.read_bytes())
+            routes[(("POST",), "/api/prep/scan")](PrepScanBody(exact_only=True))
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                jr = routes[(("GET",), "/api/prep/job")]()["job"]
+                if jr and jr["status"] != "running":
+                    break
+                time.sleep(0.05)
+            async_dupes = base / "demo_dupes_async"
+            mv_job = routes[(("POST",), "/api/prep/move-dupes/start")](
+                PrepMoveDupesBody(move_to=str(async_dupes), exact_only=True, include_sidecar=True)
+            )
+            self.assertIn(mv_job["status"], ("running", "done"))
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                mj = routes[(("GET",), "/api/prep/move-dupes/job")]()
+                if mj["job"] and mj["job"]["status"] != "running":
+                    self.assertEqual(mj["job"]["status"], "done")
+                    self.assertGreaterEqual(mj["result"]["moved_count"], 1)
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("async prep move-dupes did not finish in time")
+            self.assertTrue((async_dupes / "dedupe_move_report.csv").exists())
+
+            # Opening a new folder updates default export/quarantine paths and hides previous refs
+            ds2 = base / "demo_dataset_two"
+            _make_patterned_image(ds2 / "01.jpg", (640, 480), variant=2)
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(ds2), recursive=True))
+            snap2 = routes[(("GET",), "/api/prep/state")]()
+            self.assertTrue(snap2["default_export_dir"].endswith("demo_dataset_two_prep"))
+            self.assertTrue(snap2["default_dupes_dir"].endswith("demo_dataset_two_dupes"))
+            self.assertEqual(snap2["face_ref_paths"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

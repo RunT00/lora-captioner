@@ -93,6 +93,8 @@ from ..prep import (
     analyze_images,
     apply_sampling_rules,
     build_prep_snapshot,
+    check_prep_export_target,
+    check_prep_move_target,
     export_prep_selection,
     move_prep_duplicates,
     prune_moved_items,
@@ -401,6 +403,10 @@ class WorkspaceState:
         self.prep_sample_options: PrepSampleOptions = PrepSampleOptions()
         self.prep_face_job: Optional[JobState] = None
         self.prep_face_install_job: Optional[JobState] = None
+        self.prep_export_job: Optional[JobState] = None
+        self.prep_export_result: Optional[Dict[str, Any]] = None
+        self.prep_move_job: Optional[JobState] = None
+        self.prep_move_result: Optional[Dict[str, Any]] = None
         self.prep_face_ref_paths: List[str] = []
         if initial_folder:
             p = Path(initial_folder).expanduser().resolve()
@@ -1017,6 +1023,8 @@ def create_app(
             "curation_job": state.curation_job.to_dict() if state.curation_job else None,
             "prep_job": state.prep_job.to_dict() if state.prep_job else None,
             "prep_face_job": state.prep_face_job.to_dict() if state.prep_face_job else None,
+            "prep_export_job": state.prep_export_job.to_dict() if state.prep_export_job else None,
+            "prep_move_job": state.prep_move_job.to_dict() if state.prep_move_job else None,
             "meta_default_rules": lora_meta.DEFAULT_VLM_RULES,
         }
 
@@ -1610,10 +1618,14 @@ def create_app(
             items = list(state.prep_items) if same else []
             scan_opts = state.prep_scan_options
             sample_opts = state.prep_sample_options
-            ref_paths = list(state.prep_face_ref_paths)
+            ref_paths = list(state.prep_face_ref_paths) if same else []
             job_dict = state.prep_job.to_dict() if state.prep_job else None
             face_job_dict = state.prep_face_job.to_dict() if state.prep_face_job else None
             face_install_dict = state.prep_face_install_job.to_dict() if state.prep_face_install_job else None
+            export_job_dict = state.prep_export_job.to_dict() if state.prep_export_job else None
+            export_res_dict = dict(state.prep_export_result) if same and state.prep_export_result else None
+            move_job_dict = state.prep_move_job.to_dict() if state.prep_move_job else None
+            move_res_dict = dict(state.prep_move_result) if same and state.prep_move_result else None
         snap = build_prep_snapshot(
             root=root,
             items=items,
@@ -1627,6 +1639,10 @@ def create_app(
         snap["job"] = job_dict
         snap["face_job"] = face_job_dict
         snap["face_install_job"] = face_install_dict
+        snap["export_job"] = export_job_dict
+        snap["export_result"] = export_res_dict
+        snap["move_job"] = move_job_dict
+        snap["move_result"] = move_res_dict
         return snap
 
     @app.get("/api/prep/state")
@@ -1846,6 +1862,115 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/prep/export/start")
+    def api_prep_export_start(body: PrepExportBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if state.prep_export_job and state.prep_export_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "An export job is already running. Wait for it to finish or stop it first.",
+                        "当前已有导出任务正在运行，请先等待完成或停止。",
+                    ),
+                )
+            if state.prep_move_job and state.prep_move_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "Cannot export while moving duplicates. Wait for the move job to finish first.",
+                        "当前正在移动重复图，请等待完成后再导出。",
+                    ),
+                )
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run a dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            items_snapshot = list(state.prep_items)
+
+        out_dir = (body.output_dir or "").strip() or str(
+            PROJECT_ROOT / "datasets" / "raw" / f"{root.name}_prep"
+        )
+        opts = PrepExportOptions(
+            output_dir=out_dir,
+            mode=body.mode,
+            max_side=body.max_side,
+            jpeg_quality=body.jpeg_quality,
+            naming=body.naming,
+            write_manifest=body.write_manifest,
+            overwrite=body.overwrite,
+        )
+        try:
+            _, kept_items, conflict = check_prep_export_target(root, items_snapshot, opts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if conflict is not None:
+            return conflict
+
+        with state.lock:
+            job = JobState(
+                job_id=uuid.uuid4().hex[:12],
+                folder=str(root),
+                total=len(kept_items),
+            )
+            state.prep_export_job = job
+            state.prep_export_result = None
+
+        def _worker() -> None:
+            def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
+                with state.lock:
+                    job.completed = max(job.completed, done_n)
+                    job.total = total_n
+                    job.current = rel_path
+                    if status == "done":
+                        job.done += 1
+                    elif status == "failed":
+                        job.failed += 1
+                        job.last_error = rel_path
+                    elif status == "skipped":
+                        job.skipped += 1
+
+            try:
+                res = export_prep_selection(
+                    root,
+                    items_snapshot,
+                    opts,
+                    cancel_event=job.cancel_event,
+                    progress_cb=_progress,
+                )
+                with state.lock:
+                    state.prep_export_result = res
+                    job.status = "cancelled" if (res.get("cancelled") or job.cancel_event.is_set()) else "done"
+                    job.finished_at = time.time()
+            except Exception as exc:
+                with state.lock:
+                    job.status = "error"
+                    job.last_error = str(exc)
+                    job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/prep/export/job")
+    def api_prep_export_job() -> Dict[str, Any]:
+        with state.lock:
+            return {
+                "job": state.prep_export_job.to_dict() if state.prep_export_job else None,
+                "result": dict(state.prep_export_result) if state.prep_export_result else None,
+            }
+
+    @app.post("/api/prep/export/cancel")
+    def api_prep_export_cancel() -> Dict[str, Any]:
+        with state.lock:
+            if not state.prep_export_job or state.prep_export_job.status != "running":
+                return {
+                    "ok": False,
+                    "message": tr("No export job is currently running.", "当前没有运行中的导出任务。"),
+                }
+            state.prep_export_job.cancel_event.set()
+            return {"ok": True}
+
     @app.post("/api/prep/move-dupes")
     def api_prep_move_dupes(body: PrepMoveDupesBody) -> Dict[str, Any]:
         root = state.require_folder()
@@ -1876,6 +2001,111 @@ def create_app(
                 apply_sampling_rules(state.prep_items, state.prep_sample_options)
         snap = _prep_snapshot_response(root)
         return {**result, "snapshot": snap}
+
+    @app.post("/api/prep/move-dupes/start")
+    def api_prep_move_dupes_start(body: PrepMoveDupesBody) -> Dict[str, Any]:
+        root = state.require_folder()
+        with state.lock:
+            if state.prep_move_job and state.prep_move_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "A move-duplicates job is already running. Wait for it to finish or stop it first.",
+                        "当前已有移动重复图任务正在运行，请先等待完成或停止。",
+                    ),
+                )
+            if state.prep_export_job and state.prep_export_job.status == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=tr(
+                        "Cannot move duplicates while exporting. Wait for the export job to finish first.",
+                        "当前正在导出副本，请等待完成后再移动重复图。",
+                    ),
+                )
+            if not state.prep_items or state.prep_folder != root:
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr("Please run the dedupe scan first.", "请先执行一次去重扫描。"),
+                )
+            items_snapshot = list(state.prep_items)
+
+        dest = (body.move_to or "").strip() or str(root.parent / f"{root.name}_dupes")
+        opts = PrepMoveDupesOptions(
+            move_to=dest,
+            exact_only=bool(body.exact_only),
+            include_sidecar=bool(body.include_sidecar),
+            write_report=bool(body.write_report),
+        )
+        try:
+            _, dupes = check_prep_move_target(root, items_snapshot, opts)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with state.lock:
+            job = JobState(
+                job_id=uuid.uuid4().hex[:12],
+                folder=str(root),
+                total=len(dupes),
+            )
+            state.prep_move_job = job
+            state.prep_move_result = None
+
+        def _worker() -> None:
+            def _progress(done_n: int, total_n: int, rel_path: str, status: str) -> None:
+                with state.lock:
+                    job.completed = max(job.completed, done_n)
+                    job.total = total_n
+                    job.current = rel_path
+                    if status == "done":
+                        job.done += 1
+                    elif status == "failed":
+                        job.failed += 1
+                        job.last_error = rel_path
+                    elif status == "skipped":
+                        job.skipped += 1
+
+            try:
+                result = move_prep_duplicates(
+                    root,
+                    items_snapshot,
+                    opts,
+                    cancel_event=job.cancel_event,
+                    progress_cb=_progress,
+                )
+                with state.lock:
+                    if state.prep_folder == root and result.get("moved_rel_paths"):
+                        state.prep_items = prune_moved_items(state.prep_items, result["moved_rel_paths"])
+                        apply_sampling_rules(state.prep_items, state.prep_sample_options)
+                    state.prep_move_result = result
+                    job.status = "cancelled" if (result.get("cancelled") or job.cancel_event.is_set()) else "done"
+                    job.finished_at = time.time()
+            except Exception as exc:
+                with state.lock:
+                    job.status = "error"
+                    job.last_error = str(exc)
+                    job.finished_at = time.time()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return job.to_dict()
+
+    @app.get("/api/prep/move-dupes/job")
+    def api_prep_move_dupes_job() -> Dict[str, Any]:
+        with state.lock:
+            return {
+                "job": state.prep_move_job.to_dict() if state.prep_move_job else None,
+                "result": dict(state.prep_move_result) if state.prep_move_result else None,
+            }
+
+    @app.post("/api/prep/move-dupes/cancel")
+    def api_prep_move_dupes_cancel() -> Dict[str, Any]:
+        with state.lock:
+            if not state.prep_move_job or state.prep_move_job.status != "running":
+                return {
+                    "ok": False,
+                    "message": tr("No move-duplicates job is currently running.", "当前没有运行中的移动重复图任务。"),
+                }
+            state.prep_move_job.cancel_event.set()
+            return {"ok": True}
 
     @app.get("/api/prep/face/status")
     def api_prep_face_status(model_name: str = Query(default=DEFAULT_FACE_MODEL)) -> Dict[str, Any]:
