@@ -758,7 +758,7 @@
             <input id="batchMaxSide" type="number" min="0" step="64" value="1024" />
           </label>
           <label class="field">
-            <span data-i18n="batch.temperature">Temperature</span>
+            <span data-i18n="batch.temperature">温度</span>
             <input id="batchTemperature" type="number" min="0" max="2" step="0.05" value="0.2" />
           </label>
           <label class="field">
@@ -796,7 +796,7 @@
 
         <section id="batchSystemZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
           <div class="ui-zone-head">
-            <span class="ui-zone-title" data-i18n="batch.systemPrompt" data-i18n-title="batch.systemPromptTip" title="默认沿用所选预设，可临时微调">System Prompt</span>
+            <span class="ui-zone-title" data-i18n="batch.systemPrompt" data-i18n-title="batch.systemPromptTip" title="默认沿用所选预设，可临时微调">系统提示词</span>
           </div>
           <textarea id="batchSystemPrompt"></textarea>
         </section>
@@ -912,7 +912,7 @@
               </label>
               <section id="pmSystemZone" class="ui-zone ui-zone-resizable" style="height: 150px;">
                 <div class="ui-zone-head">
-                  <span class="ui-zone-title" data-i18n="presets.systemPrompt">System Prompt</span>
+                  <span class="ui-zone-title" data-i18n="presets.systemPrompt">系统提示词</span>
                 </div>
                 <textarea id="pmSystemPrompt"></textarea>
               </section>
@@ -920,7 +920,7 @@
 
               <section id="pmUserZone" class="ui-zone ui-zone-resizable" style="height: 92px;">
                 <div class="ui-zone-head">
-                  <span class="ui-zone-title" data-i18n="presets.userPrompt" data-i18n-title="presets.userPromptTip" title="留空使用默认指令">User Prompt</span>
+                  <span class="ui-zone-title" data-i18n="presets.userPrompt" data-i18n-title="presets.userPromptTip" title="留空使用默认指令">用户提示词</span>
                 </div>
                 <textarea id="pmUserPrompt"></textarea>
               </section>
@@ -1092,7 +1092,7 @@
               <input id="metaUsageSentencesInput" type="text" placeholder="1-2" value="1-2" />
             </label>
             <label class="field">
-              <span data-i18n="batch.temperature">Temperature</span>
+              <span data-i18n="batch.temperature">温度</span>
               <input id="metaTemperatureInput" type="number" min="0" max="2" step="0.05" value="0.2" />
             </label>
             <label class="field">
@@ -1195,7 +1195,7 @@
         <div id="curPresetDesc" class="muted" style="font-size:11px;"></div>
         <details id="curPromptPreviewDetails" class="cur-prompt-preview">
           <summary data-i18n="curRun.promptPreview">查看实际发送的提示词（只读）</summary>
-          <pre id="curPromptPreviewText" class="cur-readonly-box cur-prompt-preview-box mono"></pre>
+          <pre id="curPromptPreviewText" class="cur-readonly-box cur-prompt-preview-box"></pre>
         </details>
       </div>
       <div class="modal-footer">

@@ -75,7 +75,7 @@ body {
 
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace; font-size: 12px; }
 
 /* Buttons & Inputs */
 button {
@@ -1128,6 +1128,7 @@ body.row-resizing * {
 .cur-prompt-preview-box {
   margin: 6px 0 0;
   max-height: 180px;
+  font-family: inherit;
   font-size: 11px;
   white-space: pre-wrap;
 }
@@ -1421,7 +1422,7 @@ body.row-resizing * {
 .prep-group-meta {
   color: var(--muted);
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
   font-size: 10px;
 }
 .prep-group-quota {
