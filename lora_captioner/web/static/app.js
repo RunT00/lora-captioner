@@ -2701,6 +2701,22 @@ async function persistCurationPrefs() {
   }
 }
 
+const CURATION_PROMPT_SUFFIX =
+  " Keep 'note' and 'match_reason' concise (under 20 words each). " +
+  "In 'caption', concisely and objectively describe shot framing, camera angle, " +
+  "subject appearance, clothing, lighting, and background in 1-2 short sentences (under 60 words).";
+
+function updateCurPromptPreview() {
+  const el = $("curPromptPreviewText");
+  if (!el) return;
+  const presets = state.curation.presets || [];
+  const presetId = $("curPresetSelect") ? $("curPresetSelect").value : "action_pose";
+  const preset = presets.find((x) => x.id === presetId) || presets[0];
+  const base = preset && preset.prompt ? `${preset.prompt}${CURATION_PROMPT_SUFFIX}` : "";
+  const extra = ($("curExtraPrompt") ? $("curExtraPrompt").value : "").trim();
+  el.textContent = extra ? `${base}\n\nAdditional target criteria:\n${extra}` : base;
+}
+
 function populateCurationPresetSelect() {
   const sel = $("curPresetSelect");
   const prev = sel.value;
@@ -2716,6 +2732,7 @@ function populateCurationPresetSelect() {
   if (presets.some((p) => p.id === savedId)) sel.value = savedId;
   const cur = presets.find((p) => p.id === sel.value);
   $("curPresetDesc").textContent = cur ? i18n.curationPresetDesc(cur) : "";
+  updateCurPromptPreview();
 }
 
 function getSavedPrompts() {
@@ -3037,11 +3054,13 @@ function wireCurationEvents() {
     $("curPresetDesc").textContent = p ? i18n.curationPresetDesc(p) : "";
     renderSavedPromptsSelect();
     updateCurMetaHint();
+    updateCurPromptPreview();
     persistCurationPrefs();
   });
   $("curExtraPrompt").addEventListener("input", () => {
     updateCurPromptButtons();
     updateCurMetaHint();
+    updateCurPromptPreview();
   });
   $("curExtraPrompt").addEventListener("change", persistCurationPrefs);
   $("curSavedPromptSelect").addEventListener("change", () => {
@@ -3058,6 +3077,7 @@ function wireCurationEvents() {
         }
         $("curExtraPrompt").value = found.extra_prompt;
         updateCurMetaHint();
+        updateCurPromptPreview();
         persistCurationPrefs();
       }
     }
@@ -3068,6 +3088,7 @@ function wireCurationEvents() {
   $("curDeletePromptBtn").addEventListener("click", deleteSelectedPromptTemplate);
   $("curRestoreMetaBtn").addEventListener("click", () => {
     if (applyMetaToForm(state.curation.meta)) {
+      updateCurPromptPreview();
       persistCurationPrefs();
       toast(t("toast.curMetaRestored"));
     }
@@ -3201,6 +3222,7 @@ function wireCurationEvents() {
     }
     renderSavedPromptsSelect();
     updateCurMetaHint();
+    updateCurPromptPreview();
     openModal("curationRunModal");
   });
   $("curNewCsvBtn").addEventListener("click", () => {

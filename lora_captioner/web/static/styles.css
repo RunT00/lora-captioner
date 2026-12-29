@@ -1113,6 +1113,24 @@ body.row-resizing * {
   gap: 8px;
   flex-wrap: wrap;
 }
+.cur-prompt-preview {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--panel);
+}
+.cur-prompt-preview summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+}
+.cur-prompt-preview-box {
+  margin: 6px 0 0;
+  max-height: 180px;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
 .cur-saved-bar {
   display: inline-flex;
   align-items: center;
