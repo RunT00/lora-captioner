@@ -10,10 +10,10 @@ import sys
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -271,6 +271,7 @@ class JobState:
     finished_at: Optional[float] = None
     recent_updates: List[Dict[str, Any]] = field(default_factory=list)
     item_statuses: Dict[str, str] = field(default_factory=dict)
+    manually_recaptioned: set = field(default_factory=set)
     cancel_event: threading.Event = field(default_factory=threading.Event)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -291,6 +292,22 @@ class JobState:
             "recent_updates": self.recent_updates[-40:],
             "item_statuses": dict(self.item_statuses),
         }
+
+
+@dataclass
+class RecaptionTask:
+    task_id: str
+    folder: str
+    rel_path: str
+    feedback: str = ""
+    status: str = "queued"  # queued | running | done | error | cancelled
+    queued_at: float = field(default_factory=time.time)
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+    error: str = ""
+    result: Optional[Dict[str, Any]] = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    runner: Optional[Callable[[threading.Event], Tuple[Optional[Dict[str, Any]], str]]] = None
 
 
 class _ImageSizeCache:
@@ -390,6 +407,14 @@ class WorkspaceState:
         self.recursive: bool = False
         self.trigger_word: str = ""
         self.lock = threading.Lock()
+        self.recaption_cond = threading.Condition(self.lock)
+        self.recaption_queue: "deque[RecaptionTask]" = deque()
+        self.recaption_active: Optional[RecaptionTask] = None
+        self.recaption_tasks_by_id: Dict[str, RecaptionTask] = {}
+        self.recaption_worker_running: bool = False
+        self.recaption_batch_active: bool = False
+        self.recaption_batch_workers: int = 1
+        self.recaption_batch_current: str = ""
         self.size_cache = _ImageSizeCache()
         self.thumb_cache = _ThumbnailCache()
         self.job: Optional[JobState] = None
@@ -492,6 +517,10 @@ class RecaptionOneBody(BaseModel):
     include_zh_translation: bool = False
     revision_feedback: str = ""
     current_caption: str = ""
+
+
+class CancelRecaptionBody(BaseModel):
+    task_id: str
 
 
 class BulkEditBody(BaseModel):
@@ -1363,8 +1392,7 @@ def create_app(
             "decision_cleaned": decision_cleaned,
         }
 
-    @app.post("/api/caption/one")
-    def api_caption_one(body: RecaptionOneBody) -> Dict[str, Any]:
+    def _prepare_recaption(body: RecaptionOneBody) -> Tuple[Path, Path, CaptionOptions, AppConfig, str, str]:
         root = state.require_folder()
         try:
             target = resolve_safe_path(root, body.rel_path)
@@ -1407,24 +1435,260 @@ def create_app(
         if body.max_tokens is not None:
             cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
         cfg_snapshot = AppConfig.from_dict(cfg_dict)
+        return root, target, opts, cfg_snapshot, sys_p, usr_p
 
-        res = caption_single_image(root, target, cfg_snapshot, opts, sys_p, usr_p)
+    def _run_recaption_core(
+        root: Path,
+        target: Path,
+        opts: CaptionOptions,
+        cfg_snapshot: AppConfig,
+        sys_p: str,
+        usr_p: str,
+        trigger_word: str,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], str, str]:
+        res = caption_single_image(root, target, cfg_snapshot, opts, sys_p, usr_p, cancel_event=cancel_event)
+        if res.status == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
+            return None, "cancelled", ""
         if res.status == "error":
             with state.lock:
                 if state.job and Path(state.job.folder).resolve() == root:
                     state.job.item_statuses[res.rel_path] = "error"
-            raise HTTPException(status_code=502, detail=res.error)
+            return None, "error", res.error
         trans_map, trans_fallback = _update_caption_translation(
             state, root, res.rel_path, res.zh_translation, res.caption, tombstone_if_fallback=True
         )
         with state.lock:
             if state.job and Path(state.job.folder).resolve() == root:
                 state.job.item_statuses[res.rel_path] = "done"
+                if state.job.status == "running":
+                    state.job.manually_recaptioned.add(res.rel_path)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
-        return {
+        payload = {
             "result": res.to_dict(),
-            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback),
+            "item": _build_item_payload(root, target, trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback),
         }
+        return payload, "done", ""
+
+    def _serialize_recaption_task_locked(task: RecaptionTask, now: float) -> Dict[str, Any]:
+        queue_list = list(state.recaption_queue)
+        queue_position = 0
+        ahead_count = 0
+        blocking_item = ""
+        waiting_for_batch = False
+        if task.status == "queued":
+            try:
+                idx = queue_list.index(task)
+            except ValueError:
+                idx = 0
+            queue_position = idx + 1
+            if state.recaption_active is not None:
+                blocking_item = state.recaption_active.rel_path
+            elif state.recaption_batch_active and state.recaption_batch_workers == 1 and state.recaption_batch_current:
+                waiting_for_batch = True
+                blocking_item = state.recaption_batch_current
+            ahead_count = idx + (1 if blocking_item else 0)
+        wait_sec = round(max(0.0, (task.started_at or task.finished_at or now) - task.queued_at), 1)
+        elapsed_sec = (
+            round(max(0.0, (task.finished_at or now) - task.started_at), 1)
+            if task.started_at is not None
+            else 0.0
+        )
+        return {
+            "task_id": task.task_id,
+            "folder": task.folder,
+            "rel_path": task.rel_path,
+            "feedback": task.feedback,
+            "status": task.status,
+            "queue_position": queue_position,
+            "ahead_count": ahead_count,
+            "blocking_item": blocking_item,
+            "waiting_for_batch": waiting_for_batch,
+            "wait_sec": wait_sec,
+            "elapsed_sec": elapsed_sec,
+            "error": task.error,
+            "result": task.result if task.status == "done" else None,
+        }
+
+    def _prune_recaption_history_locked() -> None:
+        finished = [
+            t
+            for t in state.recaption_tasks_by_id.values()
+            if t.status in ("done", "error", "cancelled")
+        ]
+        if len(finished) <= 80:
+            return
+        finished.sort(key=lambda t: t.finished_at or t.queued_at)
+        for old in finished[: len(finished) - 80]:
+            state.recaption_tasks_by_id.pop(old.task_id, None)
+
+    def _execute_recaption_task(task: RecaptionTask) -> None:
+        try:
+            assert task.runner is not None
+            payload, final_status, err_msg = task.runner(task.cancel_event)
+        except Exception as exc:
+            payload, final_status, err_msg = None, "error", str(exc)
+        with state.lock:
+            task.status = final_status
+            task.error = err_msg
+            task.result = payload
+            task.finished_at = time.time()
+            if state.recaption_active is task:
+                state.recaption_active = None
+            _prune_recaption_history_locked()
+            state.recaption_cond.notify_all()
+
+    def _drain_recaption_queue_inline() -> None:
+        """Called by single-worker batch loop to preemptively run queued single-image tasks."""
+        while True:
+            with state.lock:
+                while state.recaption_active is not None:
+                    state.recaption_cond.wait(timeout=0.2)
+                task: Optional[RecaptionTask] = None
+                while state.recaption_queue:
+                    cand = state.recaption_queue.popleft()
+                    if cand.cancel_event.is_set() or cand.status == "cancelled":
+                        cand.status = "cancelled"
+                        cand.finished_at = cand.finished_at or time.time()
+                        continue
+                    task = cand
+                    task.status = "running"
+                    task.started_at = time.time()
+                    state.recaption_active = task
+                    break
+                if task is None:
+                    return
+            _execute_recaption_task(task)
+
+    def _ensure_recaption_worker() -> None:
+        with state.lock:
+            if state.recaption_worker_running:
+                return
+            if state.recaption_batch_active and state.recaption_batch_workers == 1:
+                return
+            if not state.recaption_queue:
+                return
+            state.recaption_worker_running = True
+
+        def _standalone_worker() -> None:
+            try:
+                while True:
+                    with state.lock:
+                        if state.recaption_batch_active and state.recaption_batch_workers == 1:
+                            return
+                        task: Optional[RecaptionTask] = None
+                        while state.recaption_queue:
+                            cand = state.recaption_queue.popleft()
+                            if cand.cancel_event.is_set() or cand.status == "cancelled":
+                                cand.status = "cancelled"
+                                cand.finished_at = cand.finished_at or time.time()
+                                continue
+                            task = cand
+                            task.status = "running"
+                            task.started_at = time.time()
+                            state.recaption_active = task
+                            break
+                        if task is None:
+                            return
+                    _execute_recaption_task(task)
+            finally:
+                with state.lock:
+                    state.recaption_worker_running = False
+                    state.recaption_cond.notify_all()
+
+        threading.Thread(target=_standalone_worker, daemon=True).start()
+
+    @app.post("/api/caption/one")
+    def api_caption_one(body: RecaptionOneBody) -> Dict[str, Any]:
+        root, target, opts, cfg_snapshot, sys_p, usr_p = _prepare_recaption(body)
+        payload, status, err_msg = _run_recaption_core(
+            root, target, opts, cfg_snapshot, sys_p, usr_p, body.trigger_word
+        )
+        if status == "error":
+            raise HTTPException(status_code=502, detail=err_msg)
+        assert payload is not None
+        return payload
+
+    @app.post("/api/caption/one/enqueue")
+    def api_caption_one_enqueue(body: RecaptionOneBody) -> Dict[str, Any]:
+        root, target, opts, cfg_snapshot, sys_p, usr_p = _prepare_recaption(body)
+        rel_path = target.relative_to(root).as_posix()
+        root_str = str(root)
+        with state.lock:
+            now = time.time()
+            # Return existing queued/running task for the same image so double clicks don't duplicate work.
+            if state.recaption_active and state.recaption_active.folder == root_str and state.recaption_active.rel_path == rel_path:
+                return {
+                    "already_queued": True,
+                    "task": _serialize_recaption_task_locked(state.recaption_active, now),
+                }
+            for existing in state.recaption_queue:
+                if existing.folder == root_str and existing.rel_path == rel_path:
+                    return {
+                        "already_queued": True,
+                        "task": _serialize_recaption_task_locked(existing, now),
+                    }
+
+            def _wrapped_runner(ev: threading.Event) -> Tuple[Optional[Dict[str, Any]], str, str]:
+                return _run_recaption_core(
+                    root, target, opts, cfg_snapshot, sys_p, usr_p, body.trigger_word, cancel_event=ev
+                )
+
+            task = RecaptionTask(
+                task_id=uuid.uuid4().hex[:12],
+                folder=root_str,
+                rel_path=rel_path,
+                feedback=opts.revision_feedback,
+                status="queued",
+                runner=_wrapped_runner,
+            )
+            state.recaption_queue.append(task)
+            state.recaption_tasks_by_id[task.task_id] = task
+            serialized = _serialize_recaption_task_locked(task, now)
+
+        _ensure_recaption_worker()
+        return {"already_queued": False, "task": serialized}
+
+    @app.get("/api/caption/recaption/queue")
+    def api_recaption_queue() -> Dict[str, Any]:
+        with state.lock:
+            now = time.time()
+            active_folder = str(state.folder) if state.folder else ""
+            tasks = [
+                _serialize_recaption_task_locked(t, now)
+                for t in state.recaption_tasks_by_id.values()
+                if not active_folder or t.folder == active_folder
+            ]
+            # Sort active/queued first in queue order, then recent finished.
+            order = {"running": 0, "queued": 1, "error": 2, "cancelled": 3, "done": 4}
+            tasks.sort(key=lambda x: (order.get(x["status"], 9), x["queue_position"]))
+            return {
+                "tasks": tasks,
+                "batch_running": bool(state.recaption_batch_active),
+                "batch_workers": int(state.recaption_batch_workers),
+                "batch_current": state.recaption_batch_current,
+            }
+
+    @app.post("/api/caption/recaption/cancel")
+    def api_recaption_cancel(body: CancelRecaptionBody) -> Dict[str, Any]:
+        tid = (body.task_id or "").strip()
+        with state.lock:
+            task = state.recaption_tasks_by_id.get(tid)
+            if not task:
+                return {"ok": False, "message": tr("Task not found.", "未找到对应重打任务。")}
+            if task.status in ("done", "error", "cancelled"):
+                return {"ok": False, "message": tr("Task already finished.", "任务已结束。")}
+            task.cancel_event.set()
+            if task.status == "queued":
+                try:
+                    state.recaption_queue.remove(task)
+                except ValueError:
+                    pass
+                task.status = "cancelled"
+                task.finished_at = time.time()
+                _prune_recaption_history_locked()
+            state.recaption_cond.notify_all()
+            return {"ok": True, "task": _serialize_recaption_task_locked(task, time.time())}
 
     @app.post("/api/jobs/start")
     def api_start_job(body: StartJobBody) -> Dict[str, Any]:
@@ -1506,11 +1770,32 @@ def create_app(
             cfg_dict["max_tokens"] = max(64, min(16384, int(body.max_tokens)))
         cfg_snapshot = AppConfig.from_dict(cfg_dict)
 
+        workers = max(1, min(16, int(opts.concurrency or cfg_snapshot.concurrency or 1)))
+        with state.lock:
+            state.recaption_batch_active = True
+            state.recaption_batch_workers = workers
+            state.recaption_batch_current = ""
+
         def _worker() -> None:
+            def _before_item(img_path: Path) -> bool:
+                rel_path = img_path.relative_to(root).as_posix()
+                if workers == 1:
+                    with state.lock:
+                        state.recaption_batch_current = ""
+                    _drain_recaption_queue_inline()
+                with state.lock:
+                    if rel_path in job.manually_recaptioned:
+                        return False
+                    if workers == 1:
+                        state.recaption_batch_current = rel_path
+                return True
+
             def _progress(res: ItemResult, done_n: int, total_n: int) -> None:
                 if res.status == "done":
                     _update_caption_translation(state, root, res.rel_path, res.zh_translation, res.caption)
                 with state.lock:
+                    if workers == 1 and state.recaption_batch_current == res.rel_path:
+                        state.recaption_batch_current = ""
                     job.completed = max(job.completed, done_n)
                     job.total = total_n
                     if res.status != "cancelled":
@@ -1524,7 +1809,10 @@ def create_app(
                         job.last_error = f"{res.rel_path}: {res.error}"
                     elif res.status == "cancelled":
                         job.cancelled += 1
-                    job.item_statuses[res.rel_path] = res.status
+                    if res.status == "skipped" and res.rel_path in job.manually_recaptioned:
+                        job.item_statuses[res.rel_path] = "done"
+                    else:
+                        job.item_statuses[res.rel_path] = res.status
                     job.recent_updates.append(
                         {
                             "rel_path": res.rel_path,
@@ -1542,6 +1830,7 @@ def create_app(
                     cancel_event=job.cancel_event,
                     images=images,
                     presets_path=state.presets_path,
+                    before_item_cb=_before_item,
                 )
                 with state.lock:
                     job.status = "cancelled" if job.cancel_event.is_set() else "done"
@@ -1551,6 +1840,12 @@ def create_app(
                     job.status = "error"
                     job.last_error = str(exc)
                     job.finished_at = time.time()
+            finally:
+                with state.lock:
+                    state.recaption_batch_active = False
+                    state.recaption_batch_current = ""
+                    state.recaption_cond.notify_all()
+                _ensure_recaption_worker()
 
         threading.Thread(target=_worker, daemon=True).start()
         return job.to_dict()
@@ -1558,7 +1853,11 @@ def create_app(
     @app.get("/api/jobs/current")
     def api_current_job() -> Dict[str, Any]:
         with state.lock:
-            return {"job": state.job.to_dict() if state.job else None}
+            return {
+                "job": state.job.to_dict() if state.job else None,
+                "recaption_queue_len": len(state.recaption_queue),
+                "recaption_batch_current": state.recaption_batch_current,
+            }
 
     @app.post("/api/jobs/cancel")
     def api_cancel_job() -> Dict[str, Any]:

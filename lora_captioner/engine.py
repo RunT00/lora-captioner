@@ -290,6 +290,7 @@ def run_batch(
     cancel_event: Optional[threading.Event] = None,
     images: Optional[Sequence[Path]] = None,
     presets_path: Optional[Path] = None,
+    before_item_cb: Optional[Callable[[Path], bool]] = None,
 ) -> BatchSummary:
     """Run stateless per-image captioning over a folder (with optional concurrency and cancel)."""
     t_start = time.monotonic()
@@ -336,25 +337,26 @@ def run_batch(
                 rel = img_path.relative_to(root).as_posix()
                 _record(ItemResult(rel_path=rel, status="cancelled"))
                 continue
+            if before_item_cb is not None and not before_item_cb(img_path):
+                rel = img_path.relative_to(root).as_posix()
+                _record(ItemResult(rel_path=rel, status="skipped", elapsed_sec=0.0))
+                continue
             res = caption_single_image(
                 root, img_path, cfg, options, system_prompt, user_prompt, cancel_event
             )
             _record(res)
     else:
+        def _run_one(img_path: Path) -> ItemResult:
+            if cancel_event and cancel_event.is_set():
+                return ItemResult(rel_path=img_path.relative_to(root).as_posix(), status="cancelled")
+            if before_item_cb is not None and not before_item_cb(img_path):
+                return ItemResult(rel_path=img_path.relative_to(root).as_posix(), status="skipped", elapsed_sec=0.0)
+            return caption_single_image(
+                root, img_path, cfg, options, system_prompt, user_prompt, cancel_event
+            )
+
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            future_map = {
-                pool.submit(
-                    caption_single_image,
-                    root,
-                    img_path,
-                    cfg,
-                    options,
-                    system_prompt,
-                    user_prompt,
-                    cancel_event,
-                ): img_path
-                for img_path in target_images
-            }
+            future_map = {pool.submit(_run_one, img_path): img_path for img_path in target_images}
             for fut in as_completed(future_map):
                 _record(fut.result())
 

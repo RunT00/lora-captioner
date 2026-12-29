@@ -2117,6 +2117,101 @@ class CoreTests(unittest.TestCase):
             )
             self.assertEqual(res["item"]["zh_translation"], "一名穿着深蓝色夹克的女子站在窗边。")
 
+    def test_priority_recaption_queue_preempts_batch_and_skips_duplicate(self) -> None:
+        import threading
+        import time
+        from unittest.mock import patch
+        from lora_captioner.web.app import (
+            CancelRecaptionBody,
+            ConfigUpdateBody,
+            OpenFolderBody,
+            RecaptionOneBody,
+            StartJobBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            for name in ("01.png", "02.png", "03.png", "04.png"):
+                _make_sample_image(root / name, size=(256, 256))
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/config")](ConfigUpdateBody(model="demo-vlm", concurrency=1))
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root), recursive=False))
+
+            started_01 = threading.Event()
+            release_01 = threading.Event()
+            call_order: list[str] = []
+
+            def _fake_caption_single(r, image_path, cfg, opts, sys_p, usr_p, cancel_event=None):
+                from lora_captioner.engine import ItemResult
+
+                rel = image_path.relative_to(r).as_posix()
+                is_recap = bool(opts.revision_feedback)
+                label = f"{'recap' if is_recap else 'batch'}:{rel}"
+                call_order.append(label)
+                if rel == "01.png" and not is_recap:
+                    started_01.set()
+                    release_01.wait(timeout=5.0)
+                text = f"caption from {label}"
+                image_path.with_suffix(".txt").write_text(text, encoding="utf-8")
+                return ItemResult(rel_path=rel, status="done", caption=text, elapsed_sec=0.01)
+
+            with patch("lora_captioner.web.app.caption_single_image", side_effect=_fake_caption_single), patch(
+                "lora_captioner.engine.caption_single_image", side_effect=_fake_caption_single
+            ):
+                routes[(("POST",), "/api/jobs/start")](StartJobBody(concurrency=1, overwrite=True))
+                self.assertTrue(started_01.wait(timeout=5.0))
+
+                # Enqueue 03.png (should preempt before 02.png) and 04.png (then cancel 04.png)
+                enq3 = routes[(("POST",), "/api/caption/one/enqueue")](
+                    RecaptionOneBody(rel_path="03.png", revision_feedback="fix pose")
+                )
+                self.assertFalse(enq3["already_queued"])
+                self.assertEqual(enq3["task"]["status"], "queued")
+                self.assertEqual(enq3["task"]["queue_position"], 1)
+                self.assertTrue(enq3["task"]["waiting_for_batch"])
+                self.assertEqual(enq3["task"]["blocking_item"], "01.png")
+
+                # Double-enqueue returns existing task idempotently
+                dup = routes[(("POST",), "/api/caption/one/enqueue")](
+                    RecaptionOneBody(rel_path="03.png", revision_feedback="fix pose")
+                )
+                self.assertTrue(dup["already_queued"])
+                self.assertEqual(dup["task"]["task_id"], enq3["task"]["task_id"])
+
+                enq4 = routes[(("POST",), "/api/caption/one/enqueue")](
+                    RecaptionOneBody(rel_path="04.png", revision_feedback="fix lighting")
+                )
+                self.assertEqual(enq4["task"]["queue_position"], 2)
+                cancelled = routes[(("POST",), "/api/caption/recaption/cancel")](
+                    CancelRecaptionBody(task_id=enq4["task"]["task_id"])
+                )
+                self.assertTrue(cancelled["ok"])
+                self.assertEqual(cancelled["task"]["status"], "cancelled")
+
+                release_01.set()
+                deadline = time.time() + 10.0
+                while time.time() < deadline:
+                    job = routes[(("GET",), "/api/jobs/current")]()["job"]
+                    if job and job["status"] != "running":
+                        self.assertEqual(job["status"], "done")
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("batch job did not finish in time")
+
+                # 03.png ran immediately after 01.png and before 02.png, and batch skipped overwriting 03.png
+                self.assertEqual(call_order, ["batch:01.png", "recap:03.png", "batch:02.png", "batch:04.png"])
+                self.assertEqual((root / "03.txt").read_text(encoding="utf-8"), "caption from recap:03.png")
+                final_job = routes[(("GET",), "/api/jobs/current")]()["job"]
+                self.assertEqual(final_job["item_statuses"]["03.png"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

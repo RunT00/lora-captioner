@@ -15,6 +15,10 @@ const state = {
   dirty: false,
   zhCollapsed: false,
   feedbackByPath: {},
+  recaptionTasks: {},
+  recaptionTasksFolder: "",
+  recaptionHandledIds: new Set(),
+  recaptionPollTimer: null,
   folderLoadSeq: 0,
   folderFetchAbort: null,
   jobTimer: null,
@@ -559,6 +563,53 @@ function syncRunFilterUI(runStatuses) {
   });
 }
 
+function getActiveRecaptionTask(relPath) {
+  if (!relPath || !state.folder) return null;
+  if (state.recaptionTasksFolder && normalizeFolderCmp(state.recaptionTasksFolder) !== normalizeFolderCmp(state.folder)) {
+    return null;
+  }
+  const task = state.recaptionTasks[relPath];
+  if (!task || (task.status !== "queued" && task.status !== "running")) return null;
+  return task;
+}
+
+function formatRecaptionStatusText(task) {
+  if (!task) return "";
+  if (task.status === "running") {
+    return t("recaption.runningStatus", { sec: (task.elapsed_sec ?? 0).toFixed(1) });
+  }
+  if (task.status === "queued") {
+    const pos = task.queue_position || 1;
+    const sec = (task.wait_sec ?? 0).toFixed(1);
+    if (task.waiting_for_batch && task.blocking_item) {
+      const name = task.blocking_item.split("/").pop();
+      return t("recaption.queuedForBatch", { pos, name, sec });
+    }
+    if ((task.ahead_count || 0) > 0) {
+      return t("recaption.queuedBehind", { pos, ahead: task.ahead_count, sec });
+    }
+    return t("recaption.queuedNext", { pos, sec });
+  }
+  return "";
+}
+
+function applyRecaptionThumbBadge(media, task) {
+  let badge = media.querySelector(".recap-thumb-badge");
+  if (task && (task.status === "queued" || task.status === "running")) {
+    if (!badge) {
+      badge = document.createElement("span");
+      media.appendChild(badge);
+    }
+    badge.className = `recap-thumb-badge ${task.status}`;
+    badge.textContent = task.status === "queued"
+      ? t("recaption.badgeQueued", { pos: task.queue_position || 1 })
+      : t("recaption.badgeRunning");
+    badge.title = formatRecaptionStatusText(task);
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
 function applyRunThumbBadge(media, runStatus) {
   let badge = media.querySelector(".run-thumb-badge");
   if (runStatus === "done" || runStatus === "error") {
@@ -632,7 +683,10 @@ function renderThumbGrid(options = {}) {
       const card = existingCards[i];
       card.classList.toggle("active", item.rel_path === state.selectedPath);
       const media = card.querySelector(".thumb-media");
-      if (media) applyRunThumbBadge(media, runStatuses ? runStatuses[item.rel_path] : "");
+      if (media) {
+        applyRunThumbBadge(media, runStatuses ? runStatuses[item.rel_path] : "");
+        applyRecaptionThumbBadge(media, getActiveRecaptionTask(item.rel_path));
+      }
       const dot = card.querySelector(".status-dot");
       if (dot) {
         dot.className = `status-dot ${item.status}`;
@@ -661,6 +715,7 @@ function renderThumbGrid(options = {}) {
     img.alt = item.name;
     media.appendChild(img);
     applyRunThumbBadge(media, runStatuses ? runStatuses[item.rel_path] : "");
+    applyRecaptionThumbBadge(media, getActiveRecaptionTask(item.rel_path));
 
     const footer = document.createElement("div");
     footer.className = "thumb-footer";
@@ -1267,6 +1322,11 @@ async function openFolder(folderPath, options = {}) {
     } else {
       state.prep.loaded = false;
     }
+    if (switchedFolder) {
+      state.recaptionTasks = {};
+      state.recaptionTasksFolder = data.folder;
+      void syncRecaptionQueueOnce({ silentFinished: true });
+    }
   } catch (err) {
     if (seq === state.folderLoadSeq && !silent) toast(err.message, "err");
   } finally {
@@ -1367,11 +1427,35 @@ function stepImage(delta) {
 function syncRecaptionFeedbackUI() {
   const inp = $("recaptionFeedbackInput");
   const btn = $("recaptionOneBtn");
-  if (!btn || btn.disabled) return;
+  const bar = $("recaptionStatusBar");
+  const barText = $("recaptionStatusText");
+  const cancelBtn = $("recaptionCancelBtn");
+  if (!btn) return;
+  const activeTask = getActiveRecaptionTask(state.selectedPath);
+  if (activeTask) {
+    btn.disabled = true;
+    btn.classList.remove("btn-accent");
+    btn.classList.add("btn-ghost");
+    btn.textContent = activeTask.status === "queued"
+      ? t("editor.recaptionQueued", { pos: activeTask.queue_position || 1 })
+      : t("editor.recaptionRunning");
+    if (bar && barText) {
+      bar.classList.remove("hidden", "is-queued", "is-running");
+      bar.classList.add(activeTask.status === "queued" ? "is-queued" : "is-running");
+      barText.textContent = formatRecaptionStatusText(activeTask);
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    return;
+  }
+  btn.disabled = !getSelectedItem();
   const hasFeedback = Boolean(inp && inp.value.trim());
   btn.textContent = t(hasFeedback ? "editor.recaptionWithFeedback" : "editor.recaptionOne");
   btn.classList.toggle("btn-accent", hasFeedback);
   btn.classList.toggle("btn-ghost", !hasFeedback);
+  if (bar) {
+    bar.classList.add("hidden");
+    bar.classList.remove("is-queued", "is-running");
+  }
 }
 
 function restoreRecaptionFeedback(relPath) {
@@ -1381,15 +1465,114 @@ function restoreRecaptionFeedback(relPath) {
   syncRecaptionFeedbackUI();
 }
 
+async function applyRecaptionQueueSnapshot(tasks, options = {}) {
+  const { silentFinished = false } = options;
+  const folderKey = normalizeFolderCmp(state.folder || "");
+  if (!folderKey) return;
+  const nextActive = {};
+  let hasActive = false;
+  let dirtyGrid = false;
+  const prevKeys = Object.keys(state.recaptionTasks);
+  const runStatuses = getActiveCaptionRunStatuses();
+
+  (Array.isArray(tasks) ? tasks : []).forEach((task) => {
+    if (normalizeFolderCmp(task.folder) !== folderKey) return;
+    if (task.status === "queued" || task.status === "running") {
+      hasActive = true;
+      nextActive[task.rel_path] = task;
+      dirtyGrid = true;
+      return;
+    }
+    if (state.recaptionHandledIds.has(task.task_id)) return;
+    state.recaptionHandledIds.add(task.task_id);
+    dirtyGrid = true;
+    if (silentFinished) return;
+    const baseName = (task.rel_path || "").split("/").pop();
+    if (task.status === "done" && task.result && task.result.item) {
+      replaceItemInState(task.result.item);
+      if (task.feedback && (state.feedbackByPath[task.rel_path] || "").trim() === task.feedback.trim()) {
+        delete state.feedbackByPath[task.rel_path];
+        if (state.selectedPath === task.rel_path && $("recaptionFeedbackInput")) {
+          $("recaptionFeedbackInput").value = "";
+        }
+      }
+      if (runStatuses) runStatuses[task.rel_path] = "done";
+      const elapsed = task.result.result && task.result.result.elapsed_sec != null
+        ? task.result.result.elapsed_sec
+        : task.elapsed_sec;
+      toast(t(task.feedback ? "toast.revised" : "toast.recaptioned", { name: baseName, sec: elapsed }));
+    } else if (task.status === "error") {
+      if (runStatuses) runStatuses[task.rel_path] = "error";
+      toast(task.error || t("err.requestFailed", { status: 500 }), "err");
+    } else if (task.status === "cancelled") {
+      toast(t("recaption.toastCancelled", { name: baseName }));
+    }
+  });
+
+  if (prevKeys.length !== Object.keys(nextActive).length) dirtyGrid = true;
+  state.recaptionTasksFolder = state.folder;
+  state.recaptionTasks = nextActive;
+  if (dirtyGrid) renderThumbGrid({ preserveScroll: true });
+  syncRecaptionFeedbackUI();
+
+  if (hasActive) {
+    startRecaptionQueuePolling();
+  } else if (state.recaptionPollTimer) {
+    clearInterval(state.recaptionPollTimer);
+    state.recaptionPollTimer = null;
+  }
+}
+
+async function syncRecaptionQueueOnce(options = {}) {
+  if (!state.folder) return;
+  try {
+    const data = await api("/api/caption/recaption/queue");
+    await applyRecaptionQueueSnapshot(data.tasks || [], options);
+  } catch {
+    // ignore transient errors
+  }
+}
+
+function startRecaptionQueuePolling() {
+  if (state.recaptionPollTimer) return;
+  state.recaptionPollTimer = setInterval(() => {
+    void syncRecaptionQueueOnce({ silentFinished: false });
+  }, 600);
+}
+
+async function cancelCurrentRecaption() {
+  const activeTask = getActiveRecaptionTask(state.selectedPath);
+  if (!activeTask) return;
+  const cancelBtn = $("recaptionCancelBtn");
+  if (cancelBtn) cancelBtn.disabled = true;
+  try {
+    const res = await api("/api/caption/recaption/cancel", {
+      method: "POST",
+      body: JSON.stringify({ task_id: activeTask.task_id }),
+    });
+    if (!res || !res.ok) {
+      toast(t("recaption.toastCancelFailed", { msg: (res && res.message) || "" }), "err");
+    }
+    await syncRecaptionQueueOnce({ silentFinished: false });
+  } catch (err) {
+    if (cancelBtn) cancelBtn.disabled = false;
+    toast(err.message, "err");
+  }
+}
+
 async function recaptionCurrent() {
   const item = getSelectedItem();
   if (!item) return;
+  const existing = getActiveRecaptionTask(item.rel_path);
+  if (existing) {
+    toast(t("recaption.toastAlreadyQueued", { pos: existing.queue_position || 1 }));
+    return;
+  }
   const inp = $("recaptionFeedbackInput");
   const feedback = inp ? inp.value.trim() : "";
   const targetPath = item.rel_path;
   const btn = $("recaptionOneBtn");
   btn.disabled = true;
-  btn.textContent = t("editor.recaptionRunning");
   try {
     const params = readCaptionParamsFromForm();
     params.trigger_word = $("activeTriggerInput").value.trim() || params.trigger_word;
@@ -1398,25 +1581,25 @@ async function recaptionCurrent() {
       payload.revision_feedback = feedback;
       payload.current_caption = $("captionTextarea").value.trim();
     }
-    const data = await api("/api/caption/one", {
+    const res = await api("/api/caption/one/enqueue", {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    replaceItemInState(data.item);
-    if (feedback && (state.feedbackByPath[targetPath] || "").trim() === feedback) {
-      delete state.feedbackByPath[targetPath];
-      if (state.selectedPath === targetPath && inp) inp.value = "";
-    }
-    const runStatuses = getActiveCaptionRunStatuses();
-    if (runStatuses) {
-      runStatuses[targetPath] = "done";
+    const task = res && res.task;
+    if (task) {
+      state.recaptionTasksFolder = state.folder;
+      state.recaptionTasks[targetPath] = task;
       renderThumbGrid({ preserveScroll: true });
+      syncRecaptionFeedbackUI();
+      startRecaptionQueuePolling();
+      if (res.already_queued) {
+        toast(t("recaption.toastAlreadyQueued", { pos: task.queue_position || 1 }));
+      } else if (task.status === "queued") {
+        toast(t("recaption.toastQueued", { pos: task.queue_position || 1, name: item.name }));
+      }
     }
-    toast(t(feedback ? "toast.revised" : "toast.recaptioned", { name: item.name, sec: data.result.elapsed_sec }));
   } catch (err) {
     toast(err.message, "err");
-  } finally {
-    btn.disabled = false;
     syncRecaptionFeedbackUI();
   }
 }
@@ -1840,6 +2023,7 @@ function wireEvents() {
   });
   $("zhClearBtn").addEventListener("click", clearCurrentZhTranslation);
   $("recaptionOneBtn").addEventListener("click", recaptionCurrent);
+  $("recaptionCancelBtn").addEventListener("click", cancelCurrentRecaption);
   $("recaptionFeedbackInput").addEventListener("input", () => {
     if (state.selectedPath) {
       const val = $("recaptionFeedbackInput").value;
@@ -5027,6 +5211,9 @@ async function init() {
     if (data.prep_move_job && data.prep_move_job.status === "running") {
       showJobBanner(data.prep_move_job, "prep_move");
       startPrepMoveJobPolling();
+    }
+    if (state.folder) {
+      void syncRecaptionQueueOnce({ silentFinished: true });
     }
   } catch (err) {
     toast(t("err.initFailed", { msg: err.message }), "err");
