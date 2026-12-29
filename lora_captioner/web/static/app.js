@@ -16,6 +16,7 @@ const state = {
   zhCollapsed: false,
   feedbackByPath: {},
   folderLoadSeq: 0,
+  folderFetchAbort: null,
   jobTimer: null,
   curJobTimer: null,
   prepJobTimer: null,
@@ -1076,10 +1077,8 @@ function setFolderLoading(active, textKey = "topbar.loading") {
   const textEl = $("folderLoadText");
   if (statusEl) statusEl.classList.toggle("hidden", !active);
   if (textEl && active) textEl.textContent = t(textKey);
-  ["openFolderBtn", "refreshFolderBtn", "pickFolderBtn"].forEach((id) => {
-    const btn = $(id);
-    if (btn) btn.disabled = Boolean(active);
-  });
+  const refreshBtn = $("refreshFolderBtn");
+  if (refreshBtn) refreshBtn.disabled = Boolean(active);
 }
 
 function syncCaptionEditorReadonly(item) {
@@ -1154,6 +1153,12 @@ async function openFolder(folderPath, options = {}) {
   const recursive = Boolean($("recursiveCheck").checked);
   const triggerWord = $("activeTriggerInput").value.trim();
   const seq = ++state.folderLoadSeq;
+  if (state.folderFetchAbort) {
+    try { state.folderFetchAbort.abort(); } catch (_) {}
+  }
+  const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  state.folderFetchAbort = abortCtrl;
+  const fetchSignal = abortCtrl ? abortCtrl.signal : undefined;
 
   let hydratedFromCache = false;
   if (useCachePreview) {
@@ -1181,11 +1186,12 @@ async function openFolder(folderPath, options = {}) {
     let data;
     if (useDatasetIfReady) {
       const tw = encodeURIComponent(triggerWord);
-      data = await api(`/api/dataset?trigger_word=${tw}`);
+      data = await api(`/api/dataset?trigger_word=${tw}`, { signal: fetchSignal });
       data.recursive = recursive;
     } else {
       data = await api("/api/folder/open", {
         method: "POST",
+        signal: fetchSignal,
         body: JSON.stringify({
           folder: target,
           recursive,
@@ -1264,7 +1270,10 @@ async function openFolder(folderPath, options = {}) {
   } catch (err) {
     if (seq === state.folderLoadSeq && !silent) toast(err.message, "err");
   } finally {
-    if (seq === state.folderLoadSeq) setFolderLoading(false);
+    if (seq === state.folderLoadSeq) {
+      state.folderFetchAbort = null;
+      setFolderLoading(false);
+    }
   }
 }
 
@@ -1277,11 +1286,14 @@ async function refreshCurrentFolder() {
     await openFolder(state.folder);
     return;
   }
+  const seq = ++state.folderLoadSeq;
   setFolderLoading(true, "topbar.syncing");
   try {
-    await refreshDataset();
+    await refreshDataset({ seq });
+    if (seq !== state.folderLoadSeq) return;
     if (state.mode === "curation") {
       await loadCurationForCurrentFolder();
+      if (seq !== state.folderLoadSeq) return;
     } else {
       state.curation.loaded = false;
     }
@@ -1293,16 +1305,17 @@ async function refreshCurrentFolder() {
     }
     toast(t("toast.refreshedFolder", { n: state.items.length }));
   } finally {
-    setFolderLoading(false);
+    if (seq === state.folderLoadSeq) setFolderLoading(false);
   }
 }
 
 async function refreshDataset(options = {}) {
-  const { preserveScroll = false } = options;
+  const { preserveScroll = false, seq = state.folderLoadSeq } = options;
   if (!state.folder) return;
   try {
     const tw = encodeURIComponent($("activeTriggerInput").value.trim());
     const data = await api(`/api/dataset?trigger_word=${tw}`);
+    if (seq !== state.folderLoadSeq) return;
     state.items = data.items || [];
     saveFolderCache(state.folder, state.recursive, state.items);
     renderThumbGrid({ preserveScroll });
@@ -1318,7 +1331,7 @@ async function refreshDataset(options = {}) {
       updateCharCount();
     }
   } catch (err) {
-    toast(err.message, "err");
+    if (seq === state.folderLoadSeq) toast(err.message, "err");
   }
 }
 
@@ -5123,11 +5136,16 @@ function applyPrepSnapshot(snap) {
 
 async function loadPrepState() {
   if (!state.folder) return;
+  const reqSeq = state.folderLoadSeq;
+  const reqFolder = normalizeFolderCmp(state.folder);
   try {
     const snap = await api("/api/prep/state");
+    if (reqSeq !== state.folderLoadSeq || reqFolder !== normalizeFolderCmp(state.folder)) return;
     applyPrepSnapshot(snap);
   } catch (err) {
-    toast(err.message, "err");
+    if (reqSeq === state.folderLoadSeq && reqFolder === normalizeFolderCmp(state.folder)) {
+      toast(err.message, "err");
+    }
   }
 }
 
