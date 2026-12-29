@@ -57,8 +57,18 @@ class FaceResult:
     error: str = ""
 
 
+_PROVIDERS_CACHE: Optional[List[str]] = None
+
+
+def invalidate_face_probe_cache() -> None:
+    """Clear cached onnxruntime execution provider list."""
+    global _PROVIDERS_CACHE
+    _PROVIDERS_CACHE = None
+
+
 def probe_face_backend(model_name: str = DEFAULT_FACE_MODEL) -> Dict[str, Any]:
     """Detect optional face-screening dependencies without raising errors."""
+    global _PROVIDERS_CACHE
     missing: List[str] = []
     for mod in REQUIRED_MODULES:
         try:
@@ -68,16 +78,17 @@ def probe_face_backend(model_name: str = DEFAULT_FACE_MODEL) -> Dict[str, Any]:
         if spec is None:
             missing.append(mod)
 
-    providers: List[str] = []
-    if "onnxruntime" not in missing:
-        try:
-            import onnxruntime as ort  # type: ignore
-
-            providers = list(ort.get_available_providers())
-        except Exception:
-            providers = []
-
     available = len(missing) == 0
+    providers: List[str] = []
+    if available:
+        if _PROVIDERS_CACHE is None:
+            try:
+                import onnxruntime as ort  # type: ignore
+
+                _PROVIDERS_CACHE = list(ort.get_available_providers())
+            except Exception:
+                _PROVIDERS_CACHE = []
+        providers = list(_PROVIDERS_CACHE)
     install_packages = [INSTALL_SPECS.get(m, m) for m in missing]
     return {
         "available": available,
@@ -144,6 +155,7 @@ def install_missing_face_packages(
         return False, err_msg, probe_face_backend()
 
     importlib.invalidate_caches()
+    invalidate_face_probe_cache()
     refreshed = probe_face_backend()
     tail = "\n".join(lines[-20:])
     if rc == 0 and refreshed["available"]:

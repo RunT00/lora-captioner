@@ -1170,6 +1170,9 @@ async function openFolder(folderPath, options = {}) {
       if (state.filtered.length) {
         selectImage(state.filtered[0].rel_path, true);
       }
+      if (state.mode === "prep" && !state.prep.scanned) {
+        renderPrepAll();
+      }
     }
   }
 
@@ -1193,10 +1196,19 @@ async function openFolder(folderPath, options = {}) {
     if (seq !== state.folderLoadSeq) return;
     const prevFolder = state.folder;
     const prevSelected = hydratedFromCache ? state.selectedPath : null;
+    const switchedFolder = !prevFolder || normalizeFolderCmp(prevFolder) !== normalizeFolderCmp(data.folder);
     state.folder = data.folder;
     state.recursive = Boolean(data.recursive);
-    if (!prevFolder || normalizeFolderCmp(prevFolder) !== normalizeFolderCmp(data.folder)) {
+    if (switchedFolder) {
       state.zhCollapsed = false;
+      state.prep.loaded = false;
+      state.prep.scanned = false;
+      state.prep.items = [];
+      state.prep.groups = [];
+      state.prep.clusters = [];
+      state.prep.counts = {};
+      state.prep.selectedClusterId = "";
+      state.prep.selectedPath = "";
     }
     state.items = data.items || [];
     if (!prevSelected || !state.items.some((x) => x.rel_path === prevSelected)) {
@@ -1244,7 +1256,8 @@ async function openFolder(folderPath, options = {}) {
       state.curation.loaded = false;
     }
     if (state.mode === "prep") {
-      await loadPrepState();
+      renderPrepAll();
+      void loadPrepState();
     } else {
       state.prep.loaded = false;
     }
@@ -1273,7 +1286,8 @@ async function refreshCurrentFolder() {
       state.curation.loaded = false;
     }
     if (state.mode === "prep") {
-      await loadPrepState();
+      renderPrepAll();
+      void loadPrepState();
     } else {
       state.prep.loaded = false;
     }
@@ -2034,6 +2048,7 @@ function setMode(mode, options = {}) {
   if (load && state.mode === "curation" && state.folder) {
     loadCurationForCurrentFolder();
   } else if (load && state.mode === "prep" && state.folder) {
+    renderPrepAll();
     loadPrepState();
   }
 }
@@ -5077,8 +5092,11 @@ function applyPrepSnapshot(snap) {
         p.selectedPath = "";
       }
     }
-  } else if (p.selectedPath && !p.items.some((it) => it.rel_path === p.selectedPath)) {
-    p.selectedPath = "";
+  } else if (p.selectedPath) {
+    const sourceItems = p.scanned ? p.items : (state.items || []);
+    if (!sourceItems.some((it) => it.rel_path === p.selectedPath)) {
+      p.selectedPath = "";
+    }
   }
   renderPrepAll();
   if (snap.job && snap.job.status === "running" && !state.prepJobTimer) {
@@ -5116,14 +5134,17 @@ async function loadPrepState() {
 function renderPrepAll() {
   const p = state.prep;
   const c = p.counts || {};
+  const loadedItems = Array.isArray(state.items) ? state.items : [];
   $("prepCountClusters").textContent = c.clusters || 0;
   $("prepCountKeep").textContent = c.keep || 0;
   $("prepCountDup").textContent = c.dup_total || 0;
   $("prepCountFace").textContent = c.face_filtered || 0;
-  $("prepCountAll").textContent = c.total || 0;
+  $("prepCountAll").textContent = p.scanned ? (c.total || 0) : loadedItems.length;
   renderPrepFacePluginStatus();
   if (!p.scanned) {
-    $("prepSummaryStrip").textContent = t("prep.emptySummary");
+    $("prepSummaryStrip").textContent = loadedItems.length
+      ? t("prep.loadedNotScannedSummary", { n: loadedItems.length })
+      : t("prep.emptySummary");
   } else {
     $("prepSummaryStrip").textContent = t("prep.summaryLine", {
       total: c.total || 0,
@@ -5200,6 +5221,13 @@ function renderPrepGroups() {
 function getPrepFilteredItems() {
   const p = state.prep;
   const q = (p.search || "").trim().toLowerCase();
+  if (!p.scanned) {
+    if (p.filter !== "all") return [];
+    const loadedItems = Array.isArray(state.items) ? state.items : [];
+    return q
+      ? loadedItems.filter((it) => (it.rel_path || "").toLowerCase().includes(q))
+      : loadedItems;
+  }
   return p.items.filter((it) => {
     if (p.filter === "keep" && it.status !== "keep") return false;
     if (p.filter === "dup" && it.status !== "dup") return false;
@@ -5220,7 +5248,8 @@ function getPrepNavList() {
 
 function stepPrepImage(delta) {
   const p = state.prep;
-  if (!p.scanned || !p.selectedPath) return;
+  if (!p.selectedPath) return;
+  if (!p.scanned && p.filter !== "all") return;
   const navList = getPrepNavList();
   if (!navList.length) return;
   const idx = navList.findIndex((x) => x.rel_path === p.selectedPath);
@@ -5238,7 +5267,7 @@ function renderPrepSideList() {
   const p = state.prep;
   const q = (p.search || "").trim().toLowerCase();
 
-  if (!p.scanned) {
+  if (!p.scanned && p.filter !== "all") {
     const hint = document.createElement("div");
     hint.className = "empty-hint";
     hint.textContent = t("prep.emptyHint");
@@ -5295,7 +5324,9 @@ function renderPrepSideList() {
   if (!filtered.length) {
     const hint = document.createElement("div");
     hint.className = "empty-hint";
-    hint.textContent = t("prep.noMatch");
+    hint.textContent = (!p.scanned && !(state.items && state.items.length))
+      ? t("prep.emptyHint")
+      : t("prep.noMatch");
     list.appendChild(hint);
     return;
   }
@@ -5309,16 +5340,20 @@ function renderPrepSideList() {
     img.loading = "lazy";
     img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
     img.alt = it.name;
-    const tag = document.createElement("span");
-    const bi = prepBadgeInfo(it);
-    const tagCls = bi.cls === "dup_exact" ? "dup-exact" : (bi.cls === "dup_near" ? "dup" : bi.cls);
-    tag.className = `prep-thumb-tag ${tagCls}`;
-    tag.textContent = bi.label;
+    card.appendChild(img);
+    if (p.scanned) {
+      const tag = document.createElement("span");
+      const bi = prepBadgeInfo(it);
+      const tagCls = bi.cls === "dup_exact" ? "dup-exact" : (bi.cls === "dup_near" ? "dup" : bi.cls);
+      tag.className = `prep-thumb-tag ${tagCls}`;
+      tag.textContent = bi.label;
+      card.appendChild(tag);
+    }
     const cap = document.createElement("div");
     cap.className = "thumb-name";
     cap.textContent = it.name;
     cap.title = it.rel_path;
-    card.append(img, tag, cap);
+    card.appendChild(cap);
     card.addEventListener("click", () => {
       p.selectedPath = it.rel_path;
       renderPrepSideList();
@@ -5357,9 +5392,41 @@ function renderPrepStage() {
   nextBtn.classList.add("hidden");
 
   if (!p.scanned) {
-    $("prepStageTitle").textContent = t("prep.stageIdle");
-    $("prepStageMeta").textContent = "";
-    emptyEl.classList.remove("hidden");
+    const loadedItems = Array.isArray(state.items) ? state.items : [];
+    const rawItem = p.filter === "all" && p.selectedPath
+      ? loadedItems.find((x) => x.rel_path === p.selectedPath)
+      : null;
+    if (!rawItem) {
+      $("prepStageTitle").textContent = t("prep.stageIdle");
+      $("prepStageMeta").textContent = "";
+      emptyEl.classList.remove("hidden");
+      return;
+    }
+    $("prepStageTitle").textContent = rawItem.rel_path;
+    $("prepStageMeta").textContent = rawItem.width && rawItem.height ? `${rawItem.width}×${rawItem.height}` : "";
+    const prepImg = $("prepPreviewImg");
+    const nextSrc = `/api/image?path=${encodeURIComponent(rawItem.rel_path)}`;
+    if (prepImg.dataset.loadedPath !== rawItem.rel_path || prepImg.dataset.loadedFolder !== (state.folder || "")) {
+      prepImg.classList.remove("zoomed");
+      singleEl.scrollLeft = 0;
+      singleEl.scrollTop = 0;
+      prepImg.dataset.loadedFolder = state.folder || "";
+      prepImg.dataset.loadedPath = rawItem.rel_path;
+      prepImg.src = nextSrc;
+    }
+    singleEl.classList.remove("hidden");
+    const navList = getPrepFilteredItems();
+    if (navList.length > 0) {
+      const idx = navList.findIndex((x) => x.rel_path === rawItem.rel_path);
+      prevBtn.disabled = idx <= 0;
+      nextBtn.disabled = idx < 0 || idx >= navList.length - 1;
+      prevBtn.classList.remove("hidden");
+      nextBtn.classList.remove("hidden");
+      if (idx >= 0) {
+        navIndexEl.textContent = `${idx + 1} / ${navList.length}`;
+        navIndexEl.classList.remove("hidden");
+      }
+    }
     return;
   }
 
