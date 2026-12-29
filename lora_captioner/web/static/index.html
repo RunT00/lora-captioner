@@ -634,7 +634,7 @@
         </section>
         <div class="row-resizer zone-bottom-resizer" data-row-resize="metaUsageZone" data-row-target="metaUsageZone" data-row-dir="top" data-row-min="80" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
 
-        <label class="inline-check meta-ot-strip" data-i18n-title="meta.stripConfigTip" title="移除可能包含本机路径的训练配置字段">
+        <label class="inline-check meta-ot-strip" data-i18n-title="meta.stripConfigTip" title="去掉可能包含本机路径的训练配置字段">
           <input id="metaStripConfigCheck" type="checkbox" />
           <span data-i18n="meta.stripConfig">移除内嵌训练配置</span>
           <span id="metaConfigBadge" class="badge hidden" style="margin-left:auto;"></span>
@@ -651,7 +651,7 @@
 
     <aside class="editor meta-gen-pane">
       <div class="editor-header">
-        <span data-i18n="meta.genHeader" data-i18n-title="meta.genHintTitle" title="结果只填进表单，点写入才会改动文件">自动提取与生成</span>
+        <span data-i18n="meta.genHeader" data-i18n-title="meta.genHintTitle" title="结果仅填入表单，点击写入后才落盘">自动提取与生成</span>
       </div>
 
       <section class="ui-zone meta-paths-zone">
@@ -797,7 +797,7 @@
         </section>
         <div class="row-resizer zone-bottom-resizer" data-row-resize="batchSystemZone" data-row-target="batchSystemZone" data-row-dir="top" data-row-min="96" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
         <div class="row-gap" data-batch-only>
-          <label class="inline-check" data-i18n-title="batch.overwriteTip" title="默认关闭，断点续跑跳过已有标注">
+          <label class="inline-check" data-i18n-title="batch.overwriteTip" title="默认关闭，断点续跑跳过已有非空 .txt">
             <input id="batchOverwriteCheck" type="checkbox" />
             <span data-i18n="batch.overwrite">覆盖已有标注</span>
           </label>
@@ -1025,7 +1025,7 @@
               <input id="metaDefLicenseInput" type="text" placeholder="e.g. Apache-2.0" />
             </label>
           </div>
-          <label class="inline-check" data-i18n-title="meta.stripConfigTip" title="移除可能包含本机路径的训练配置字段">
+          <label class="inline-check" data-i18n-title="meta.stripConfigTip" title="去掉可能包含本机路径的训练配置字段">
             <input id="metaDefStripConfigCheck" type="checkbox" />
             <span data-i18n="meta.defStripConfig">默认勾选移除内嵌配置</span>
           </label>
@@ -1131,10 +1131,10 @@
           <span class="field-label" data-i18n="curRun.csvLabel" data-i18n-title="curRun.csvLabelTip" title="不同主题用不同 CSV，会自动配对独立的 .selection.json">报告 CSV</span>
           <div class="input-with-btn">
             <input id="curCsvPathInput" type="text" placeholder="datasets/reports/curation_report_my_dataset_1.csv" />
-            <button id="curNewCsvBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.newCsv" data-i18n-title="curRun.newCsvTitle" title="自动递增编号新建报告 CSV">新建编号</button>
+            <button id="curNewCsvBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="curRun.newCsv" data-i18n-title="curRun.newCsvTitle" title="按文件夹名自动递增编号新建报告 CSV">新建编号</button>
             <button id="curLoadCsvBtn" class="btn btn-ghost btn-sm" data-i18n="curRun.loadCsv">仅载入</button>
           </div>
-          <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel" data-i18n-title="curRun.baseCsvLabelTip" title="可选：跳过底表里已判低清、模糊或裁切的硬伤图">底表 CSV（可选）</span>
+          <span class="field-label" style="margin-top:4px;" data-i18n="curRun.baseCsvLabel" data-i18n-title="curRun.baseCsvLabelTip" title="跳过底表里已判低清、模糊或裁切的硬伤图">底表 CSV（可选）</span>
           <input id="curBaseCsvPathInput" type="text" placeholder="留空则全部按当前标准检查" data-i18n-placeholder="curRun.baseCsvPlaceholder" />
         </div>
         <div class="form-grid">

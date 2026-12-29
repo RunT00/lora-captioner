@@ -726,7 +726,7 @@
 
     en: {
       // Meta & Topbar
-      "page.title": "LoRA Captioner · Local Gallery",
+      "page.title": "LoRA Captioner",
       "mode.aria": "Workspace Mode",
       "mode.prep": "Prep",
       "mode.prepTitle": "Dedupe, face screening, and balanced sampling",
