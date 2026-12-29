@@ -135,7 +135,7 @@ textarea {
   background: #12171f;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  min-height: 0;
+  flex-shrink: 0;
   min-width: 0;
   transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
 }
@@ -143,8 +143,8 @@ textarea {
   border-color: rgba(59, 130, 246, 0.55);
   box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.16);
 }
-.ui-zone-fill { flex: 1 1 0; }
-.ui-zone-resizable { flex-shrink: 0; overflow: hidden; }
+.ui-zone-fill { flex: 1 1 0; min-height: 0; }
+.ui-zone-resizable { flex-shrink: 0; min-height: 0; overflow: hidden; }
 .ui-zone-head {
   display: flex;
   align-items: center;
@@ -583,23 +583,34 @@ body.row-resizing * {
 .image-stage {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: auto;
   padding: 16px;
 }
 .image-stage img {
+  display: block;
+  margin: auto;
+  flex-shrink: 0;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   border-radius: 6px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
 }
-.image-stage img.zoomed {
+.image-stage img.zoomed,
+.prep-single-view img.zoomed {
   max-width: none;
   max-height: none;
-  cursor: zoom-out;
+  cursor: grab;
+}
+.image-stage.is-panning,
+.image-stage.is-panning img,
+.prep-single-view.is-panning,
+.prep-single-view.is-panning img {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 .empty-hint {
   grid-column: 1 / -1;
@@ -1506,15 +1517,20 @@ body.row-resizing * {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  overflow: auto;
+  padding: 4px;
 }
 .prep-single-view img {
+  display: block;
+  margin: auto;
+  flex-shrink: 0;
   max-width: 100%;
   max-height: calc(100vh - 150px);
   object-fit: contain;
   border-radius: 6px;
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .prep-panel {
   display: flex;
@@ -1531,13 +1547,18 @@ body.row-resizing * {
   gap: 10px;
 }
 .prep-card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
+  flex-shrink: 0;
+  min-height: auto;
   gap: 8px;
+}
+.prep-card .field {
+  min-width: 0;
+}
+.prep-card input[type="text"],
+.prep-card input[type="number"],
+.prep-card select {
+  min-width: 0;
+  width: 100%;
 }
 .prep-card-title {
   font-weight: 600;

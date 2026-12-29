@@ -743,6 +743,8 @@ function selectImage(relPath, skipDirtyCheck = false) {
     !img.classList.contains("hidden");
   if (!isSameImage) {
     img.classList.remove("hidden", "zoomed");
+    const stage = $("imageStage");
+    if (stage) { stage.scrollLeft = 0; stage.scrollTop = 0; }
     img.dataset.loadedFolder = state.folder || "";
     img.dataset.loadedPath = relPath;
     img.src = `/api/image?path=${encodeURIComponent(item.rel_path)}`;
@@ -1188,9 +1190,13 @@ async function openFolder(folderPath, options = {}) {
       });
     }
     if (seq !== state.folderLoadSeq) return;
+    const prevFolder = state.folder;
     const prevSelected = hydratedFromCache ? state.selectedPath : null;
     state.folder = data.folder;
     state.recursive = Boolean(data.recursive);
+    if (!prevFolder || normalizeFolderCmp(prevFolder) !== normalizeFolderCmp(data.folder)) {
+      state.zhCollapsed = false;
+    }
     state.items = data.items || [];
     if (!prevSelected || !state.items.some((x) => x.rel_path === prevSelected)) {
       state.selectedPath = null;
@@ -1216,6 +1222,7 @@ async function openFolder(folderPath, options = {}) {
         }
         syncCaptionEditorReadonly(sel);
         renderIssueBadges(sel);
+        renderZhTranslation(sel);
         updateCharCount();
       }
     } else if (state.filtered.length) {
@@ -1226,6 +1233,7 @@ async function openFolder(folderPath, options = {}) {
       $("currentFileMeta").textContent = "";
       $("captionTextarea").value = "";
       syncCaptionEditorReadonly(null);
+      renderZhTranslation(null);
       updateCharCount();
     }
     if (!silent) toast(t("toast.openedFolder", { n: data.total }));
@@ -1635,6 +1643,76 @@ async function runBulkEdit(dryRun) {
 function openModal(id) { $(id).classList.remove("hidden"); }
 function closeModal(id) { $(id).classList.add("hidden"); }
 
+function initImagePanZoom(stageEl, imgEl) {
+  if (!stageEl || !imgEl) return;
+  imgEl.draggable = false;
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let startScrollLeft = 0;
+  let startScrollTop = 0;
+  let suppressClick = false;
+
+  imgEl.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (!imgEl.classList.contains("zoomed")) return;
+    e.preventDefault();
+    dragging = true;
+    moved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    startScrollLeft = stageEl.scrollLeft;
+    startScrollTop = stageEl.scrollTop;
+    stageEl.classList.add("is-panning");
+    imgEl.setPointerCapture(e.pointerId);
+  });
+
+  imgEl.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+    stageEl.scrollLeft = startScrollLeft - dx;
+    stageEl.scrollTop = startScrollTop - dy;
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    stageEl.classList.remove("is-panning");
+    if (moved) {
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+    }
+  };
+  imgEl.addEventListener("pointerup", endDrag);
+  imgEl.addEventListener("pointercancel", endDrag);
+
+  imgEl.addEventListener("click", (e) => {
+    if (suppressClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const willZoom = !imgEl.classList.contains("zoomed");
+    if (willZoom) {
+      const rect = imgEl.getBoundingClientRect();
+      const relX = rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0.5;
+      const relY = rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0.5;
+      imgEl.classList.add("zoomed");
+      requestAnimationFrame(() => {
+        stageEl.scrollLeft = Math.max(0, imgEl.offsetWidth * relX - stageEl.clientWidth / 2);
+        stageEl.scrollTop = Math.max(0, imgEl.offsetHeight * relY - stageEl.clientHeight / 2);
+      });
+    } else {
+      imgEl.classList.remove("zoomed");
+      stageEl.scrollLeft = 0;
+      stageEl.scrollTop = 0;
+    }
+  });
+}
+
 function wireEvents() {
   $("openFolderBtn").addEventListener("click", () => openFolder());
   $("refreshFolderBtn").addEventListener("click", () => refreshCurrentFolder());
@@ -1674,7 +1752,7 @@ function wireEvents() {
 
   $("prevBtn").addEventListener("click", () => stepImage(-1));
   $("nextBtn").addEventListener("click", () => stepImage(1));
-  $("previewImg").addEventListener("click", () => $("previewImg").classList.toggle("zoomed"));
+  initImagePanZoom($("imageStage"), $("previewImg"));
   $("previewImg").addEventListener("load", syncCaptionPreviewResolution);
 
   $("captionTextarea").addEventListener("input", () => {
@@ -2295,6 +2373,8 @@ function selectCurationImage(relPath, options = {}) {
     !img.classList.contains("hidden");
   if (!isSameImage) {
     img.classList.remove("hidden", "zoomed");
+    const stage = $("curImageStage");
+    if (stage) { stage.scrollLeft = 0; stage.scrollTop = 0; }
     img.dataset.loadedFolder = state.folder || "";
     img.dataset.loadedPath = relPath;
     img.src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
@@ -2938,7 +3018,7 @@ function wireCurationEvents() {
 
   $("curPrevBtn").addEventListener("click", () => stepCurationImage(-1));
   $("curNextBtn").addEventListener("click", () => stepCurationImage(1));
-  $("curPreviewImg").addEventListener("click", () => $("curPreviewImg").classList.toggle("zoomed"));
+  initImagePanZoom($("curImageStage"), $("curPreviewImg"));
   $("curPreviewImg").addEventListener("load", syncCurationPreviewResolution);
 
   $("curBtnTrain").addEventListener("click", () => setCurationDecision("train"));
@@ -5268,7 +5348,16 @@ function renderPrepStage() {
   }
   $("prepStageTitle").textContent = it.rel_path;
   $("prepStageMeta").textContent = `${it.width}×${it.height} · ${mb}MB · sharp ${it.sharpness}${faceMeta} · ${prepBadgeInfo(it).label}`;
-  $("prepPreviewImg").src = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  const prepImg = $("prepPreviewImg");
+  const nextSrc = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
+  if (prepImg.dataset.loadedPath !== it.rel_path || prepImg.dataset.loadedFolder !== (state.folder || "")) {
+    prepImg.classList.remove("zoomed");
+    singleEl.scrollLeft = 0;
+    singleEl.scrollTop = 0;
+    prepImg.dataset.loadedFolder = state.folder || "";
+    prepImg.dataset.loadedPath = it.rel_path;
+    prepImg.src = nextSrc;
+  }
   singleEl.classList.remove("hidden");
   keepBtn.classList.remove("hidden");
   skipBtn.classList.remove("hidden");
@@ -5654,6 +5743,7 @@ async function runPrepMoveDupes() {
 
 function wirePrepEvents() {
   $("modePrepBtn").addEventListener("click", () => setMode("prep"));
+  initImagePanZoom($("prepSingleView"), $("prepPreviewImg"));
   $("prepRunScanBtn").addEventListener("click", startPrepScan);
   $("prepRunFaceScanBtn").addEventListener("click", startPrepFaceScan);
   $("prepInstallFaceBtn").addEventListener("click", startPrepFaceInstall);
