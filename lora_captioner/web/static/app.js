@@ -5336,24 +5336,29 @@ function renderPrepSideList() {
     const it = filtered[i];
     const card = document.createElement("div");
     card.className = `thumb-card${it.rel_path === p.selectedPath ? " active" : ""}`;
+    const media = document.createElement("div");
+    media.className = "thumb-media";
     const img = document.createElement("img");
     img.loading = "lazy";
     img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
     img.alt = it.name;
-    card.appendChild(img);
+    media.appendChild(img);
     if (p.scanned) {
       const tag = document.createElement("span");
       const bi = prepBadgeInfo(it);
       const tagCls = bi.cls === "dup_exact" ? "dup-exact" : (bi.cls === "dup_near" ? "dup" : bi.cls);
       tag.className = `prep-thumb-tag ${tagCls}`;
       tag.textContent = bi.label;
-      card.appendChild(tag);
+      media.appendChild(tag);
     }
-    const cap = document.createElement("div");
+    const footer = document.createElement("div");
+    footer.className = "thumb-footer";
+    const cap = document.createElement("span");
     cap.className = "thumb-name";
     cap.textContent = it.name;
     cap.title = it.rel_path;
-    card.appendChild(cap);
+    footer.appendChild(cap);
+    card.append(media, footer);
     card.addEventListener("click", () => {
       p.selectedPath = it.rel_path;
       renderPrepSideList();

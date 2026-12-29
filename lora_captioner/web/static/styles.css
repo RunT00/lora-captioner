@@ -528,6 +528,7 @@ body.row-resizing * {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
+  padding: 4px;
   flex-shrink: 0;
   background: #0a0d12;
   display: flex;
@@ -1442,7 +1443,8 @@ body.row-resizing * {
 .prep-cluster-thumb {
   width: 42px;
   height: 42px;
-  object-fit: cover;
+  padding: 2px;
+  object-fit: contain;
   border-radius: 4px;
   background: #0b0e12;
   flex-shrink: 0;
