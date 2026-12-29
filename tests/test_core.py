@@ -1908,6 +1908,97 @@ class CoreTests(unittest.TestCase):
             saved_after_del = json.loads(trans_path.read_text(encoding="utf-8"))
             self.assertEqual(saved_after_del, {})
 
+    def test_zh_translation_cross_folder_hash_fallback_and_export_propagation(self) -> None:
+        from lora_captioner.web.app import (
+            ClearTranslationBody,
+            ConfigUpdateBody,
+            CurationDecisionBody,
+            CurationExportBody,
+            OpenFolderBody,
+            RecaptionOneBody,
+            SaveCaptionBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw_dir = Path(tmp) / "raw" / "demo_dataset"
+            copied_dir = Path(tmp) / "copied" / "demo_dataset"
+            export_dir = Path(tmp) / "final" / "demo_dataset"
+            raw_dir.mkdir(parents=True)
+            copied_dir.mkdir(parents=True)
+            _make_sample_image(raw_dir / "01.png", size=(640, 480), mode="RGB")
+            _make_sample_image(raw_dir / "02.png", size=(640, 480), mode="RGB")
+
+            cfg_path = Path(tmp) / "config.local.json"
+            app = create_app(config_path=cfg_path)
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/config")](
+                ConfigUpdateBody(api_url="http://127.0.0.1:11434/v1", model="mock-vl-1")
+            )
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(raw_dir)))
+            bilingual_reply = (
+                "<caption_en>A ceramic mug on a wooden desk.</caption_en>\n"
+                "<caption_zh>木桌上放着一只陶瓷马克杯。</caption_zh>"
+            )
+            with patch("lora_captioner.engine.call_vision_caption", return_value=bilingual_reply):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(rel_path="01.png", trigger_word="ohwx_obj", include_zh_translation=True)
+                )
+            bilingual_reply_2 = (
+                "<caption_en>A green lamp beside a window.</caption_en>\n"
+                "<caption_zh>窗边放着一盏绿色台灯。</caption_zh>"
+            )
+            with patch("lora_captioner.engine.call_vision_caption", return_value=bilingual_reply_2):
+                routes[(("POST",), "/api/caption/one")](
+                    RecaptionOneBody(rel_path="02.png", trigger_word="ohwx_obj", include_zh_translation=True)
+                )
+            # Slightly edit 02.txt so its translation becomes outdated in raw_dir
+            routes[(("POST",), "/api/caption/save")](
+                SaveCaptionBody(
+                    rel_path="02.png",
+                    caption="ohwx_obj, A bright green lamp beside a window.",
+                    trigger_word="ohwx_obj",
+                )
+            )
+
+            # 1) Copy 01.png + 01.txt into a totally different folder -> exact hash fallback recovers ZH
+            (copied_dir / "01.png").write_bytes((raw_dir / "01.png").read_bytes())
+            (copied_dir / "01.txt").write_text((raw_dir / "01.txt").read_text(encoding="utf-8"), encoding="utf-8")
+            opened_copy = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(copied_dir)))
+            self.assertEqual(opened_copy["items"][0]["zh_translation"], "木桌上放着一只陶瓷马克杯。")
+            self.assertFalse(opened_copy["items"][0]["zh_outdated"])
+
+            # Explicit clear in copied folder hides it only there via tombstone
+            cleared_copy = routes[(("POST",), "/api/caption/clear-translation")](
+                ClearTranslationBody(rel_path="01.png", trigger_word="ohwx_obj")
+            )
+            self.assertEqual(cleared_copy["item"]["zh_translation"], "")
+            reopened_copy = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(copied_dir)))
+            self.assertEqual(reopened_copy["items"][0]["zh_translation"], "")
+            reopened_raw = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(raw_dir)))
+            raw_by_name = {it["name"]: it for it in reopened_raw["items"]}
+            self.assertEqual(raw_by_name["01.png"]["zh_translation"], "木桌上放着一只陶瓷马克杯。")
+
+            # 2) Curation export propagates both fresh and outdated translations into final/train
+            routes[(("POST",), "/api/curation/decision")](
+                CurationDecisionBody(rel_paths=["01.png", "02.png"], decision="train")
+            )
+            routes[(("POST",), "/api/curation/export")](
+                CurationExportBody(dataset_out=str(export_dir), copy_mode="copy", write_captions=False)
+            )
+            train_dir = export_dir / "train"
+            (train_dir / "01.txt").write_text((raw_dir / "01.txt").read_text(encoding="utf-8"), encoding="utf-8")
+            (train_dir / "02.txt").write_text((raw_dir / "02.txt").read_text(encoding="utf-8"), encoding="utf-8")
+            opened_train = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(train_dir)))
+            train_by_name = {it["name"]: it for it in opened_train["items"]}
+            self.assertEqual(train_by_name["01.png"]["zh_translation"], "木桌上放着一只陶瓷马克杯。")
+            self.assertFalse(train_by_name["01.png"]["zh_outdated"])
+            self.assertEqual(train_by_name["02.png"]["zh_translation"], "窗边放着一盏绿色台灯。")
+            self.assertTrue(train_by_name["02.png"]["zh_outdated"])
+
     def test_bilingual_prompt_override_and_english_fallback(self) -> None:
         from lora_captioner.engine import caption_single_image
 

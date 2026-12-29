@@ -13,7 +13,7 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -753,30 +753,103 @@ def _save_caption_overrides(path: Path, data: Dict[str, Dict[str, str]]) -> None
                 pass
 
 
-def _load_caption_translations(path: Path) -> Dict[str, Dict[str, Dict[str, str]]]:
+def _load_caption_translations(path: Path) -> Dict[str, Dict[str, Dict[str, Any]]]:
     if not path or not path.exists():
         return {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
-            out: Dict[str, Dict[str, Dict[str, str]]] = {}
+            out: Dict[str, Dict[str, Dict[str, Any]]] = {}
             for folder_k, folder_v in raw.items():
                 if not isinstance(folder_v, dict):
                     continue
-                entries: Dict[str, Dict[str, str]] = {}
+                entries: Dict[str, Dict[str, Any]] = {}
                 for rel_k, entry in folder_v.items():
                     if not isinstance(entry, dict):
                         continue
                     zh = str(entry.get("zh") or "").strip()
                     ch = str(entry.get("caption_hash") or "").strip()
+                    cleared = bool(entry.get("cleared"))
                     if zh:
                         entries[str(rel_k)] = {"zh": zh, "caption_hash": ch}
+                    elif cleared and ch:
+                        entries[str(rel_k)] = {"zh": "", "caption_hash": ch, "cleared": True}
                 if entries:
                     out[str(folder_k)] = entries
             return out
     except Exception:
         pass
     return {}
+
+
+def _translation_lookup_for_folder(
+    all_trans: Dict[str, Dict[str, Dict[str, Any]]],
+    folder_key: str,
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """Return (folder_map, caption_hash_fallback_map) for safe cross-folder matching."""
+    folder_map = all_trans.get(folder_key, {})
+    hash_fallback: Dict[str, Dict[str, Any]] = {}
+    for fk, entries in all_trans.items():
+        if fk == folder_key:
+            continue
+        for entry in entries.values():
+            if not isinstance(entry, dict) or entry.get("cleared"):
+                continue
+            zh = str(entry.get("zh") or "").strip()
+            ch = str(entry.get("caption_hash") or "").strip()
+            if zh and ch and ch not in hash_fallback:
+                hash_fallback[ch] = {"zh": zh, "caption_hash": ch}
+    return folder_map, hash_fallback
+
+
+def _load_translation_lookup(
+    path: Path,
+    folder_key: str,
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    return _translation_lookup_for_folder(_load_caption_translations(path), folder_key)
+
+
+def _propagate_translations_on_export(
+    state: WorkspaceState,
+    src_root: Path,
+    out_root: Path,
+) -> None:
+    """Copy matching source-folder translations into exported train/ and val/ folder keys."""
+    src_key = _norm_override_key(src_root)
+    with state.lock:
+        all_trans = _load_caption_translations(state.caption_translations_path)
+        src_map = all_trans.get(src_key)
+        if not src_map:
+            return
+        by_basename: Dict[str, Dict[str, Any]] = {}
+        by_flat: Dict[str, Dict[str, Any]] = {}
+        for rel_k, entry in src_map.items():
+            if not isinstance(entry, dict) or entry.get("cleared") or not str(entry.get("zh") or "").strip():
+                continue
+            base = Path(rel_k).name.lower()
+            by_basename.setdefault(base, entry)
+            by_flat[re.sub(r"[\\/]+", "__", rel_k).lower()] = entry
+        changed = False
+        for split in ("train", "val"):
+            split_dir = out_root / split
+            if not split_dir.exists() or not split_dir.is_dir():
+                continue
+            dst_key = _norm_override_key(split_dir.resolve())
+            dst_map = dict(all_trans.get(dst_key, {}))
+            split_changed = False
+            for img in scan_images(split_dir, recursive=False):
+                dst_rel = img.name.lower()
+                if dst_rel in dst_map:
+                    continue
+                entry = by_flat.get(dst_rel) or by_basename.get(dst_rel)
+                if entry:
+                    dst_map[dst_rel] = dict(entry)
+                    split_changed = True
+            if split_changed:
+                all_trans[dst_key] = dst_map
+                changed = True
+        if changed:
+            _save_caption_translations(state.caption_translations_path, all_trans)
 
 
 def _save_caption_translations(path: Path, data: Dict[str, Dict[str, Dict[str, str]]]) -> None:
@@ -803,15 +876,20 @@ def _update_caption_translation(
     rel_path: str,
     zh_text: str,
     caption_text: str,
-) -> Dict[str, Dict[str, str]]:
+    tombstone_if_fallback: bool = False,
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     folder_key = _norm_override_key(root)
     rel_key = rel_path.replace("\\", "/").lower()
     zh_clean = (zh_text or "").strip()
+    cap_hash = _caption_hash(caption_text) if caption_text else ""
     with state.lock:
         all_trans = _load_caption_translations(state.caption_translations_path)
         folder_map = dict(all_trans.get(folder_key, {}))
+        _, hash_fallback = _translation_lookup_for_folder(all_trans, folder_key)
         if zh_clean:
-            folder_map[rel_key] = {"zh": zh_clean, "caption_hash": _caption_hash(caption_text)}
+            folder_map[rel_key] = {"zh": zh_clean, "caption_hash": cap_hash}
+        elif tombstone_if_fallback and cap_hash and cap_hash in hash_fallback:
+            folder_map[rel_key] = {"zh": "", "caption_hash": cap_hash, "cleared": True}
         else:
             folder_map.pop(rel_key, None)
         if folder_map:
@@ -819,7 +897,7 @@ def _update_caption_translation(
         else:
             all_trans.pop(folder_key, None)
         _save_caption_translations(state.caption_translations_path, all_trans)
-        return folder_map
+        return _translation_lookup_for_folder(all_trans, folder_key)
 
 
 def _build_item_payload(
@@ -828,21 +906,30 @@ def _build_item_payload(
     trigger_word: str = "",
     ignored_map: Optional[Dict[str, str]] = None,
     size_cache: Optional[_ImageSizeCache] = None,
-    translations_map: Optional[Dict[str, Dict[str, str]]] = None,
+    translations_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    hash_fallback_map: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
     exists = txt_path.exists()
     text = read_caption(img_path) if exists else ""
+    cur_hash = _caption_hash(text)
     raw_issues = check_caption_issues(text, exists=exists, trigger_word=trigger_word)
     ignored_hash = (ignored_map or {}).get(rel.lower())
-    is_ignored = bool(raw_issues and text and ignored_hash and ignored_hash == _caption_hash(text))
+    is_ignored = bool(raw_issues and text and ignored_hash and ignored_hash == cur_hash)
     issues = [] if is_ignored else raw_issues
     ignored_issues = raw_issues if is_ignored else []
     trans_entry = (translations_map or {}).get(rel.lower())
+    if isinstance(trans_entry, dict) and trans_entry.get("cleared"):
+        if str(trans_entry.get("caption_hash") or "") == cur_hash:
+            trans_entry = None
+        else:
+            trans_entry = (hash_fallback_map or {}).get(cur_hash) if text else None
+    elif trans_entry is None and text and hash_fallback_map:
+        trans_entry = hash_fallback_map.get(cur_hash)
     zh_translation = str(trans_entry.get("zh") or "") if isinstance(trans_entry, dict) else ""
     zh_hash = str(trans_entry.get("caption_hash") or "") if isinstance(trans_entry, dict) else ""
-    zh_outdated = bool(zh_translation and zh_hash and zh_hash != _caption_hash(text))
+    zh_outdated = bool(zh_translation and zh_hash and zh_hash != cur_hash)
     if size_cache is not None:
         w, h = size_cache.get_or_read(img_path)
     else:
@@ -1041,8 +1128,8 @@ def create_app(
         save_config(state.cfg, state.config_path)
         folder_key = _norm_override_key(root)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
-        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
-        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache, trans_map) for p in images]
+        trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
+        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback) for p in images]
         return {
             "folder": str(root),
             "recursive": body.recursive,
@@ -1058,8 +1145,8 @@ def create_app(
         images = scan_images(root, recursive=state.recursive)
         folder_key = _norm_override_key(root)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
-        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
-        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache, trans_map) for p in images]
+        trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
+        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache, trans_map, trans_fallback) for p in images]
         return {"folder": str(root), "total": len(items), "items": items}
 
     @app.get("/api/image")
@@ -1129,8 +1216,8 @@ def create_app(
         write_caption_atomic(target, body.caption)
         folder_key = _norm_override_key(root)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
-        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
-        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map)
+        trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
+        return _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback)
 
     @app.post("/api/caption/ignore-issues")
     def api_caption_ignore_issues(body: CaptionIgnoreIssuesBody) -> Dict[str, Any]:
@@ -1162,10 +1249,10 @@ def create_app(
             else:
                 all_overrides.pop(folder_key, None)
             _save_caption_overrides(state.caption_overrides_path, all_overrides)
-        trans_map = _load_caption_translations(state.caption_translations_path).get(folder_key, {})
+        trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
         return {
             "ok": True,
-            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map, state.size_cache, trans_map),
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, folder_map, state.size_cache, trans_map, trans_fallback),
         }
 
     @app.post("/api/caption/clear-translation")
@@ -1179,11 +1266,14 @@ def create_app(
             raise HTTPException(status_code=404, detail=tr("Image not found.", "对应图片不存在。"))
         rel = target.relative_to(root).as_posix()
         folder_key = _norm_override_key(root)
-        trans_map = _update_caption_translation(state, root, rel, "", "")
+        cur_caption = read_caption(target)
+        trans_map, trans_fallback = _update_caption_translation(
+            state, root, rel, "", cur_caption, tombstone_if_fallback=True
+        )
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
         return {
             "ok": True,
-            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map),
+            "item": _build_item_payload(root, target, body.trigger_word or state.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback),
         }
 
     @app.post("/api/image/delete")
@@ -1314,14 +1404,16 @@ def create_app(
                 if state.job and Path(state.job.folder).resolve() == root:
                     state.job.item_statuses[res.rel_path] = "error"
             raise HTTPException(status_code=502, detail=res.error)
-        trans_map = _update_caption_translation(state, root, res.rel_path, res.zh_translation, res.caption)
+        trans_map, trans_fallback = _update_caption_translation(
+            state, root, res.rel_path, res.zh_translation, res.caption, tombstone_if_fallback=True
+        )
         with state.lock:
             if state.job and Path(state.job.folder).resolve() == root:
                 state.job.item_statuses[res.rel_path] = "done"
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(_norm_override_key(root), {})
         return {
             "result": res.to_dict(),
-            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache, trans_map),
+            "item": _build_item_payload(root, target, body.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback),
         }
 
     @app.post("/api/jobs/start")
@@ -2340,6 +2432,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _propagate_translations_on_export(state, root, out_dir.expanduser().resolve())
         return result
 
     @app.post("/api/curation/export-buckets")
