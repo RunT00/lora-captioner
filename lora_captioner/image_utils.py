@@ -137,11 +137,20 @@ def encode_image_for_vlm(
 
 
 def make_thumbnail_bytes(image_path: Path, max_side: int = 420) -> Tuple[bytes, str]:
-    """Generate a lightweight WebP/JPEG thumbnail in memory for gallery previews."""
+    """Generate a lightweight JPEG thumbnail in memory for gallery previews.
+
+    Uses JPEG draft-mode downsampling and BILINEAR resampling for fast cold loads
+    while leaving VLM encoding quality untouched.
+    """
     with Image.open(image_path) as img:
+        if (img.format or "").upper() == "JPEG":
+            try:
+                img.draft("RGB", (max_side, max_side))
+            except Exception:
+                pass
         rgb = _prepare_rgb_image(img)
         if max(rgb.size) > max_side:
-            rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            rgb.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
         buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=82, optimize=True)
+        rgb.save(buf, format="JPEG", quality=82)
         return buf.getvalue(), "image/jpeg"

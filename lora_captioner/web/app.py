@@ -341,6 +341,20 @@ class _ImageSizeCache:
                     self._entries.popitem(last=False)
         return w, h
 
+    def peek(self, img_path: Path) -> tuple[int, int]:
+        """Return cached (width, height) without opening or decoding the image."""
+        try:
+            st = img_path.stat()
+        except OSError:
+            return 0, 0
+        key = (str(img_path), st.st_size, st.st_mtime_ns)
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None:
+                self._entries.move_to_end(key)
+                return cached
+        return 0, 0
+
     def invalidate_path(self, img_path: Path) -> None:
         target = str(img_path)
         with self._lock:
@@ -350,23 +364,33 @@ class _ImageSizeCache:
 
 
 class _ThumbnailCache:
-    """Thread-safe bounded LRU cache for generated thumbnail bytes."""
+    """Thread-safe bounded LRU thumbnail cache backed by memory and optional disk storage."""
 
-    def __init__(self, max_entries: int = 1000, max_bytes: int = 32 * 1024 * 1024) -> None:
+    def __init__(
+        self,
+        max_entries: int = 1000,
+        max_bytes: int = 32 * 1024 * 1024,
+        cache_dir: Optional[Path] = None,
+        max_disk_entries: int = 5000,
+        max_disk_bytes: int = 256 * 1024 * 1024,
+    ) -> None:
         self._max_entries = max(1, int(max_entries))
         self._max_bytes = max(1024 * 1024, int(max_bytes))
+        self._cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self._max_disk_entries = max(1, int(max_disk_entries))
+        self._max_disk_bytes = max(1024 * 1024, int(max_disk_bytes))
         self._lock = threading.Lock()
+        self._disk_writes_since_prune = 0
         self._entries: "OrderedDict[tuple[str, int, int, int], tuple[bytes, str, str]]" = OrderedDict()
         self._total_bytes = 0
 
-    def get(self, key: tuple[str, int, int, int]) -> Optional[tuple[bytes, str, str]]:
-        with self._lock:
-            val = self._entries.get(key)
-            if val is not None:
-                self._entries.move_to_end(key)
-            return val
+    def _disk_path_for(self, key: tuple[str, int, int, int]) -> Optional[Path]:
+        if self._cache_dir is None:
+            return None
+        digest = hashlib.sha256(f"{key[0]}|{key[1]}|{key[2]}|{key[3]}".encode("utf-8")).hexdigest()
+        return self._cache_dir / f"{digest}.jpg"
 
-    def put(self, key: tuple[str, int, int, int], data: bytes, mime: str, etag: str) -> None:
+    def _put_memory(self, key: tuple[str, int, int, int], data: bytes, mime: str, etag: str) -> None:
         size = len(data)
         if size > self._max_bytes:
             return
@@ -381,14 +405,104 @@ class _ThumbnailCache:
                 _, evicted = self._entries.popitem(last=False)
                 self._total_bytes -= len(evicted[0])
 
-    def invalidate_path(self, img_path: Path) -> None:
+    def _prune_disk_if_needed(self, force: bool = False) -> None:
+        if self._cache_dir is None or not self._cache_dir.exists():
+            return
+        with self._lock:
+            self._disk_writes_since_prune += 1
+            if not force and self._disk_writes_since_prune < 64:
+                return
+            self._disk_writes_since_prune = 0
+        try:
+            items: List[tuple[float, int, Path]] = []
+            total = 0
+            for p in self._cache_dir.iterdir():
+                if not p.is_file() or p.suffix.lower() != ".jpg":
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                items.append((st.st_mtime, st.st_size, p))
+                total += st.st_size
+            if len(items) <= self._max_disk_entries and total <= self._max_disk_bytes:
+                return
+            items.sort(key=lambda t: t[0])  # oldest first
+            remaining = len(items)
+            for _, sz, p in items:
+                if remaining <= self._max_disk_entries and total <= self._max_disk_bytes:
+                    break
+                try:
+                    p.unlink()
+                    remaining -= 1
+                    total -= sz
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def get(self, key: tuple[str, int, int, int]) -> Optional[tuple[bytes, str, str]]:
+        val, _ = self.get_with_source(key)
+        return val
+
+    def get_with_source(self, key: tuple[str, int, int, int]) -> tuple[Optional[tuple[bytes, str, str]], str]:
+        with self._lock:
+            val = self._entries.get(key)
+            if val is not None:
+                self._entries.move_to_end(key)
+                return val, "HIT"
+        disk_path = self._disk_path_for(key)
+        if disk_path is not None and disk_path.exists():
+            try:
+                data = disk_path.read_bytes()
+                if data:
+                    try:
+                        os.utime(disk_path, None)
+                    except OSError:
+                        pass
+                    etag = f'"{key[1]:x}-{key[2]:x}-{key[3]}"'
+                    self._put_memory(key, data, "image/jpeg", etag)
+                    return (data, "image/jpeg", etag), "DISK-HIT"
+            except OSError:
+                pass
+        return None, "MISS"
+
+    def put(self, key: tuple[str, int, int, int], data: bytes, mime: str, etag: str) -> None:
+        self._put_memory(key, data, mime, etag)
+        disk_path = self._disk_path_for(key)
+        if disk_path is not None and mime == "image/jpeg" and len(data) <= self._max_disk_bytes:
+            try:
+                disk_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = disk_path.with_name(f".{disk_path.stem}.{threading.get_ident()}.tmp")
+                tmp_path.write_bytes(data)
+                os.replace(tmp_path, disk_path)
+                self._prune_disk_if_needed()
+            except OSError:
+                pass
+
+    def invalidate_path(
+        self,
+        img_path: Path,
+        size: Optional[int] = None,
+        mtime_ns: Optional[int] = None,
+    ) -> None:
         target = str(img_path)
+        max_sides: set[int] = {420}
         with self._lock:
             stale = [k for k in self._entries if k[0] == target]
             for k in stale:
+                max_sides.add(k[3])
                 evicted = self._entries.pop(k, None)
                 if evicted is not None:
                     self._total_bytes -= len(evicted[0])
+        if size is not None and mtime_ns is not None and self._cache_dir is not None:
+            for side in max_sides:
+                dp = self._disk_path_for((target, size, mtime_ns, side))
+                if dp is not None:
+                    try:
+                        dp.unlink()
+                    except OSError:
+                        pass
 
 
 class WorkspaceState:
@@ -416,7 +530,9 @@ class WorkspaceState:
         self.recaption_batch_workers: int = 1
         self.recaption_batch_current: str = ""
         self.size_cache = _ImageSizeCache()
-        self.thumb_cache = _ThumbnailCache()
+        self.thumb_cache = _ThumbnailCache(
+            cache_dir=self.config_path.parent / ".lora_captioner_cache" / "thumbs"
+        )
         self.job: Optional[JobState] = None
         self.curation_job: Optional[JobState] = None
         self.curation_csv_path: Optional[Path] = None
@@ -946,6 +1062,7 @@ def _build_item_payload(
     size_cache: Optional[_ImageSizeCache] = None,
     translations_map: Optional[Dict[str, Dict[str, Any]]] = None,
     hash_fallback_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    read_size: bool = True,
 ) -> Dict[str, Any]:
     rel = img_path.relative_to(root).as_posix()
     txt_path = caption_path_for(img_path)
@@ -969,12 +1086,14 @@ def _build_item_payload(
     zh_hash = str(trans_entry.get("caption_hash") or "") if isinstance(trans_entry, dict) else ""
     zh_outdated = bool(zh_translation and zh_hash and zh_hash != cur_hash)
     if size_cache is not None:
-        w, h = size_cache.get_or_read(img_path)
-    else:
+        w, h = size_cache.get_or_read(img_path) if read_size else size_cache.peek(img_path)
+    elif read_size:
         try:
             w, h = get_image_size(img_path)
         except Exception:
             w, h = 0, 0
+    else:
+        w, h = 0, 0
     return {
         "rel_path": rel,
         "name": img_path.name,
@@ -1169,7 +1288,19 @@ def create_app(
         folder_key = _norm_override_key(root)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
         trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
-        items = [_build_item_payload(root, p, state.trigger_word, ignored_map, state.size_cache, trans_map, trans_fallback) for p in images]
+        items = [
+            _build_item_payload(
+                root,
+                p,
+                state.trigger_word,
+                ignored_map,
+                state.size_cache,
+                trans_map,
+                trans_fallback,
+                read_size=False,
+            )
+            for p in images
+        ]
         return {
             "folder": str(root),
             "recursive": body.recursive,
@@ -1186,7 +1317,19 @@ def create_app(
         folder_key = _norm_override_key(root)
         ignored_map = _load_caption_overrides(state.caption_overrides_path).get(folder_key, {})
         trans_map, trans_fallback = _load_translation_lookup(state.caption_translations_path, folder_key)
-        items = [_build_item_payload(root, p, tw, ignored_map, state.size_cache, trans_map, trans_fallback) for p in images]
+        items = [
+            _build_item_payload(
+                root,
+                p,
+                tw,
+                ignored_map,
+                state.size_cache,
+                trans_map,
+                trans_fallback,
+                read_size=False,
+            )
+            for p in images
+        ]
         return {"folder": str(root), "total": len(items), "items": items}
 
     @app.get("/api/image")
@@ -1223,11 +1366,11 @@ def create_app(
         if inm and etag in [part.strip() for part in inm.split(",")]:
             return Response(status_code=304, headers={**headers, "X-Thumb-Cache": "304"})
         cache_key = (str(target), st.st_size, st.st_mtime_ns, max_side)
-        cached = state.thumb_cache.get(cache_key)
+        cached, cache_source = state.thumb_cache.get_with_source(cache_key)
         if cached is not None:
             data, mime, cached_etag = cached
             headers["ETag"] = cached_etag
-            headers["X-Thumb-Cache"] = "HIT"
+            headers["X-Thumb-Cache"] = cache_source
             return Response(content=data, media_type=mime, headers=headers)
         try:
             data, mime = make_thumbnail_bytes(target, max_side=max_side)
@@ -1236,6 +1379,7 @@ def create_app(
                 status_code=500,
                 detail=tr(f"Failed to generate thumbnail: {exc}", f"生成缩略图失败: {exc}"),
             ) from exc
+        state.size_cache.get_or_read(target)
         state.thumb_cache.put(cache_key, data, mime, etag)
         headers["X-Thumb-Cache"] = "MISS"
         return Response(
@@ -1349,9 +1493,10 @@ def create_app(
 
         deleted_sidecar = False
         try:
+            orig_st = target.stat()
             target.unlink()
             state.size_cache.invalidate_path(target)
-            state.thumb_cache.invalidate_path(target)
+            state.thumb_cache.invalidate_path(target, size=orig_st.st_size, mtime_ns=orig_st.st_mtime_ns)
             if body.delete_sidecar:
                 sidecar = caption_path_for(target)
                 if sidecar.exists() and sidecar.is_file():

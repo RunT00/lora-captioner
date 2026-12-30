@@ -1677,45 +1677,73 @@ class CoreTests(unittest.TestCase):
                 if hasattr(r, "endpoint") and hasattr(r, "methods")
             }
 
-            with patch("lora_captioner.web.app.get_image_size", return_value=(640, 480)) as mock_size:
-                routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
-                self.assertEqual(mock_size.call_count, 1)
-                routes[(("GET",), "/api/dataset")]()
-                self.assertEqual(mock_size.call_count, 1)
-
-                # Changing file size/mtime invalidates cache key automatically
-                _make_sample_image(img_path, size=(800, 600), mode="RGB")
-                st = img_path.stat()
-                os.utime(img_path, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
-                mock_size.return_value = (800, 600)
-                ds_after = routes[(("GET",), "/api/dataset")]()
-                self.assertEqual(mock_size.call_count, 2)
-                self.assertEqual((ds_after["items"][0]["width"], ds_after["items"][0]["height"]), (800, 600))
-
-            # Thumbnail cache: MISS -> HIT -> 304
             def _make_req(headers: list[tuple[bytes, bytes]]) -> Request:
                 return Request({"type": "http", "method": "GET", "path": "/api/thumb", "headers": headers})
 
-            with patch("lora_captioner.web.app.make_thumbnail_bytes", return_value=(b"jpg1", "image/jpeg")) as mock_thumb:
-                r1 = routes[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
-                self.assertEqual(r1.status_code, 200)
-                self.assertEqual(r1.headers.get("x-thumb-cache"), "MISS")
-                etag = r1.headers.get("etag")
-                self.assertTrue(etag)
-                self.assertEqual(mock_thumb.call_count, 1)
+            with patch("lora_captioner.web.app.get_image_size", return_value=(640, 480)) as mock_size:
+                opened = routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+                self.assertEqual(mock_size.call_count, 0)
+                self.assertEqual((opened["items"][0]["width"], opened["items"][0]["height"]), (0, 0))
+                ds_cold = routes[(("GET",), "/api/dataset")]()
+                self.assertEqual(mock_size.call_count, 0)
+                self.assertEqual((ds_cold["items"][0]["width"], ds_cold["items"][0]["height"]), (0, 0))
 
-                r2 = routes[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
-                self.assertEqual(r2.status_code, 200)
-                self.assertEqual(r2.headers.get("x-thumb-cache"), "HIT")
-                self.assertEqual(r2.body, b"jpg1")
-                self.assertEqual(mock_thumb.call_count, 1)
+                # Thumbnail cache: MISS (populates size cache lazily) -> HIT -> 304
+                with patch("lora_captioner.web.app.make_thumbnail_bytes", return_value=(b"jpg1", "image/jpeg")) as mock_thumb:
+                    r1 = routes[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
+                    self.assertEqual(r1.status_code, 200)
+                    self.assertEqual(r1.headers.get("x-thumb-cache"), "MISS")
+                    etag = r1.headers.get("etag")
+                    self.assertTrue(etag)
+                    self.assertEqual(mock_thumb.call_count, 1)
+                    self.assertEqual(mock_size.call_count, 1)
 
-                r3 = routes[(("GET",), "/api/thumb")](
-                    request=_make_req([(b"if-none-match", etag.encode("latin-1"))]),
-                    path="01.png",
-                )
-                self.assertEqual(r3.status_code, 304)
-                self.assertEqual(mock_thumb.call_count, 1)
+                    ds_warm = routes[(("GET",), "/api/dataset")]()
+                    self.assertEqual(mock_size.call_count, 1)
+                    self.assertEqual((ds_warm["items"][0]["width"], ds_warm["items"][0]["height"]), (640, 480))
+
+                    r2 = routes[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
+                    self.assertEqual(r2.status_code, 200)
+                    self.assertEqual(r2.headers.get("x-thumb-cache"), "HIT")
+                    self.assertEqual(r2.body, b"jpg1")
+                    self.assertEqual(mock_thumb.call_count, 1)
+
+                    r3 = routes[(("GET",), "/api/thumb")](
+                        request=_make_req([(b"if-none-match", etag.encode("latin-1"))]),
+                        path="01.png",
+                    )
+                    self.assertEqual(r3.status_code, 304)
+                    self.assertEqual(mock_thumb.call_count, 1)
+
+                # Fresh app instance (simulating server restart) hits disk cache without regenerating thumbnail
+                app2 = create_app(config_path=Path(tmp) / "cfg.json")
+                routes2 = {
+                    (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                    for r in app2.routes
+                    if hasattr(r, "endpoint") and hasattr(r, "methods")
+                }
+                routes2[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+                with patch("lora_captioner.web.app.make_thumbnail_bytes", return_value=(b"jpg2", "image/jpeg")) as mock_thumb2:
+                    rd = routes2[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
+                    self.assertEqual(rd.status_code, 200)
+                    self.assertEqual(rd.headers.get("x-thumb-cache"), "DISK-HIT")
+                    self.assertEqual(rd.body, b"jpg1")
+                    self.assertEqual(mock_thumb2.call_count, 0)
+
+                # Changing file size/mtime invalidates cached size peek and thumbnail cache key automatically
+                _make_sample_image(img_path, size=(800, 600), mode="RGB")
+                st = img_path.stat()
+                os.utime(img_path, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+                ds_after = routes[(("GET",), "/api/dataset")]()
+                self.assertEqual((ds_after["items"][0]["width"], ds_after["items"][0]["height"]), (0, 0))
+                mock_size.return_value = (800, 600)
+                with patch("lora_captioner.web.app.make_thumbnail_bytes", return_value=(b"jpg3", "image/jpeg")) as mock_thumb3:
+                    r4 = routes[(("GET",), "/api/thumb")](request=_make_req([]), path="01.png")
+                    self.assertEqual(r4.status_code, 200)
+                    self.assertEqual(r4.headers.get("x-thumb-cache"), "MISS")
+                    self.assertEqual(mock_thumb3.call_count, 1)
+                ds_after2 = routes[(("GET",), "/api/dataset")]()
+                self.assertEqual((ds_after2["items"][0]["width"], ds_after2["items"][0]["height"]), (800, 600))
 
     def test_parse_bilingual_caption_variants(self) -> None:
         raw_xml = (

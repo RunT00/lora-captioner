@@ -16,7 +16,7 @@
   - `moss_action` / `moss_character` / `moss_style` / `moss_detailed`（保留画面可见文字原文引号，适配 Qwen 文本编码器）
   - `general_natural`
   - 支持在项目根目录放 `presets.local.json`（已被 `.gitignore` 忽略）扩展或覆盖自定义预设，示例见 [presets.example.json](./presets.example.json)。
-- **送检图按需缩放**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。
+- **送检图按需缩放与轻量懒加载**：自动处理 EXIF 旋转与透明背景转白底，按 `max_image_side`（默认 `1024`）压缩送检，磁盘原图不动。打开目录时跳过同步读图片头（宽高在生成缩略图或点开预览时按需回填），列表缩略图统一 `loading="lazy"` + `decoding="async"`，JPEG 缩略图启用 `draft()` 降采样解码与 `BILINEAR`，并支持内存 + 磁盘有界 LRU 缩略图缓存（存于已忽略的 `.lora_captioner_cache/thumbs/`）。
 - **断点续跑与原子写入**：打标默认跳过已有非空 `.txt`，筛选默认跳过已完成/低清记录，中断后重跑无缝继续。
 - **质检与批量词条编辑**：一键检查缺 `.txt`、空文件、含中日韩字符、缺触发词、残留标记与长度异常；支持批量查找替换（含正则）、去禁用词、补触发词前缀（默认先预览再写入）。
 - **独立 `scripts/` 命令行工具**：提供精确（SHA-256）+ 近似（64-bit dHash）图片去重脚本（`dedupe_images.py`）、通用 LoRA `.safetensors` metadata 自动写入脚本（`auto_lora_metadata.py`，内置原子写入器，兼容任意训练器；可选读取 OneTrainer 工作目录与调用本地 VLM 结合样图总结），以及旧版独立初筛（`quality_filter.py`）和离线 HTML 点选页脚本（`build_review_gallery.py`）。

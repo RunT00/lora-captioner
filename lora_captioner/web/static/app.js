@@ -711,6 +711,7 @@ function renderThumbGrid(options = {}) {
     media.className = "thumb-media";
     const img = document.createElement("img");
     img.loading = "lazy";
+    img.decoding = "async";
     img.src = `/api/thumb?path=${encodeURIComponent(item.rel_path)}`;
     img.alt = item.name;
     media.appendChild(img);
@@ -2573,6 +2574,7 @@ function renderCurationGrid(options = {}) {
     media.className = "thumb-media";
     const img = document.createElement("img");
     img.loading = "lazy";
+    img.decoding = "async";
     img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
     img.alt = it.name;
     media.appendChild(img);
@@ -5720,6 +5722,8 @@ function renderPrepSideList() {
       const thumb = document.createElement("img");
       thumb.className = "prep-cluster-thumb";
       const primary = cl.members[0];
+      thumb.loading = "lazy";
+      thumb.decoding = "async";
       if (primary) thumb.src = `/api/thumb?path=${encodeURIComponent(primary.rel_path)}`;
       const info = document.createElement("div");
       info.className = "prep-cluster-info";
@@ -5764,6 +5768,7 @@ function renderPrepSideList() {
     media.className = "thumb-media";
     const img = document.createElement("img");
     img.loading = "lazy";
+    img.decoding = "async";
     img.src = `/api/thumb?path=${encodeURIComponent(it.rel_path)}`;
     img.alt = it.name;
     media.appendChild(img);
@@ -5841,6 +5846,13 @@ function renderPrepStage() {
       singleEl.scrollTop = 0;
       prepImg.dataset.loadedFolder = state.folder || "";
       prepImg.dataset.loadedPath = rawItem.rel_path;
+      prepImg.onload = () => {
+        if (!state.prep.scanned && prepImg.dataset.loadedPath === rawItem.rel_path && (!rawItem.width || !rawItem.height) && prepImg.naturalWidth > 0) {
+          rawItem.width = prepImg.naturalWidth;
+          rawItem.height = prepImg.naturalHeight;
+          $("prepStageMeta").textContent = `${rawItem.width}×${rawItem.height}`;
+        }
+      };
       prepImg.src = nextSrc;
     }
     singleEl.classList.remove("hidden");
@@ -5936,6 +5948,7 @@ function renderPrepStage() {
       wrap.className = "prep-member-img-wrap";
       const img = document.createElement("img");
       img.loading = "lazy";
+      img.decoding = "async";
       img.src = `/api/thumb?path=${encodeURIComponent(m.rel_path)}`;
       img.alt = m.name;
       wrap.appendChild(img);
