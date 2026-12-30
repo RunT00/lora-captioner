@@ -139,9 +139,10 @@
       </div>
 
       <div class="prep-panel-scroll">
-        <section class="ui-zone prep-card">
+        <section id="prepScanCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secScan" data-i18n-title="prep.scanNoteTitle" title="先按文件大小 + SHA-256 查完全重复，再用 64-bit dHash 聚类相似图">去重扫描</span>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepScanCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
           </div>
           <p class="ui-zone-desc" data-i18n="prep.scanNote">找出完全相同和连拍相似的图。</p>
           <div class="row-gap">
@@ -157,10 +158,13 @@
           <button id="prepRunScanBtn" class="btn btn-accent" style="width:100%;" data-i18n="prep.runScan">开始扫描</button>
         </section>
 
-        <section class="ui-zone prep-card">
+        <section id="prepFaceCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secFace" data-i18n-title="prep.faceNoteTitle" title="基于 InsightFace / ArcFace，需另装可选插件，不影响其他功能">人脸筛查</span>
-            <span id="prepFacePluginBadge" class="prep-plugin-badge muted" role="button" tabindex="0" title="点击检测扫脸插件状态" data-i18n="prep.faceNotChecked" data-i18n-title="prep.faceCheckTitle">待检测</span>
+            <div class="ui-zone-head-right">
+              <span id="prepFacePluginBadge" class="prep-plugin-badge muted" role="button" tabindex="0" title="点击检测扫脸插件状态" data-i18n="prep.faceNotChecked" data-i18n-title="prep.faceCheckTitle">待检测</span>
+              <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepFaceCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            </div>
           </div>
           <p id="prepFaceHintText" class="ui-zone-desc" data-i18n="prep.faceNote">识别无脸、多人、非本人和大侧脸。</p>
           <div id="prepFaceInstallRow" class="row-gap hidden">
@@ -197,9 +201,10 @@
           <div id="prepFaceRefInfo" class="muted prep-note"></div>
         </section>
 
-        <section class="ui-zone prep-card">
+        <section id="prepSampleCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secSample" data-i18n-title="prep.secSampleTitle" title="按目录上限、横竖图比例与清晰度做均衡抽样（可选）">均衡抽样</span>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepSampleCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
           </div>
           <div class="prep-form-grid">
             <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
@@ -229,9 +234,10 @@
           <button id="prepApplySampleBtn" class="btn btn-primary" style="width:100%;" data-i18n="prep.applySample">应用抽样</button>
         </section>
 
-        <section class="ui-zone prep-card">
+        <section id="prepExportCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secExport" data-i18n-title="prep.secExportTitle" title="导出轻量副本，不会修改原图">导出副本</span>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepExportCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
           </div>
           <label class="field">
             <span data-i18n="prep.exportDir">输出目录</span>
@@ -277,9 +283,10 @@
           </div>
         </section>
 
-        <section class="ui-zone prep-card">
+        <section id="prepMoveDupesCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secMoveDupes" data-i18n-title="prep.moveDupesNoteTitle" title="剪切重复原图到隔离目录，保留相对路径并生成 dedupe_move_report.csv；执行前会确认">移走重复图</span>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepMoveDupesCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
           </div>
           <p class="ui-zone-desc" data-i18n="prep.moveDupesNote">把重复原图移到隔离目录（会先确认）。</p>
           <label class="field">
@@ -393,6 +400,7 @@
           <div class="ui-zone-actions">
             <button id="recaptionOptsToggleBtn" class="btn btn-ghost btn-sm" type="button" title="调整单图重打预设和参数" data-i18n="editor.recaptionOpts" data-i18n-title="editor.recaptionOptsTitle">参数</button>
             <button id="recaptionOneBtn" class="btn btn-ghost btn-sm" data-i18n="editor.recaptionOne">VLM 重打</button>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="recaptionFeedbackZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
           </div>
         </div>
         <div id="recaptionStatusBar" class="recaption-status-bar hidden" role="status" aria-live="polite">
@@ -422,34 +430,39 @@
           <button class="chip dec-skip" data-cur-decision="skip"><span data-i18n="cur.dec.skip">Skip</span> <span id="curDecSkip">0</span></button>
           <button class="chip" data-cur-decision="unset"><span data-i18n="cur.dec.unset">未标</span> <span id="curDecUnset">0</span></button>
         </div>
-        <div class="cur-select-row">
-          <select id="curFramingSelect" title="按景别筛选" data-i18n-title="cur.framingTitle">
-            <option value="" data-i18n="cur.framingAll">全部景别</option>
-          </select>
-          <select id="curAngleSelect" title="按角度筛选" data-i18n-title="cur.angleTitle">
-            <option value="" data-i18n="cur.angleAll">全部角度</option>
-          </select>
-        </div>
-        <div class="cur-toggle-row">
-          <label class="inline-check"><input id="curNoBlurCheck" type="checkbox" /><span data-i18n="cur.noBlur">无模糊</span></label>
-          <label class="inline-check"><input id="curNoWmCheck" type="checkbox" /><span data-i18n="cur.noWm">无水印</span></label>
-          <label class="inline-check"><input id="curDupResCheck" type="checkbox" /><span data-i18n="cur.dupRes">重复分辨率</span></label>
-          <label class="inline-check"><input id="curOnlyMatchCheck" type="checkbox" /><span data-i18n="cur.onlyMatch">仅主题匹配</span></label>
-          <select id="curMinScoreSelect" class="cur-score-select" title="最低主题匹配分" data-i18n-title="cur.scoreTitle">
-            <option value="0" data-i18n="cur.scoreAll">全部分数</option>
-            <option value="3" data-i18n="cur.score3">≥3 分</option>
-            <option value="4" data-i18n="cur.score4">≥4 分</option>
-            <option value="5" data-i18n="cur.score5">5 分</option>
-          </select>
-        </div>
         <input id="curSearchInput" class="search-input" type="text" placeholder="搜索路径 / 备注 / 初标..." data-i18n-placeholder="cur.searchPlaceholder" />
-        <div class="cur-bulk-row">
-          <span class="muted cur-bulk-label" data-i18n="cur.bulk">批量</span>
-          <button id="curBulkTrainBtn" class="chip" title="将当前筛选结果全部设为 Train" data-i18n="cur.bulkTrain" data-i18n-title="cur.bulkTrainTitle">全 Train</button>
-          <button id="curBulkSkipBtn" class="chip" title="将当前筛选结果全部设为 Skip" data-i18n="cur.bulkSkip" data-i18n-title="cur.bulkSkipTitle">全 Skip</button>
-          <button id="curBulkClearBtn" class="chip" title="清除当前筛选结果的标记" data-i18n="cur.bulkClear" data-i18n-title="cur.bulkClearTitle">清标记</button>
-          <button id="curAutoValBtn" class="chip dec-val-btn" title="从干净 Train 中按景别/角度分层抽选 Val" data-i18n="cur.autoVal" data-i18n-title="cur.autoValTitle">抽 Val</button>
-        </div>
+        <details id="curAdvancedFiltersDetails" class="matrix-panel cur-adv-filters" open>
+          <summary data-i18n="cur.advancedFilters">高级筛选</summary>
+          <div class="cur-adv-filters-body">
+            <div class="cur-select-row">
+              <select id="curFramingSelect" title="按景别筛选" data-i18n-title="cur.framingTitle">
+                <option value="" data-i18n="cur.framingAll">全部景别</option>
+              </select>
+              <select id="curAngleSelect" title="按角度筛选" data-i18n-title="cur.angleTitle">
+                <option value="" data-i18n="cur.angleAll">全部角度</option>
+              </select>
+            </div>
+            <div class="cur-toggle-row">
+              <label class="inline-check"><input id="curNoBlurCheck" type="checkbox" /><span data-i18n="cur.noBlur">无模糊</span></label>
+              <label class="inline-check"><input id="curNoWmCheck" type="checkbox" /><span data-i18n="cur.noWm">无水印</span></label>
+              <label class="inline-check"><input id="curDupResCheck" type="checkbox" /><span data-i18n="cur.dupRes">重复分辨率</span></label>
+              <label class="inline-check"><input id="curOnlyMatchCheck" type="checkbox" /><span data-i18n="cur.onlyMatch">仅主题匹配</span></label>
+              <select id="curMinScoreSelect" class="cur-score-select" title="最低主题匹配分" data-i18n-title="cur.scoreTitle">
+                <option value="0" data-i18n="cur.scoreAll">全部分数</option>
+                <option value="3" data-i18n="cur.score3">≥3 分</option>
+                <option value="4" data-i18n="cur.score4">≥4 分</option>
+                <option value="5" data-i18n="cur.score5">5 分</option>
+              </select>
+            </div>
+            <div class="cur-bulk-row">
+              <span class="muted cur-bulk-label" data-i18n="cur.bulk">批量</span>
+              <button id="curBulkTrainBtn" class="chip" title="将当前筛选结果全部设为 Train" data-i18n="cur.bulkTrain" data-i18n-title="cur.bulkTrainTitle">全 Train</button>
+              <button id="curBulkSkipBtn" class="chip" title="将当前筛选结果全部设为 Skip" data-i18n="cur.bulkSkip" data-i18n-title="cur.bulkSkipTitle">全 Skip</button>
+              <button id="curBulkClearBtn" class="chip" title="清除当前筛选结果的标记" data-i18n="cur.bulkClear" data-i18n-title="cur.bulkClearTitle">清标记</button>
+              <button id="curAutoValBtn" class="chip dec-val-btn" title="从干净 Train 中按景别/角度分层抽选 Val" data-i18n="cur.autoVal" data-i18n-title="cur.autoValTitle">抽 Val</button>
+            </div>
+          </div>
+        </details>
         <details class="matrix-panel">
           <summary data-i18n="cur.matrixSummary">景别 × 角度分布（点击单元格筛选）</summary>
           <div id="curMatrixBox" class="matrix-box"></div>
@@ -519,20 +532,28 @@
         <button id="curBucketCancelBtn" class="btn btn-ghost btn-sm" data-i18n="cur.bucketCancel">取消</button>
       </div>
 
-      <div id="curMetaGrid" class="cur-meta-grid"></div>
+      <section id="curMetaZone" class="ui-zone cur-meta-zone">
+        <div class="ui-zone-head">
+          <span class="ui-zone-title" data-i18n="cur.metaHeader">质检详情</span>
+          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curMetaZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+        </div>
+        <div id="curMetaGrid" class="cur-meta-grid"></div>
+      </section>
 
       <section id="curNoteZone" class="ui-zone cur-note-zone">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="cur.noteHeader" data-i18n-title="cur.noteHeaderTitle" title="主题匹配说明 (match_reason) 与质检备注 (note)">匹配说明与备注</span>
+          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curNoteZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
         </div>
         <div id="curNoteBox" class="cur-readonly-box muted">—</div>
       </section>
 
-      <div class="row-resizer" data-row-resize="curNoteZone" data-row-target="curNoteZone" data-row-dir="top" data-row-min="68" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
+      <div id="curNoteResizer" class="row-resizer" data-row-resize="curNoteZone" data-row-target="curNoteZone" data-row-dir="top" data-row-min="68" role="separator" aria-orientation="horizontal" title="拖拽调整区域高度（双击重置）" data-i18n-title="layout.rowResizeTitle"></div>
 
       <section id="curCaptionZone" class="ui-zone ui-zone-fill">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="cur.captionHeader" data-i18n-title="cur.captionHeaderTitle" title="VLM 质检时生成的初标描述 (caption)">VLM 初标</span>
+          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curCaptionZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
         </div>
         <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
       </section>
@@ -663,10 +684,13 @@
         <span data-i18n="meta.genHeader" data-i18n-title="meta.genHintTitle" title="结果仅填入表单，点击写入后才落盘">自动提取与生成</span>
       </div>
 
-      <section class="ui-zone meta-paths-zone">
+      <section id="metaPathsZone" class="ui-zone meta-paths-zone">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="meta.pathsHeader" data-i18n-title="meta.pathsHeaderTip" title="按模型分别记住关联目录">关联目录</span>
-          <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch" data-i18n-title="meta.autoMatchTitle" title="从根目录按模型名自动匹配">自动匹配</button>
+          <div class="ui-zone-head-right">
+            <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch" data-i18n-title="meta.autoMatchTitle" title="从根目录按模型名自动匹配">自动匹配</button>
+            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="metaPathsZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+          </div>
         </div>
 
         <label class="field" data-i18n-title="meta.wsLabelTip" title="可选，如 OneTrainer workspace 目录">

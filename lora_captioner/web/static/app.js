@@ -816,6 +816,12 @@ function selectImage(relPath, skipDirtyCheck = false) {
   $("captionTextarea").value = item.caption || "";
   syncCaptionEditorReadonly(item);
   updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
   renderIssueBadges(item);
   renderZhTranslation(item);
   restoreRecaptionFeedback(item.rel_path);
@@ -902,7 +908,10 @@ function renderZhTranslation(item) {
   if (resizer) resizer.classList.toggle("hidden", Boolean(state.zhCollapsed));
   textEl.textContent = zh;
   if (badge) badge.classList.toggle("hidden", !item.zh_outdated);
-  if (toggleBtn) toggleBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+  if (toggleBtn) {
+    toggleBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    toggleBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
 }
 
 async function clearCurrentZhTranslation() {
@@ -959,6 +968,12 @@ function replaceItemInState(updated) {
     syncCaptionEditorReadonly(updated);
     state.dirty = false;
     updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
     renderIssueBadges(updated);
     renderZhTranslation(updated);
   }
@@ -1261,7 +1276,6 @@ async function openFolder(folderPath, options = {}) {
     state.folder = data.folder;
     state.recursive = Boolean(data.recursive);
     if (switchedFolder) {
-      state.zhCollapsed = false;
       state.prep.loaded = false;
       state.prep.scanned = false;
       state.prep.items = [];
@@ -1298,6 +1312,12 @@ async function openFolder(folderPath, options = {}) {
         renderIssueBadges(sel);
         renderZhTranslation(sel);
         updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
       }
     } else if (state.filtered.length) {
       selectImage(state.filtered[0].rel_path, true);
@@ -1309,6 +1329,12 @@ async function openFolder(folderPath, options = {}) {
       syncCaptionEditorReadonly(null);
       renderZhTranslation(null);
       updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
     }
     if (!silent) toast(t("toast.openedFolder", { n: data.total }));
     if (state.mode === "curation") {
@@ -1389,6 +1415,12 @@ async function refreshDataset(options = {}) {
       renderIssueBadges(sel);
       renderZhTranslation(sel);
       updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
     }
   } catch (err) {
     if (seq === state.folderLoadSeq) toast(err.message, "err");
@@ -1985,6 +2017,12 @@ function wireEvents() {
   $("captionTextarea").addEventListener("input", () => {
     state.dirty = true;
     updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
   });
 
   $("insertTriggerBtn").addEventListener("click", () => {
@@ -1996,6 +2034,12 @@ function wireEvents() {
       $("captionTextarea").value = cur ? `${tw}${sep}${cur}` : tw;
       state.dirty = true;
       updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
     }
   });
 
@@ -2013,12 +2057,21 @@ function wireEvents() {
     $("captionTextarea").value = item.caption || "";
     state.dirty = false;
     updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
   });
   $("saveBtn").addEventListener("click", () => saveCurrent(false));
   $("saveNextBtn").addEventListener("click", () => saveCurrent(true));
   $("deleteImgBtn").addEventListener("click", deleteCurrentImage);
   $("zhToggleBtn").addEventListener("click", () => {
     state.zhCollapsed = !state.zhCollapsed;
+    const cur = loadCollapsedZones();
+    cur.zhTranslationPanel = state.zhCollapsed;
+    saveCollapsedZones(cur);
     renderZhTranslation(getSelectedItem());
   });
   $("zhClearBtn").addEventListener("click", clearCurrentZhTranslation);
@@ -3162,6 +3215,12 @@ async function deleteCurrentImage() {
       renderZhTranslation(null);
       restoreRecaptionFeedback(null);
       updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
     }
     const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
     toast(t("toast.deleted", { path: targetPath, extra }));
@@ -3787,6 +3846,12 @@ function rerenderForLanguage() {
     $("currentFileName").textContent = t("viewer.noneSelected");
   }
   updateCharCount();
+  updateCollapsibleZoneLabels();
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
 
   if (state.prep.loaded) {
     renderPrepAll();
@@ -5050,6 +5115,7 @@ function initPaneResizers() {
 }
 
 const LAYOUT_HEIGHTS_STORAGE_KEY = "lora_captioner.layout_heights";
+const COLLAPSED_ZONES_STORAGE_KEY = "lora_captioner.collapsed_zones";
 
 function loadLayoutHeights() {
   try {
@@ -5068,6 +5134,166 @@ function saveLayoutHeights(heights) {
   } catch {
     // Ignore storage errors.
   }
+}
+
+function loadCollapsedZones() {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_ZONES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCollapsedZones(map) {
+  try {
+    localStorage.setItem(COLLAPSED_ZONES_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function syncZoneResizers() {
+  const feedbackZone = $("recaptionFeedbackZone");
+  const feedbackResizer = $("feedbackZoneResizer");
+  if (feedbackZone && feedbackResizer) {
+    feedbackResizer.classList.toggle("hidden", feedbackZone.classList.contains("is-collapsed"));
+  }
+  const curNoteZone = $("curNoteZone");
+  const curCaptionZone = $("curCaptionZone");
+  const curNoteResizer = $("curNoteResizer");
+  if (curNoteZone && curCaptionZone && curNoteResizer) {
+    const hide = curNoteZone.classList.contains("is-collapsed")
+      || curCaptionZone.classList.contains("is-collapsed");
+    curNoteResizer.classList.toggle("hidden", hide);
+  }
+}
+
+function updateCollapsibleZoneLabels() {
+  document.querySelectorAll(".zone-collapse-btn[data-collapse-target]").forEach((btn) => {
+    const target = $(btn.dataset.collapseTarget);
+    const collapsed = Boolean(target && target.classList.contains("is-collapsed"));
+    btn.textContent = t(collapsed ? "layout.expand" : "layout.collapse");
+    btn.setAttribute("aria-expanded", String(!collapsed));
+  });
+}
+
+function initCollapsibleZones() {
+  const saved = loadCollapsedZones();
+  if (typeof saved.zhTranslationPanel === "boolean") {
+    state.zhCollapsed = saved.zhTranslationPanel;
+  }
+
+  document.querySelectorAll(".zone-collapse-btn[data-collapse-target]").forEach((btn) => {
+    const targetId = btn.dataset.collapseTarget;
+    const target = targetId ? $(targetId) : null;
+    if (!target) return;
+
+    if (saved[targetId] === true) {
+      target.classList.add("is-collapsed");
+    }
+
+    btn.addEventListener("click", () => {
+      const collapsed = target.classList.toggle("is-collapsed");
+      const cur = loadCollapsedZones();
+      cur[targetId] = collapsed;
+      saveCollapsedZones(cur);
+      updateCollapsibleZoneLabels();
+      syncZoneResizers();
+    });
+  });
+
+  const advDetails = $("curAdvancedFiltersDetails");
+  if (advDetails) {
+    if (saved.curAdvancedFiltersDetails === true) {
+      advDetails.open = false;
+    }
+    advDetails.addEventListener("toggle", () => {
+      const cur = loadCollapsedZones();
+      cur.curAdvancedFiltersDetails = !advDetails.open;
+      saveCollapsedZones(cur);
+    });
+  }
+
+  updateCollapsibleZoneLabels();
+  syncZoneResizers();
+}
+
+function measureZoneMinHeight(el) {
+  const style = getComputedStyle(el);
+  const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  const border = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+  const gap = parseFloat(style.rowGap) || 0;
+  const kids = Array.from(el.children).filter((c) => {
+    if (c.classList.contains("hidden")) return false;
+    return getComputedStyle(c).display !== "none";
+  });
+  let total = pad + border;
+  kids.forEach((c) => {
+    if (c.tagName === "TEXTAREA") {
+      total += parseFloat(getComputedStyle(c).minHeight) || 56;
+    } else if (c.classList.contains("cur-readonly-box")) {
+      total += 44;
+    } else {
+      total += c.getBoundingClientRect().height;
+    }
+  });
+  if (kids.length > 1) total += gap * (kids.length - 1);
+  return Math.ceil(total);
+}
+
+function computeRowResizerMaxHeight(handle, target, minH) {
+  if (handle.classList.contains("zone-bottom-resizer")) {
+    return Math.max(minH, Math.round(window.innerHeight * 0.65));
+  }
+  const pane = handle.closest(".sidebar, .editor");
+  if (!pane) return Math.max(minH, Math.round(window.innerHeight * 0.65));
+
+  const paneStyle = getComputedStyle(pane);
+  const panePad = (parseFloat(paneStyle.paddingTop) || 0) + (parseFloat(paneStyle.paddingBottom) || 0);
+  const paneGap = parseFloat(paneStyle.rowGap) || 0;
+  const paneInnerH = pane.clientHeight - panePad;
+
+  // Locate the direct child of `pane` containing `target` (e.g. prepGroupsDetails wraps prepGroupsBox).
+  let directOwner = target;
+  while (directOwner && directOwner.parentElement && directOwner.parentElement !== pane) {
+    directOwner = directOwner.parentElement;
+  }
+
+  const siblings = Array.from(pane.children).filter((c) => {
+    if (c.classList.contains("hidden")) return false;
+    return getComputedStyle(c).display !== "none";
+  });
+
+  let reserved = 0;
+  siblings.forEach((el) => {
+    if (el === directOwner) {
+      if (target !== directOwner) {
+        // Reserve non-target chrome (summary, padding, border) inside the wrapper.
+        const chrome = Math.max(0, el.getBoundingClientRect().height - target.getBoundingClientRect().height);
+        reserved += chrome;
+      }
+      return;
+    }
+    if (el.classList.contains("is-collapsed") || el.classList.contains("collapsed")) {
+      reserved += el.getBoundingClientRect().height;
+      return;
+    }
+    if (el.id === "captionZone" || el.classList.contains("ui-zone-fill")) {
+      reserved += Math.max(92, measureZoneMinHeight(el));
+      return;
+    }
+    if (el.classList.contains("thumb-grid") || el.classList.contains("meta-file-list") || el.classList.contains("prep-side-list")) {
+      reserved += 120;
+      return;
+    }
+    reserved += el.getBoundingClientRect().height;
+  });
+
+  const totalGap = siblings.length > 1 ? paneGap * (siblings.length - 1) : 0;
+  return Math.max(minH, Math.floor(paneInnerH - reserved - totalGap));
 }
 
 function initRowResizers() {
@@ -5106,12 +5332,6 @@ function initRowResizers() {
     handle.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      const inScrollPane = handle.classList.contains("zone-bottom-resizer");
-      const pane = handle.closest(".sidebar, .editor");
-      const paneH = pane ? pane.getBoundingClientRect().height : window.innerHeight;
-      const maxH = inScrollPane
-        ? Math.max(minH, Math.round(window.innerHeight * 0.65))
-        : Math.max(minH, Math.min(Math.round(paneH - 140), Math.round(paneH * 0.65)));
       const startY = e.clientY;
       const startH = target.getBoundingClientRect().height;
       let lastH = Math.round(startH);
@@ -5122,6 +5342,7 @@ function initRowResizers() {
 
       const onMove = (ev) => {
         const dy = ev.clientY - startY;
+        const maxH = computeRowResizerMaxHeight(handle, target, minH);
         const raw = dir === "bottom" ? startH - dy : startH + dy;
         lastH = Math.round(Math.min(maxH, Math.max(minH, raw)));
         target.style.height = `${lastH}px`;
@@ -5158,6 +5379,7 @@ async function init() {
   bulkEditPrefs.restore();
   prepPrefs.restore();
   initPaneResizers();
+  initCollapsibleZones();
   initRowResizers();
   setMode(getSavedMode(), { persist: false, load: false });
   try {
