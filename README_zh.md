@@ -143,6 +143,8 @@ lora_captioner/
 ├── vlm_client.py    # 零第三方依赖 OpenAI 兼容 VLM 客户端（urllib.request）
 ├── text_utils.py    # 输出清洗、Trigger 硬拼接、原子写 .txt、质检与批量编辑
 ├── engine.py        # 无状态批量打标引擎
+├── prep.py          # 零依赖去重聚类、均衡抽样、副本导出与隔离移动辅助
+├── face_filter.py   # 可选 InsightFace / ArcFace 人脸筛查插件
 ├── curation.py      # 内置锐度/VLM 质检引擎、分桶、标记、CSV/meta 读写与导出
 ├── lora_metadata.py # 通用 safetensors metadata 解析、VLM 总结与原子写入器
 ├── i18n.py          # 请求级双语后端提示辅助（en / zh-CN）

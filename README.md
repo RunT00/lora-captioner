@@ -143,6 +143,8 @@ lora_captioner/
 ├── vlm_client.py    # Zero-dependency OpenAI-compatible VLM client (urllib.request)
 ├── text_utils.py    # Output cleanup, trigger enforcement, atomic writes, QC, bulk edits
 ├── engine.py        # Stateless batch captioning engine
+├── prep.py          # Zero-dependency dedupe clustering, balanced sampling, export & move helpers
+├── face_filter.py   # Optional InsightFace / ArcFace face screening plugin
 ├── curation.py      # Built-in sharpness/VLM QC engine, bucketing, triage, CSV/meta I/O, export
 ├── lora_metadata.py # Trainer-agnostic safetensors metadata inspector, VLM summarizer & atomic writer
 ├── i18n.py          # Request-scoped bilingual backend message helper (en / zh-CN)

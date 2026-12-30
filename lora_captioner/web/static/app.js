@@ -101,6 +101,7 @@ const state = {
     existingMeta: {},
     pendingExtraKv: {},
     embeddedConfigKeys: [],
+    currentSummary: null,
     drafts: {},
     inspectSeq: 0,
     defaultRules: "",
@@ -4075,6 +4076,7 @@ function rerenderForLanguage() {
     showJobBanner(state.lastJob);
   }
   renderMetaFileList();
+  renderMetaCurrentSub();
   renderMetaExtraKv();
   updateMetaSaveStatus();
   if (state.metadata.lastPathChecks) renderMetaPathChecks(state.metadata.lastPathChecks);
@@ -4158,14 +4160,32 @@ function renderMetaFileList() {
   });
 }
 
+function renderMetaCurrentSub() {
+  const el = $("metaCurrentSub");
+  if (!el) return;
+  const info = state.metadata.currentSummary;
+  if (!info) {
+    el.textContent = "";
+    return;
+  }
+  const rank = info.ranks ? t("meta.currentSubRank", { ranks: info.ranks }) : "";
+  el.textContent = t("meta.currentSub", {
+    size: info.size_mb,
+    tensors: info.tensor_count,
+    rank,
+    te: info.has_te ? " · TE" : "",
+  });
+}
+
 function clearSelectedLora() {
   const m = state.metadata;
   m.selectedPath = "";
   m.existingMeta = {};
   m.pendingExtraKv = {};
   m.embeddedConfigKeys = [];
+  m.currentSummary = null;
   $("metaCurrentName").textContent = t("meta.noneSelected");
-  $("metaCurrentSub").textContent = "";
+  renderMetaCurrentSub();
   $("metaTitleInput").value = "";
   $("metaTriggerInput").value = "";
   $("metaWeightInput").value = "";
@@ -4558,7 +4578,13 @@ async function inspectLoraFile(filePath, options = {}) {
     m.embeddedConfigKeys = res.embedded_config_keys || [];
     $("metaCurrentName").textContent = res.name;
     const ranks = (res.detected_ranks || []).join("/");
-    $("metaCurrentSub").textContent = `${res.size_mb} MB · ${res.tensor_count} tensors${ranks ? ` · rank ${ranks}` : ""}${res.has_text_encoder_weights ? " · TE" : ""}`;
+    m.currentSummary = {
+      size_mb: res.size_mb,
+      tensor_count: res.tensor_count,
+      ranks,
+      has_te: Boolean(res.has_text_encoder_weights),
+    };
+    renderMetaCurrentSub();
     if (draft && draft.fields) {
       $("metaTitleInput").value = draft.fields["modelspec.title"] ?? "";
       $("metaTriggerInput").value = draft.fields.trigger_word ?? "";
@@ -6126,14 +6152,16 @@ function renderPrepStage() {
     const mb = (it.size_bytes / (1024 * 1024)).toFixed(2);
     let faceMeta = "";
     if (it.face_scanned) {
-      const simStr = it.face_sim !== null && it.face_sim !== undefined ? ` sim ${Number(it.face_sim).toFixed(2)}` : "";
+      const simStr = it.face_sim !== null && it.face_sim !== undefined
+        ? t("prep.faceSim", { sim: Number(it.face_sim).toFixed(2) })
+        : "";
       const poseStr = it.face_est_angle ? ` · ${it.face_est_angle}` : "";
       const frameStr = it.face_est_framing ? `/${it.face_est_framing}` : "";
-      faceMeta = ` · faces:${it.face_count}${simStr}${poseStr}${frameStr}`;
+      faceMeta = `${t("prep.faceMeta", { count: it.face_count, sim: simStr })}${poseStr}${frameStr}`;
     }
     const prefix = clusterLabel ? `${clusterLabel} · ` : "";
     $("prepStageTitle").textContent = it.rel_path;
-    $("prepStageMeta").textContent = `${prefix}${it.width}×${it.height} · ${mb}MB · sharp ${it.sharpness}${faceMeta} · ${prepBadgeInfo(it).label}`;
+    $("prepStageMeta").textContent = `${prefix}${it.width}×${it.height} · ${mb}MB · ${t("prep.sharpMeta", { sharp: it.sharpness })}${faceMeta} · ${prepBadgeInfo(it).label}`;
     const prepImg = $("prepPreviewImg");
     const nextSrc = `/api/image?path=${encodeURIComponent(it.rel_path)}`;
     if (prepImg.dataset.loadedPath !== it.rel_path || prepImg.dataset.loadedFolder !== (state.folder || "")) {
@@ -6223,7 +6251,7 @@ function renderPrepStage() {
       const dims = document.createElement("div");
       dims.className = "muted mono";
       const mb = (m.size_bytes / (1024 * 1024)).toFixed(2);
-      dims.textContent = `${m.width}×${m.height} · ${mb}MB · sharp ${m.sharpness}`;
+      dims.textContent = `${m.width}×${m.height} · ${mb}MB · ${t("prep.sharpMeta", { sharp: m.sharpness })}`;
       const actions = document.createElement("div");
       actions.className = "prep-member-actions";
       if (!m.is_cluster_primary) {

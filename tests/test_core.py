@@ -832,7 +832,7 @@ class CoreTests(unittest.TestCase):
                     "modelspec.architecture": "Krea-2/lora",
                     "modelspec.hash_sha256": "0xdeadbeef",
                     "ot_config": '{"transformer":{"model_name":"/path/to/base.safetensors"}}',
-                    "ss_datasets": '[{"subsets":[{"image_dir":"/home/user/data"}]}]',
+                    "ss_datasets": '[{"subsets":[{"image_dir":"/path/to/data"}]}]',
                 },
                 "blocks.0.attn.lora_A.weight": {
                     "dtype": "BF16",
