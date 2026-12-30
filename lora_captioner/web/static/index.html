@@ -24,13 +24,13 @@
     <div class="folder-bar">
       <input id="folderInput" type="text" placeholder="数据集路径，如 /path/to/my_lora" data-i18n-placeholder="topbar.folderPlaceholder" list="recentFoldersList" />
       <datalist id="recentFoldersList"></datalist>
-      <button id="pickFolderBtn" class="btn btn-ghost" title="选择文件夹" data-i18n="topbar.browse" data-i18n-title="topbar.browseTitle">浏览</button>
+      <button id="pickFolderBtn" class="btn btn-ghost btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
       <label class="inline-check" title="递归扫描子目录" data-i18n-title="topbar.recursiveTitle">
         <input id="recursiveCheck" type="checkbox" />
         <span data-i18n="topbar.recursive">子目录</span>
       </label>
       <button id="openFolderBtn" class="btn btn-primary" data-i18n="topbar.open">打开</button>
-      <button id="refreshFolderBtn" class="btn btn-ghost" title="重新扫描当前目录，同步磁盘变化" data-i18n="topbar.refresh" data-i18n-title="topbar.refreshTitle">刷新</button>
+      <button id="refreshFolderBtn" class="btn btn-ghost btn-icon" type="button" data-icon="refresh" title="重新扫描当前目录，同步磁盘变化" aria-label="刷新" data-i18n-aria-label="topbar.refresh" data-i18n-title="topbar.refreshTitle"></button>
       <span id="folderLoadStatus" class="folder-load-status hidden" role="status" aria-live="polite">
         <span class="mini-spinner" aria-hidden="true"></span>
         <span id="folderLoadText" data-i18n="topbar.loading">加载中...</span>
@@ -49,10 +49,10 @@
         <button id="openCurationExportBtn" class="btn btn-ghost" data-i18n="topbar.curationExport" data-i18n-title="topbar.curationExportTitle" title="导出 Train/Val 或按分组桶导出">导出</button>
       </span>
       <span id="metadataTopActions" class="top-action-group hidden">
-        <button id="metaRefreshBtn" class="btn btn-ghost" title="移除不存在的文件，并扫描加入新增文件" data-i18n="topbar.refresh" data-i18n-title="meta.refreshTitle">刷新</button>
+        <button id="metaRefreshBtn" class="btn btn-ghost btn-icon" type="button" data-icon="refresh" title="移除不存在的文件，并扫描加入新增文件" aria-label="刷新" data-i18n-aria-label="topbar.refresh" data-i18n-title="meta.refreshTitle"></button>
         <button id="openMetaSettingsBtn" class="btn btn-ghost" data-i18n="meta.settingsBtn" data-i18n-title="meta.settingsBtnTitle" title="配置常用根目录、默认值与 VLM 参数">模型设置</button>
       </span>
-      <button id="openSettingsModalBtn" class="btn btn-ghost" data-i18n="topbar.settings" data-i18n-title="topbar.settingsTitle" title="配置全局 VLM 接口">设置</button>
+      <button id="openSettingsModalBtn" class="btn btn-ghost btn-icon" type="button" data-icon="settings" title="配置全局 VLM 接口" aria-label="设置" data-i18n-aria-label="topbar.settings" data-i18n-title="topbar.settingsTitle"></button>
     </div>
   </header>
 
@@ -115,9 +115,9 @@
           <button id="prepPromoteBtn" class="btn btn-primary btn-sm hidden" data-i18n="prep.promote">设为主副本</button>
           <button id="prepClearBtn" class="btn btn-ghost btn-sm hidden" data-i18n="prep.clearOverride">恢复自动</button>
           <button id="prepBackClusterBtn" class="btn btn-ghost btn-sm hidden" title="返回当前聚类的并排对比视图" data-i18n="prep.backToCluster" data-i18n-title="prep.backToClusterTitle">返回聚类</button>
-          <button id="prepPrevBtn" class="btn btn-ghost btn-sm hidden" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
+          <button id="prepPrevBtn" class="btn btn-ghost btn-sm btn-icon hidden" type="button" data-icon="chevron-left" title="快捷键 ←" aria-label="上一张" data-i18n-aria-label="viewer.prev" data-i18n-title="viewer.prevTitle"></button>
           <span id="prepNavIndex" class="muted mono prep-nav-index hidden"></span>
-          <button id="prepNextBtn" class="btn btn-ghost btn-sm hidden" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
+          <button id="prepNextBtn" class="btn btn-ghost btn-sm btn-icon hidden" type="button" data-icon="chevron-right" title="快捷键 →" aria-label="下一张" data-i18n-aria-label="viewer.next" data-i18n-title="viewer.nextTitle"></button>
         </div>
       </div>
 
@@ -142,7 +142,7 @@
         <section id="prepScanCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secScan" data-i18n-title="prep.scanNoteTitle" title="先按文件大小 + SHA-256 查完全重复，再用 64-bit dHash 聚类相似图">去重扫描</span>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepScanCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="prepScanCard" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
           <p class="ui-zone-desc" data-i18n="prep.scanNote">找出完全相同和连拍相似的图。</p>
           <div class="row-gap">
@@ -163,7 +163,7 @@
             <span class="ui-zone-title" data-i18n="prep.secFace" data-i18n-title="prep.faceNoteTitle" title="基于 InsightFace / ArcFace，需另装可选插件，不影响其他功能">人脸筛查</span>
             <div class="ui-zone-head-right">
               <span id="prepFacePluginBadge" class="prep-plugin-badge muted" role="button" tabindex="0" title="点击检测扫脸插件状态" data-i18n="prep.faceNotChecked" data-i18n-title="prep.faceCheckTitle">待检测</span>
-              <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepFaceCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+              <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="prepFaceCard" aria-expanded="true" title="收起" aria-label="收起"></button>
             </div>
           </div>
           <p id="prepFaceHintText" class="ui-zone-desc" data-i18n="prep.faceNote">识别无脸、多人、非本人和大侧脸。</p>
@@ -204,7 +204,7 @@
         <section id="prepSampleCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secSample" data-i18n-title="prep.secSampleTitle" title="按目录上限、横竖图比例与清晰度做均衡抽样（可选）">均衡抽样</span>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepSampleCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="prepSampleCard" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
           <div class="prep-form-grid">
             <label class="field" data-i18n-title="prep.zeroOffTitle" title="填 0 表示不限制">
@@ -237,13 +237,13 @@
         <section id="prepExportCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secExport" data-i18n-title="prep.secExportTitle" title="导出轻量副本，不会修改原图">导出副本</span>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepExportCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="prepExportCard" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
           <label class="field">
             <span data-i18n="prep.exportDir">输出目录</span>
             <div class="row-gap">
               <input id="prepExportDirInput" class="flex-1" type="text" placeholder="datasets/raw/demo_dataset_prep" />
-              <button id="prepPickExportDirBtn" class="btn btn-ghost btn-sm" data-i18n="topbar.browse">浏览</button>
+              <button id="prepPickExportDirBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
             </div>
           </label>
           <div class="prep-form-grid">
@@ -286,14 +286,14 @@
         <section id="prepMoveDupesCard" class="ui-zone prep-card">
           <div class="ui-zone-head">
             <span class="ui-zone-title" data-i18n="prep.secMoveDupes" data-i18n-title="prep.moveDupesNoteTitle" title="剪切重复原图到隔离目录，保留相对路径并生成 dedupe_move_report.csv；执行前会确认">移走重复图</span>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="prepMoveDupesCard" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="prepMoveDupesCard" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
           <p class="ui-zone-desc" data-i18n="prep.moveDupesNote">把重复原图移到隔离目录（会先确认）。</p>
           <label class="field">
             <span data-i18n="prep.moveDupesDir">隔离目录</span>
             <div class="row-gap">
               <input id="prepMoveDupesDirInput" class="flex-1" type="text" placeholder="/path/to/demo_dataset_dupes" />
-              <button id="prepPickMoveDupesDirBtn" class="btn btn-ghost btn-sm" data-i18n="topbar.browse">浏览</button>
+              <button id="prepPickMoveDupesDirBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
             </div>
           </label>
           <div class="row-gap">
@@ -338,9 +338,9 @@
           <span id="currentFileMeta" class="muted"></span>
         </div>
         <div class="viewer-nav">
-          <button id="prevBtn" class="btn btn-ghost btn-sm" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
+          <button id="prevBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="chevron-left" title="快捷键 ←" aria-label="上一张" data-i18n-aria-label="viewer.prev" data-i18n-title="viewer.prevTitle"></button>
           <span id="indexIndicator" class="muted mono">0 / 0</span>
-          <button id="nextBtn" class="btn btn-ghost btn-sm" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
+          <button id="nextBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="chevron-right" title="快捷键 →" aria-label="下一张" data-i18n-aria-label="viewer.next" data-i18n-title="viewer.nextTitle"></button>
         </div>
       </div>
       <div id="imageStage" class="image-stage">
@@ -372,8 +372,8 @@
         <textarea id="captionTextarea" placeholder="写英文描述…（Ctrl+S 保存，Ctrl+Enter 保存并下一张）" data-i18n-placeholder="editor.textareaPlaceholder" spellcheck="true"></textarea>
 
         <div class="editor-primary-row">
-          <button id="revertBtn" class="btn btn-ghost btn-sm" data-i18n="editor.revert" data-i18n-title="editor.revertTitle" title="放弃修改，恢复已保存内容">撤销</button>
-          <button id="saveBtn" class="btn btn-primary btn-sm" data-i18n="editor.save" data-i18n-title="editor.saveTitle" title="保存（Ctrl+S）">保存</button>
+          <button id="revertBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="undo" title="放弃修改，恢复已保存内容" aria-label="撤销" data-i18n-aria-label="editor.revert" data-i18n-title="editor.revertTitle"></button>
+          <button id="saveBtn" class="btn btn-primary btn-sm btn-icon" type="button" data-icon="save" title="保存（Ctrl+S）" aria-label="保存" data-i18n-aria-label="editor.save" data-i18n-title="editor.saveTitle"></button>
           <button id="saveNextBtn" class="btn btn-accent btn-sm" data-i18n="editor.saveNext" data-i18n-title="editor.saveNextTitle" title="保存并切到下一张（Ctrl+Enter）">保存并下一张</button>
         </div>
       </section>
@@ -385,8 +385,8 @@
           <span class="ui-zone-title" data-i18n="editor.zhTitle" data-i18n-title="editor.zhTitleTip" title="仅供阅读对照，不会写入 .txt 文件">中文对照</span>
           <span id="zhOutdatedBadge" class="issue-pill zh-outdated-pill hidden" data-i18n="editor.zhOutdated" data-i18n-title="editor.zhOutdatedTitle" title="英文已修改，译文可能不一致">可能过期</span>
           <div class="ui-zone-actions">
-            <button id="zhToggleBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" data-i18n="editor.zhHide">收起</button>
-            <button id="zhClearBtn" class="btn btn-ghost btn-sm zh-mini-btn" type="button" title="清除中文对照" data-i18n="editor.zhClear" data-i18n-title="editor.zhClearTitle">清除</button>
+            <button id="zhClearBtn" class="btn btn-ghost btn-sm btn-icon zh-mini-btn zh-clear-btn" type="button" data-icon="trash" title="清除中文对照" aria-label="清除" data-i18n-aria-label="editor.zhClear" data-i18n-title="editor.zhClearTitle"></button>
+            <button id="zhToggleBtn" class="btn btn-ghost btn-sm btn-icon zh-mini-btn" type="button" data-icon="chevron-up" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
         </div>
         <div id="zhTranslationText" class="zh-trans-text"></div>
@@ -398,9 +398,9 @@
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="editor.feedbackTitle" data-i18n-title="editor.feedbackTitleTip" title="可选：输入中英文修改意见，Ctrl+Enter 直接按意见重打">修改意见</span>
           <div class="ui-zone-actions">
-            <button id="recaptionOptsToggleBtn" class="btn btn-ghost btn-sm" type="button" title="调整单图重打预设和参数" data-i18n="editor.recaptionOpts" data-i18n-title="editor.recaptionOptsTitle">参数</button>
+            <button id="recaptionOptsToggleBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="sliders" title="调整单图重打预设和参数" aria-label="参数" data-i18n-aria-label="editor.recaptionOpts" data-i18n-title="editor.recaptionOptsTitle"></button>
             <button id="recaptionOneBtn" class="btn btn-ghost btn-sm" data-i18n="editor.recaptionOne">VLM 重打</button>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="recaptionFeedbackZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="recaptionFeedbackZone" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
         </div>
         <div id="recaptionStatusBar" class="recaption-status-bar hidden" role="status" aria-live="polite">
@@ -412,7 +412,7 @@
 
       <div class="editor-footer-row">
         <div id="editorHint" class="editor-hint muted" data-i18n="editor.hint" data-i18n-title="editor.hintTitle" title="Ctrl+S 保存 · Ctrl+Enter 保存并下一张 · Alt+←/→ 切图 · 点击图片放大">Ctrl+S 保存 · Alt+←/→ 切图</div>
-        <button id="deleteImgBtn" class="btn btn-danger-outline btn-sm" title="永久删除图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除</button>
+        <button id="deleteImgBtn" class="btn btn-danger-outline btn-sm btn-icon" type="button" data-icon="trash" title="永久删除图片及同名 .txt（不可恢复）" aria-label="删除" data-i18n-aria-label="editor.delete" data-i18n-title="editor.deleteTitle"></button>
       </div>
     </aside>
   </main>
@@ -483,9 +483,9 @@
           <span id="curCurrentFileMeta" class="muted"></span>
         </div>
         <div class="viewer-nav">
-          <button id="curPrevBtn" class="btn btn-ghost btn-sm" title="快捷键 ←" data-i18n="viewer.prev" data-i18n-title="viewer.prevTitle">← 上一张</button>
+          <button id="curPrevBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="chevron-left" title="快捷键 ←" aria-label="上一张" data-i18n-aria-label="viewer.prev" data-i18n-title="viewer.prevTitle"></button>
           <span id="curIndexIndicator" class="muted mono">0 / 0</span>
-          <button id="curNextBtn" class="btn btn-ghost btn-sm" title="快捷键 →" data-i18n="viewer.next" data-i18n-title="viewer.nextTitle">下一张 →</button>
+          <button id="curNextBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="chevron-right" title="快捷键 →" aria-label="下一张" data-i18n-aria-label="viewer.next" data-i18n-title="viewer.nextTitle"></button>
         </div>
       </div>
       <div id="curImageStage" class="image-stage">
@@ -509,7 +509,7 @@
         <button id="curBtnTrain" class="btn btn-train" title="快捷键 T" data-i18n-title="cur.btnTrainTitle">Train (T)</button>
         <button id="curBtnVal" class="btn btn-val" title="快捷键 V" data-i18n-title="cur.btnValTitle">Val (V)</button>
         <button id="curBtnSkip" class="btn btn-skip" title="快捷键 S" data-i18n-title="cur.btnSkipTitle">Skip (S)</button>
-        <button id="curBtnClear" class="btn btn-ghost" title="清除标记" data-i18n="cur.btnClear" data-i18n-title="cur.btnClearTitle">清除</button>
+        <button id="curBtnClear" class="btn btn-ghost btn-icon" type="button" data-icon="x" title="清除标记" aria-label="清除" data-i18n-aria-label="cur.btnClear" data-i18n-title="cur.btnClearTitle"></button>
       </div>
       <div class="row-between">
         <label class="inline-check"><input id="curAutoNextCheck" type="checkbox" checked /><span data-i18n="cur.autoNext">标完下一张</span></label>
@@ -535,7 +535,7 @@
       <section id="curMetaZone" class="ui-zone cur-meta-zone">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="cur.metaHeader">质检详情</span>
-          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curMetaZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+          <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="curMetaZone" aria-expanded="true" title="收起" aria-label="收起"></button>
         </div>
         <div id="curMetaGrid" class="cur-meta-grid"></div>
       </section>
@@ -543,7 +543,7 @@
       <section id="curNoteZone" class="ui-zone cur-note-zone">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="cur.noteHeader" data-i18n-title="cur.noteHeaderTitle" title="主题匹配说明 (match_reason) 与质检备注 (note)">匹配说明与备注</span>
-          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curNoteZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+          <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="curNoteZone" aria-expanded="true" title="收起" aria-label="收起"></button>
         </div>
         <div id="curNoteBox" class="cur-readonly-box muted">—</div>
       </section>
@@ -553,14 +553,14 @@
       <section id="curCaptionZone" class="ui-zone ui-zone-fill">
         <div class="ui-zone-head">
           <span class="ui-zone-title" data-i18n="cur.captionHeader" data-i18n-title="cur.captionHeaderTitle" title="VLM 质检时生成的初标描述 (caption)">VLM 初标</span>
-          <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="curCaptionZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+          <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="curCaptionZone" aria-expanded="true" title="收起" aria-label="收起"></button>
         </div>
         <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
       </section>
 
       <div class="cur-actions-bottom">
         <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne" data-i18n-title="cur.recheckOneTitle" title="对当前图片重新运行 VLM 质检">重新质检</button>
-        <button id="curDeleteBtn" class="btn btn-danger-outline" title="永久删除图片及同名 .txt（不可恢复）" data-i18n="editor.delete" data-i18n-title="editor.deleteTitle">删除</button>
+        <button id="curDeleteBtn" class="btn btn-danger-outline btn-icon" type="button" data-icon="trash" title="永久删除图片及同名 .txt（不可恢复）" aria-label="删除" data-i18n-aria-label="editor.delete" data-i18n-title="editor.deleteTitle"></button>
       </div>
       <div class="editor-hint muted" data-i18n="cur.hint" data-i18n-title="cur.hintTitle" title="T Train · V Val · S Skip · ←/→ 切图 · 点击图片缩放">T 训练 · V 验证 · S 跳过</div>
     </aside>
@@ -572,7 +572,7 @@
         <div class="meta-scan-row">
           <input id="metaScanPathInput" type="text" placeholder="粘贴 .safetensors 文件或 LoRA 目录，如 /path/to/loras" data-i18n-placeholder="meta.scanPlaceholder" list="metaScanHistory" />
           <datalist id="metaScanHistory"></datalist>
-          <button id="metaScanBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+          <button id="metaScanBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
           <button id="metaScanBtn" class="btn btn-primary btn-sm" data-i18n="meta.scan">扫描</button>
         </div>
         <div class="row-between">
@@ -588,7 +588,7 @@
           </div>
           <div class="row-gap" style="gap:6px; align-items:center;">
             <span id="metaListCount" class="muted mono" style="font-size:11px;">0</span>
-            <button id="metaClearListBtn" class="btn btn-ghost btn-sm" type="button" style="padding:1px 6px; font-size:11px;" title="仅清空左侧列表（不删除磁盘文件）" data-i18n="meta.clearList" data-i18n-title="meta.clearListTitle">清空</button>
+            <button id="metaClearListBtn" class="btn btn-ghost btn-sm btn-icon zh-mini-btn" type="button" data-icon="x" title="仅清空左侧列表（不删除磁盘文件）" aria-label="清空" data-i18n-aria-label="meta.clearList" data-i18n-title="meta.clearListTitle"></button>
           </div>
         </div>
         <div class="filter-tabs meta-filter-tabs">
@@ -614,7 +614,7 @@
         </div>
         <div class="row-gap">
           <span id="metaSaveStatusBadge" class="save-status hidden"></span>
-          <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm" data-i18n="meta.reload" data-i18n-title="meta.reloadTitle" title="放弃未保存修改，从磁盘重新读取">重读</button>
+          <button id="metaReloadOneBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="refresh" title="放弃未保存修改，从磁盘重新读取" aria-label="重读" data-i18n-aria-label="meta.reload" data-i18n-title="meta.reloadTitle"></button>
           <button id="metaSaveBtn" class="btn btn-primary" data-i18n="meta.save" data-i18n-title="meta.saveTitle" title="写入 .safetensors 元数据">写入</button>
         </div>
       </div>
@@ -689,7 +689,7 @@
           <span class="ui-zone-title" data-i18n="meta.pathsHeader" data-i18n-title="meta.pathsHeaderTip" title="按模型分别记住关联目录">关联目录</span>
           <div class="ui-zone-head-right">
             <button id="metaAutoMatchBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="meta.autoMatch" data-i18n-title="meta.autoMatchTitle" title="从根目录按模型名自动匹配">自动匹配</button>
-            <button class="btn btn-ghost btn-sm zh-mini-btn zone-collapse-btn" type="button" data-collapse-target="metaPathsZone" aria-expanded="true" data-i18n="layout.collapse">收起</button>
+            <button class="btn btn-ghost btn-sm btn-icon zone-collapse-btn" type="button" data-icon="chevron-up" data-collapse-target="metaPathsZone" aria-expanded="true" title="收起" aria-label="收起"></button>
           </div>
         </div>
 
@@ -698,7 +698,7 @@
           <div class="input-with-btn">
             <input id="metaWorkspaceInput" type="text" placeholder="/path/to/trainer/workspace/my_run" list="metaWorkspaceHistory" />
             <datalist id="metaWorkspaceHistory"></datalist>
-            <button id="metaWsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            <button id="metaWsBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
           </div>
           <small id="metaWorkspaceStatus" class="meta-path-status hidden"></small>
         </label>
@@ -707,7 +707,7 @@
           <div class="input-with-btn">
             <input id="metaDatasetInput" type="text" placeholder="/path/to/datasets/train" list="metaDatasetHistory" />
             <datalist id="metaDatasetHistory"></datalist>
-            <button id="metaDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            <button id="metaDsBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
           </div>
           <small id="metaDatasetStatus" class="meta-path-status hidden"></small>
         </label>
@@ -716,7 +716,7 @@
           <div class="input-with-btn">
             <input id="metaValDatasetInput" type="text" placeholder="/path/to/datasets/val" list="metaValDatasetHistory" />
             <datalist id="metaValDatasetHistory"></datalist>
-            <button id="metaValDsBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            <button id="metaValDsBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
           </div>
           <small id="metaValDatasetStatus" class="meta-path-status hidden"></small>
         </label>
@@ -725,7 +725,7 @@
           <div class="input-with-btn">
             <input id="metaSamplesInput" type="text" placeholder="/path/to/samples" list="metaSamplesHistory" />
             <datalist id="metaSamplesHistory"></datalist>
-            <button id="metaSamplesBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+            <button id="metaSamplesBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
           </div>
           <small id="metaSamplesStatus" class="meta-path-status hidden"></small>
         </label>
@@ -815,7 +815,7 @@
               </select>
               <button id="batchSaveExtraBtn" class="btn btn-ghost btn-sm" type="button" title="另存为模板" data-i18n="batch.saveExtra" data-i18n-title="batch.saveExtraTitle">保存</button>
               <button id="batchOverwriteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="覆盖所选模板" data-i18n="batch.overwriteExtra" data-i18n-title="batch.overwriteExtraTitle">覆盖</button>
-              <button id="batchDeleteExtraBtn" class="btn btn-ghost btn-sm" type="button" title="删除所选模板" data-i18n="batch.deleteExtra" data-i18n-title="batch.deleteExtraTitle">删除</button>
+              <button id="batchDeleteExtraBtn" class="btn btn-ghost btn-sm btn-icon zh-clear-btn" type="button" data-icon="trash" title="删除所选模板" aria-label="删除" data-i18n-aria-label="batch.deleteExtra" data-i18n-title="batch.deleteExtraTitle"></button>
             </div>
           </div>
           <textarea id="batchExtraInput" placeholder="如：不要描述发色和瞳色，重点写服装和光线。" data-i18n-placeholder="batch.extraPlaceholder"></textarea>
@@ -1028,7 +1028,7 @@
             <span data-i18n="meta.wsRootLabel">训练根目录</span>
             <div class="input-with-btn">
               <input id="metaWorkspaceRootInput" type="text" placeholder="/path/to/trainer/workspace" />
-              <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+              <button id="metaWsRootBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
             </div>
             <small id="metaWorkspaceRootStatus" class="meta-path-status hidden"></small>
           </label>
@@ -1036,7 +1036,7 @@
             <span data-i18n="meta.dsRootLabel">数据集根目录</span>
             <div class="input-with-btn">
               <input id="metaDatasetsRootInput" type="text" placeholder="/path/to/datasets/final" />
-              <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="topbar.browse">浏览</button>
+              <button id="metaDsRootBrowseBtn" class="btn btn-ghost btn-sm btn-icon" type="button" data-icon="folder" title="选择文件夹" aria-label="浏览" data-i18n-aria-label="topbar.browse" data-i18n-title="topbar.browseTitle"></button>
             </div>
             <small id="metaDatasetsRootStatus" class="meta-path-status hidden"></small>
           </label>
@@ -1210,7 +1210,7 @@
               </select>
               <button id="curSavePromptBtn" class="btn btn-ghost btn-sm" type="button" title="另存为模板" data-i18n="curRun.saveCurrent" data-i18n-title="curRun.saveCurrentTitle">保存</button>
               <button id="curOverwritePromptBtn" class="btn btn-ghost btn-sm" type="button" title="覆盖所选模板" data-i18n="curRun.overwriteTpl" data-i18n-title="curRun.overwriteTplTitle">覆盖</button>
-              <button id="curDeletePromptBtn" class="btn btn-ghost btn-sm" type="button" title="删除所选模板" data-i18n="curRun.deleteTpl" data-i18n-title="curRun.deleteTplTitle">删除</button>
+              <button id="curDeletePromptBtn" class="btn btn-ghost btn-sm btn-icon zh-clear-btn" type="button" data-icon="trash" title="删除所选模板" aria-label="删除" data-i18n-aria-label="curRun.deleteTpl" data-i18n-title="curRun.deleteTplTitle"></button>
             </div>
           </div>
           <textarea id="curExtraPrompt" placeholder="如：只要主体特写、自然光、无重水印。" data-i18n-placeholder="curRun.extraPlaceholder"></textarea>

@@ -816,12 +816,6 @@ function selectImage(relPath, skipDirtyCheck = false) {
   $("captionTextarea").value = item.caption || "";
   syncCaptionEditorReadonly(item);
   updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
   renderIssueBadges(item);
   renderZhTranslation(item);
   restoreRecaptionFeedback(item.rel_path);
@@ -909,7 +903,9 @@ function renderZhTranslation(item) {
   textEl.textContent = zh;
   if (badge) badge.classList.toggle("hidden", !item.zh_outdated);
   if (toggleBtn) {
-    toggleBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    const label = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    toggleBtn.title = label;
+    toggleBtn.setAttribute("aria-label", label);
     toggleBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
   }
 }
@@ -968,12 +964,6 @@ function replaceItemInState(updated) {
     syncCaptionEditorReadonly(updated);
     state.dirty = false;
     updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
     renderIssueBadges(updated);
     renderZhTranslation(updated);
   }
@@ -1312,12 +1302,6 @@ async function openFolder(folderPath, options = {}) {
         renderIssueBadges(sel);
         renderZhTranslation(sel);
         updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
       }
     } else if (state.filtered.length) {
       selectImage(state.filtered[0].rel_path, true);
@@ -1329,12 +1313,6 @@ async function openFolder(folderPath, options = {}) {
       syncCaptionEditorReadonly(null);
       renderZhTranslation(null);
       updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
     }
     if (!silent) toast(t("toast.openedFolder", { n: data.total }));
     if (state.mode === "curation") {
@@ -1415,12 +1393,6 @@ async function refreshDataset(options = {}) {
       renderIssueBadges(sel);
       renderZhTranslation(sel);
       updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
     }
   } catch (err) {
     if (seq === state.folderLoadSeq) toast(err.message, "err");
@@ -2017,12 +1989,6 @@ function wireEvents() {
   $("captionTextarea").addEventListener("input", () => {
     state.dirty = true;
     updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
   });
 
   $("insertTriggerBtn").addEventListener("click", () => {
@@ -2034,12 +2000,6 @@ function wireEvents() {
       $("captionTextarea").value = cur ? `${tw}${sep}${cur}` : tw;
       state.dirty = true;
       updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
     }
   });
 
@@ -2057,12 +2017,6 @@ function wireEvents() {
     $("captionTextarea").value = item.caption || "";
     state.dirty = false;
     updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
   });
   $("saveBtn").addEventListener("click", () => saveCurrent(false));
   $("saveNextBtn").addEventListener("click", () => saveCurrent(true));
@@ -3215,12 +3169,6 @@ async function deleteCurrentImage() {
       renderZhTranslation(null);
       restoreRecaptionFeedback(null);
       updateCharCount();
-  updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
     }
     const extra = res.deleted_sidecar ? t("toast.deletedSidecar") : "";
     toast(t("toast.deleted", { path: targetPath, extra }));
@@ -3847,11 +3795,6 @@ function rerenderForLanguage() {
   }
   updateCharCount();
   updateCollapsibleZoneLabels();
-  const zhBtn = $("zhToggleBtn");
-  if (zhBtn) {
-    zhBtn.textContent = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
-    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
-  }
 
   if (state.prep.loaded) {
     renderPrepAll();
@@ -5175,8 +5118,38 @@ function updateCollapsibleZoneLabels() {
   document.querySelectorAll(".zone-collapse-btn[data-collapse-target]").forEach((btn) => {
     const target = $(btn.dataset.collapseTarget);
     const collapsed = Boolean(target && target.classList.contains("is-collapsed"));
-    btn.textContent = t(collapsed ? "layout.expand" : "layout.collapse");
+    const label = t(collapsed ? "layout.expand" : "layout.collapse");
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
     btn.setAttribute("aria-expanded", String(!collapsed));
+  });
+  const zhBtn = $("zhToggleBtn");
+  if (zhBtn) {
+    const label = t(state.zhCollapsed ? "editor.zhShow" : "editor.zhHide");
+    zhBtn.title = label;
+    zhBtn.setAttribute("aria-label", label);
+    zhBtn.setAttribute("aria-expanded", String(!state.zhCollapsed));
+  }
+}
+
+const ICONS = {
+  "chevron-up": '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>',
+  "chevron-left": '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  "chevron-right": '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+  folder: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+  refresh: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+  settings: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  sliders: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>',
+  undo: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+  save: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>',
+  trash: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+  x: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+};
+
+function initIcons() {
+  document.querySelectorAll("[data-icon]").forEach((el) => {
+    const svg = ICONS[el.dataset.icon];
+    if (svg) el.innerHTML = svg;
   });
 }
 
@@ -5369,6 +5342,7 @@ function initRowResizers() {
 
 async function init() {
   i18n.setLang(i18n.getLang());
+  initIcons();
   wireEvents();
   curationRunPrefs.bind();
   curationExportPrefs.bind();

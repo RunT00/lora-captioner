@@ -158,10 +158,64 @@ textarea {
   display: none !important;
 }
 .zone-collapse-btn {
-  padding: 1px 6px;
-  font-size: 11px;
-  line-height: 1.35;
+  padding: 2px 4px;
+  min-width: 22px;
+  min-height: 20px;
   flex-shrink: 0;
+}
+.ui-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 7px;
+  min-width: 30px;
+  min-height: 29px;
+}
+.btn-icon.btn-sm {
+  padding: 3px 6px;
+  min-width: 26px;
+  min-height: 25px;
+}
+.btn-icon.btn-sm .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.btn-icon.zh-mini-btn,
+.zone-collapse-btn {
+  padding: 2px 4px;
+  min-width: 22px;
+  min-height: 20px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.btn-icon.zh-mini-btn:hover:not(:disabled),
+.zone-collapse-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+}
+.zh-clear-btn:hover:not(:disabled) {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+.zone-collapse-btn .ui-icon,
+#zhToggleBtn .ui-icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s var(--ease-out);
+}
+.ui-zone.is-collapsed .zone-collapse-btn .ui-icon,
+.zh-trans-panel.collapsed #zhToggleBtn .ui-icon {
+  transform: rotate(180deg);
 }
 .ui-zone-head {
   display: flex;
