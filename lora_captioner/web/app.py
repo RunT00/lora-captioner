@@ -711,6 +711,7 @@ class CurationExportBody(BaseModel):
     copy_mode: str = "copy"  # copy | hardlink
     write_captions: bool = True
     overwrite: bool = False
+    append: bool = False
 
 
 class CurationExportBucketsBody(BaseModel):
@@ -719,6 +720,7 @@ class CurationExportBucketsBody(BaseModel):
     only_buckets: Optional[List[str]] = None
     overwrite: bool = False
     clean_all: bool = False
+    append: bool = False
 
 
 class PrepScanBody(BaseModel):
@@ -3113,7 +3115,7 @@ def create_app(
         raw_out = (body.dataset_out or "").strip().strip('"')
         out_dir = Path(raw_out) if raw_out else (FINAL_DIR / root.name)
         protected = (FINAL_DIR, REVIEW_DIR, FINAL_DIR.parent, PROJECT_ROOT)
-        conflicts = inspect_selection_export_conflicts(out_dir)
+        conflicts = [] if body.append else inspect_selection_export_conflicts(out_dir)
         if conflicts:
             try:
                 validate_overwrite_target(out_dir, source_root=root, protected_dirs=protected)
@@ -3143,6 +3145,7 @@ def create_app(
                 copy_mode=body.copy_mode,
                 write_captions=body.write_captions,
                 overwrite=body.overwrite,
+                append=body.append,
                 protected_dirs=protected,
             )
         except ValueError as exc:
@@ -3157,7 +3160,7 @@ def create_app(
         raw_out = (body.out_dir or "").strip().strip('"')
         out_dir = Path(raw_out) if raw_out else (REVIEW_DIR / root.name)
         protected = (FINAL_DIR, REVIEW_DIR, FINAL_DIR.parent, PROJECT_ROOT)
-        conflicts = inspect_buckets_export_conflicts(
+        conflicts = [] if body.append else inspect_buckets_export_conflicts(
             out_dir,
             only_buckets=body.only_buckets,
             clean_all=body.clean_all,
@@ -3192,6 +3195,7 @@ def create_app(
                 only_buckets=body.only_buckets,
                 overwrite=body.overwrite,
                 clean_all=body.clean_all,
+                append=body.append,
                 protected_dirs=protected,
             )
         except ValueError as exc:

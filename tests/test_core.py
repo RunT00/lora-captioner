@@ -1270,6 +1270,34 @@ class CoreTests(unittest.TestCase):
             self.assertFalse(keep_wm.exists())
             self.assertTrue((buckets_out / "train_candidates" / "img1.png").exists())
 
+            # Append mode on Train/Val preserves existing files (even with overwrite=True) and auto-renames image + .txt
+            exp_app = routes[(("POST",), "/api/curation/export")](
+                CurationExportBody(dataset_out=str(split_out), overwrite=True, append=True)
+            )
+            self.assertTrue(exp_app["append"])
+            self.assertEqual(exp_app["train_count"], 1)
+            self.assertTrue((split_out / "train" / "img1.png").exists())
+            self.assertTrue((split_out / "train" / "img1_2.png").exists())
+            self.assertTrue((split_out / "train" / "img1_2.txt").exists())
+
+            # Append mode on bucket export preserves existing files (even with overwrite=True, clean_all=True) and auto-renames
+            sentinel = buckets_out / "keep_other.txt"
+            sentinel.write_text("stay", encoding="utf-8")
+            b_app = routes[(("POST",), "/api/curation/export-buckets")](
+                CurationExportBucketsBody(
+                    out_dir=str(buckets_out),
+                    only_buckets=["train_candidates"],
+                    overwrite=True,
+                    clean_all=True,
+                    append=True,
+                )
+            )
+            self.assertTrue(b_app["append"])
+            self.assertEqual(b_app["total_exported"], 1)
+            self.assertTrue(sentinel.exists())
+            self.assertTrue((buckets_out / "train_candidates" / "img1.png").exists())
+            self.assertTrue((buckets_out / "train_candidates" / "img1_2.png").exists())
+
             # Safety guards reject source root, parent of source root, and protected dirs
             prot = Path(tmp) / "protected_root"
             prot.mkdir()

@@ -1267,11 +1267,18 @@
                 <option value="hardlink" data-i18n="curExp.modeHardlink">硬链接（省空间）</option>
               </select>
             </label>
-            <label class="inline-check" style="margin-top: 18px;">
-              <input id="curExportCaptionsCheck" type="checkbox" checked />
-              <span data-i18n="curExp.writeCaptions">同时导出初标 .txt</span>
+            <label class="field flex-1" data-i18n-title="prep.onConflictTitle" title="输出目录已有文件时的处理方式">
+              <span data-i18n="prep.onConflict">目标非空时</span>
+              <select id="curExportOnConflictSelect">
+                <option value="ask" data-i18n="prep.conflictAsk">询问并清空覆盖</option>
+                <option value="append" data-i18n="prep.conflictAppend">保留并追加（自动重命名）</option>
+              </select>
             </label>
           </div>
+          <label class="inline-check">
+            <input id="curExportCaptionsCheck" type="checkbox" checked />
+            <span data-i18n="curExp.writeCaptions">同时导出初标 .txt</span>
+          </label>
           <div id="curExportResultBox" class="cur-export-result hidden"></div>
           <div class="row-gap" style="justify-content:flex-end;">
             <button id="curOpenExportedTrainBtn" class="btn btn-ghost hidden" data-i18n="curExp.openTrain">去打标</button>
@@ -1286,18 +1293,25 @@
             <input id="curBucketsOutDirInput" type="text" placeholder="datasets/review/my_dataset" />
           </label>
           <div class="row-gap">
-            <label class="field" style="max-width:260px;">
+            <label class="field flex-1">
               <span data-i18n="curExp.copyMode">文件模式</span>
               <select id="curBucketsCopyMode">
                 <option value="copy" data-i18n="curExp.modeCopy">复制（安全）</option>
                 <option value="hardlink" data-i18n="curExp.modeHardlinkBuckets">硬链接（省空间）</option>
               </select>
             </label>
-            <label class="inline-check" style="margin-top: 18px;" data-i18n-title="curExp.cleanAllTip" title="清空包括未勾选和旧版分组在内的全部内容">
-              <input id="curBucketsCleanAllCheck" type="checkbox" />
-              <span data-i18n="curExp.cleanAll">先清空输出目录</span>
+            <label class="field flex-1" data-i18n-title="prep.onConflictTitle" title="输出目录已有文件时的处理方式">
+              <span data-i18n="prep.onConflict">目标非空时</span>
+              <select id="curBucketsOnConflictSelect">
+                <option value="ask" data-i18n="prep.conflictAsk">询问并清空覆盖</option>
+                <option value="append" data-i18n="prep.conflictAppend">保留并追加（自动重命名）</option>
+              </select>
             </label>
           </div>
+          <label class="inline-check" data-i18n-title="curExp.cleanAllTip" title="清空包括未勾选和旧版分组在内的全部内容">
+            <input id="curBucketsCleanAllCheck" type="checkbox" />
+            <span data-i18n="curExp.cleanAll">先清空输出目录</span>
+          </label>
           <div>
             <span class="field-label" data-i18n="curExp.bucketsSelect">选择要导出的分组桶：</span>
             <div id="curBucketsChecklist" class="cur-bucket-checklist"></div>

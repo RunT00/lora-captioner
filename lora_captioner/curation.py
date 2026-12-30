@@ -1058,6 +1058,35 @@ def inspect_buckets_export_conflicts(
     return find_existing_export_targets(dirs)
 
 
+def _collect_existing_stems(target_dir: Path) -> set[str]:
+    if not target_dir.exists():
+        return set()
+    stems: set[str] = set()
+    for entry in target_dir.iterdir():
+        if entry.is_file():
+            stems.add(entry.with_suffix("").name.lower())
+    return stems
+
+
+def _resolve_non_colliding_path(target_dir: Path, filename: str, used_stems: set[str]) -> Path:
+    """Return a path inside target_dir avoiding existing files and sidecar .txt stems."""
+    candidate = target_dir / filename
+    stem_key = candidate.with_suffix("").name.lower()
+    if not candidate.exists() and stem_key not in used_stems:
+        used_stems.add(stem_key)
+        return candidate
+    stem = candidate.stem
+    suffix = candidate.suffix
+    n = 2
+    while True:
+        alt = target_dir / f"{stem}_{n}{suffix}"
+        alt_key = alt.with_suffix("").name.lower()
+        if not alt.exists() and alt_key not in used_stems:
+            used_stems.add(alt_key)
+            return alt
+        n += 1
+
+
 def export_selection(
     root: Path,
     images: Sequence[Path],
@@ -1067,12 +1096,13 @@ def export_selection(
     copy_mode: str = "copy",
     write_captions: bool = True,
     overwrite: bool = False,
+    append: bool = False,
     protected_dirs: Sequence[Path] = (),
 ) -> Dict[str, Any]:
     """Export triaged train/val images (collision-safe for recursive folders) with optional .txt captions."""
     out_root = dataset_out.expanduser().resolve()
     cleared: List[str] = []
-    if overwrite:
+    if overwrite and not append:
         validate_overwrite_target(out_root, source_root=root, protected_dirs=protected_dirs)
         for split in ("train", "val"):
             sub = out_root / split
@@ -1082,6 +1112,10 @@ def export_selection(
     mode = "hardlink" if copy_mode == "hardlink" else "copy"
     exported: Dict[str, int] = {"train": 0, "val": 0}
     used_names: Dict[str, set[str]] = {"train": set(), "val": set()}
+    used_stems: Dict[str, set[str]] = {
+        "train": _collect_existing_stems(out_root / "train") if append else set(),
+        "val": _collect_existing_stems(out_root / "val") if append else set(),
+    }
 
     for img_path in images:
         rel = img_path.relative_to(root).as_posix()
@@ -1096,7 +1130,11 @@ def export_selection(
             out_name = re.sub(r"[\\/]+", "__", rel)
         used_names[split].add(out_name.lower())
 
-        dst_img = target_dir / out_name
+        dst_img = (
+            _resolve_non_colliding_path(target_dir, out_name, used_stems[split])
+            if append
+            else target_dir / out_name
+        )
         _place_file(safe_src, dst_img, mode)
         exported[split] += 1
 
@@ -1115,6 +1153,7 @@ def export_selection(
         "val_count": exported["val"],
         "copy_mode": mode,
         "write_captions": write_captions,
+        "append": bool(append),
         "cleared_dirs": cleared,
     }
 
@@ -1129,6 +1168,7 @@ def export_buckets(
     only_buckets: Optional[Sequence[str]] = None,
     overwrite: bool = False,
     clean_all: bool = False,
+    append: bool = False,
     protected_dirs: Sequence[Path] = (),
 ) -> Dict[str, Any]:
     """Copy or hardlink images into per-bucket subdirectories (source images remain untouched)."""
@@ -1136,7 +1176,7 @@ def export_buckets(
     allowed = [b for b in only_buckets if _is_safe_subdir_name(b)] if only_buckets else None
     allowed_set = set(allowed) if allowed is not None else None
     cleared: List[str] = []
-    if overwrite:
+    if overwrite and not append:
         validate_overwrite_target(target_root, source_root=root, protected_dirs=protected_dirs)
         if clean_all:
             if _clear_dir_contents(target_root):
@@ -1151,6 +1191,7 @@ def export_buckets(
     mode = "hardlink" if copy_mode == "hardlink" else "copy"
     bucket_counts: Counter[str] = Counter()
     used_names: Dict[str, set[str]] = {}
+    used_stems: Dict[str, set[str]] = {}
 
     for img_path in images:
         rel = img_path.relative_to(root).as_posix()
@@ -1166,7 +1207,16 @@ def export_buckets(
             out_name = re.sub(r"[\\/]+", "__", rel)
         seen.add(out_name.lower())
 
-        _place_file(safe_src, target_root / bucket / out_name, mode)
+        bucket_dir = target_root / bucket
+        if append:
+            stems = used_stems.get(bucket)
+            if stems is None:
+                stems = _collect_existing_stems(bucket_dir)
+                used_stems[bucket] = stems
+            dst_img = _resolve_non_colliding_path(bucket_dir, out_name, stems)
+        else:
+            dst_img = bucket_dir / out_name
+        _place_file(safe_src, dst_img, mode)
         bucket_counts[bucket] += 1
 
     return {
@@ -1174,5 +1224,6 @@ def export_buckets(
         "copy_mode": mode,
         "total_exported": sum(bucket_counts.values()),
         "bucket_counts": dict(bucket_counts),
+        "append": bool(append),
         "cleared_dirs": cleared,
     }

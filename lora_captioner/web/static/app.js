@@ -1042,8 +1042,10 @@ const curationRunPrefs = createLocalPrefsBinder("lora_captioner.curation_run_pre
 
 const curationExportPrefs = createLocalPrefsBinder("lora_captioner.curation_export_prefs", [
   "curExportCopyMode",
+  "curExportOnConflictSelect",
   "curExportCaptionsCheck",
   "curBucketsCopyMode",
+  "curBucketsOnConflictSelect",
 ]);
 
 const bulkEditPrefs = createLocalPrefsBinder("lora_captioner.bulk_edit_prefs", [
@@ -3463,12 +3465,29 @@ function wireCurationEvents() {
     $("curBucketsOutDirInput").value = state.curation.defaultReviewDir || "";
     curationExportPrefs.restore();
     $("curBucketsCleanAllCheck").checked = false;
+    const cbClean = $("curBucketsCleanAllCheck");
+    const selConflict = $("curBucketsOnConflictSelect");
+    if (cbClean && selConflict) {
+      const isAppend = selConflict.value === "append";
+      cbClean.disabled = isAppend;
+      if (isAppend) cbClean.checked = false;
+    }
     $("curExportResultBox").classList.add("hidden");
     $("curBucketsResultBox").classList.add("hidden");
     $("curOpenExportedTrainBtn").classList.add("hidden");
     renderExportBucketsChecklist();
     openModal("curationExportModal");
   });
+  const bucketsConflictSel = $("curBucketsOnConflictSelect");
+  if (bucketsConflictSel) {
+    bucketsConflictSel.addEventListener("change", () => {
+      const cb = $("curBucketsCleanAllCheck");
+      if (!cb) return;
+      const isAppend = bucketsConflictSel.value === "append";
+      cb.disabled = isAppend;
+      if (isAppend) cb.checked = false;
+    });
+  }
   document.querySelectorAll("[data-export-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("[data-export-tab]").forEach((b) => b.classList.remove("active"));
@@ -3499,7 +3518,8 @@ function wireCurationEvents() {
   $("confirmExportBucketsBtn").addEventListener("click", async () => {
     const selected = Array.from($("curBucketsChecklist").querySelectorAll("input[type='checkbox']:checked")).map((el) => el.value);
     if (!selected.length) { toast(t("toast.selectBucketFirst"), "err"); return; }
-    const cleanAll = $("curBucketsCleanAllCheck").checked;
+    const append = $("curBucketsOnConflictSelect").value === "append";
+    const cleanAll = !append && $("curBucketsCleanAllCheck").checked;
     try {
       const res = await runExportWithConfirm(
         "/api/curation/export-buckets",
@@ -3508,25 +3528,27 @@ function wireCurationEvents() {
           copy_mode: $("curBucketsCopyMode").value,
           only_buckets: selected,
           clean_all: cleanAll,
+          append,
         },
         cleanAll ? "confirm.overwriteBucketsAll" : "confirm.overwriteBuckets"
       );
       if (!res) return;
       const parts = Object.entries(res.bucket_counts || {}).map(([k, v]) => `${i18n.bucketLabel(k)}: ${v}`);
       const box = $("curBucketsResultBox");
-      box.textContent = t("curExp.bucketsDone", {
+      box.textContent = t(res.append ? "curExp.bucketsDoneAppend" : "curExp.bucketsDone", {
         total: res.total_exported,
         mode: res.copy_mode,
         dir: res.output_dir,
         parts: parts.join(" · "),
       });
       box.classList.remove("hidden");
-      toast(t("toast.exportedBuckets", { n: res.total_exported }));
+      toast(t(res.append ? "toast.exportedBucketsAppend" : "toast.exportedBuckets", { n: res.total_exported }));
     } catch (err) {
       toast(err.message, "err");
     }
   });
   $("confirmCurationExportBtn").addEventListener("click", async () => {
+    const append = $("curExportOnConflictSelect").value === "append";
     try {
       const res = await runExportWithConfirm(
         "/api/curation/export",
@@ -3534,20 +3556,21 @@ function wireCurationEvents() {
           dataset_out: $("curExportDirInput").value.trim(),
           copy_mode: $("curExportCopyMode").value,
           write_captions: $("curExportCaptionsCheck").checked,
+          append,
         },
         "confirm.overwriteSplit"
       );
       if (!res) return;
       state.curation.lastExportedTrainDir = res.train_dir;
       const box = $("curExportResultBox");
-      box.textContent = t("curExp.splitDone", {
+      box.textContent = t(res.append ? "curExp.splitDoneAppend" : "curExp.splitDone", {
         train: res.train_count,
         val: res.val_count,
         dir: res.output_dir,
       });
       box.classList.remove("hidden");
       if (res.train_count > 0) $("curOpenExportedTrainBtn").classList.remove("hidden");
-      toast(t("toast.exportedSplit", { train: res.train_count, val: res.val_count }));
+      toast(t(res.append ? "toast.exportedSplitAppend" : "toast.exportedSplit", { train: res.train_count, val: res.val_count }));
     } catch (err) {
       toast(err.message, "err");
     }

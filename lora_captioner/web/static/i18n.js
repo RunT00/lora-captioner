@@ -423,7 +423,9 @@
       "curExp.bucketsSelect": "选择要导出的分组桶：",
       "curExp.confirmBuckets": "导出分组桶",
       "curExp.splitDone": "导出完成！Train: {train} 张 · Val: {val} 张 -> {dir}",
+      "curExp.splitDoneAppend": "追加完成！Train: +{train} 张 · Val: +{val} 张 -> {dir}",
       "curExp.bucketsDone": "已导出 {total} 张（{mode}）-> {dir}\n{parts}",
+      "curExp.bucketsDoneAppend": "已追加 {total} 张（{mode}）-> {dir}\n{parts}",
 
       // Toasts, Confirms, Prompts
       "err.requestFailed": "请求失败 (HTTP {status})",
@@ -466,7 +468,9 @@
       "toast.deletedSidecar": "（含同名 .txt）",
       "toast.selectBucketFirst": "请至少勾选一个分组桶",
       "toast.exportedBuckets": "已导出分桶共 {n} 张",
+      "toast.exportedBucketsAppend": "已追加分桶共 {n} 张",
       "toast.exportedSplit": "已导出 Train {train} / Val {val}",
+      "toast.exportedSplitAppend": "已追加 Train +{train} / Val +{val}",
       "confirm.unsavedSwitch": "当前标注有未保存修改，确定切换吗？",
       "confirm.bulkDecision": "确定将当前筛选出的 {n} 张图片批量设为「{label}」吗？",
       "confirm.clearLabel": "清除标记",
@@ -1181,7 +1185,9 @@
       "curExp.bucketsSelect": "Buckets to export:",
       "curExp.confirmBuckets": "Export Buckets",
       "curExp.splitDone": "Export complete! Train: {train} · Val: {val} -> {dir}",
+      "curExp.splitDoneAppend": "Append complete! Train: +{train} · Val: +{val} -> {dir}",
       "curExp.bucketsDone": "Exported {total} image(s) ({mode}) -> {dir}\n{parts}",
+      "curExp.bucketsDoneAppend": "Appended {total} image(s) ({mode}) -> {dir}\n{parts}",
 
       // Toasts, Confirms, Prompts
       "err.requestFailed": "Request failed (HTTP {status})",
@@ -1224,7 +1230,9 @@
       "toast.deletedSidecar": " (including .txt)",
       "toast.selectBucketFirst": "Select at least one bucket",
       "toast.exportedBuckets": "Exported {n} image(s) into bucket folders",
+      "toast.exportedBucketsAppend": "Appended {n} image(s) into bucket folders",
       "toast.exportedSplit": "Exported Train {train} / Val {val}",
+      "toast.exportedSplitAppend": "Appended Train +{train} / Val +{val}",
       "confirm.unsavedSwitch": "Current caption has unsaved changes. Switch anyway?",
       "confirm.bulkDecision": "Mark all {n} filtered image(s) as \"{label}\"?",
       "confirm.clearLabel": "Clear mark",
