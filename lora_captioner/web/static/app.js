@@ -5130,9 +5130,16 @@ function syncZoneResizers() {
   if (feedbackZone && feedbackResizer) {
     feedbackResizer.classList.toggle("hidden", feedbackZone.classList.contains("is-collapsed"));
   }
+  const curMetaZone = $("curMetaZone");
+  const curMetaResizer = $("curMetaResizer");
   const curNoteZone = $("curNoteZone");
   const curCaptionZone = $("curCaptionZone");
   const curNoteResizer = $("curNoteResizer");
+  if (curMetaZone && curMetaResizer && curNoteZone && curCaptionZone) {
+    const hideMeta = curMetaZone.classList.contains("is-collapsed")
+      || (curNoteZone.classList.contains("is-collapsed") && curCaptionZone.classList.contains("is-collapsed"));
+    curMetaResizer.classList.toggle("hidden", hideMeta);
+  }
   if (curNoteZone && curCaptionZone && curNoteResizer) {
     const hide = curNoteZone.classList.contains("is-collapsed")
       || curCaptionZone.classList.contains("is-collapsed");
