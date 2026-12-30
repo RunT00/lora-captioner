@@ -1512,9 +1512,15 @@ body.row-resizing * {
   flex-direction: column;
   min-height: 0;
 }
+.prep-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .prep-filter-tabs .tab {
+  flex: 1 1 auto;
   font-size: 11px;
-  padding: 4px 5px;
+  padding: 4px 4px;
 }
 .prep-summary-strip {
   font-size: 11px;
