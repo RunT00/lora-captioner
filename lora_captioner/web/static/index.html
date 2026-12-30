@@ -567,6 +567,10 @@
         <div id="curCaptionBox" class="cur-readonly-box caption-box">—</div>
       </section>
 
+      <div id="curRecheckStatusBar" class="recaption-status-bar hidden" role="status" aria-live="polite">
+        <span id="curRecheckStatusText" class="recaption-status-text"></span>
+        <button id="curRecheckCancelBtn" class="btn btn-danger-outline btn-sm" type="button" data-i18n="recaption.cancel">取消</button>
+      </div>
       <div class="cur-actions-bottom">
         <button id="curRecheckOneBtn" class="btn btn-ghost" data-i18n="cur.recheckOne" data-i18n-title="cur.recheckOneTitle" title="对当前图片重新运行 VLM 质检">重新质检</button>
         <button id="curDeleteBtn" class="btn btn-danger-outline btn-icon" type="button" data-icon="trash" title="永久删除图片及同名 .txt（不可恢复）" aria-label="删除" data-i18n-aria-label="editor.delete" data-i18n-title="editor.deleteTitle"></button>
@@ -1209,6 +1213,7 @@
           <label class="inline-check"><input id="curRunRecursiveCheck" type="checkbox" checked /><span data-i18n="curRun.recursive">含子目录</span></label>
           <label class="inline-check" data-i18n-title="batch.disableReasoningTip" title="发送 reasoning_effort=none 关闭模型思考"><input id="curDisableReasoningCheck" type="checkbox" /><span data-i18n="curRun.disableReasoning">关闭思考模式</span></label>
           <label class="inline-check" data-i18n-title="curRun.overwriteTip" title="默认关闭，断点续跑跳过已有记录"><input id="curOverwriteCheck" type="checkbox" /><span data-i18n="curRun.overwrite">覆盖已有记录</span></label>
+          <label class="inline-check" data-i18n-title="curRun.onlyNonCandidateTip" title="只处理除候选外的所有图片（含未质检、淘汰、主题不符、待复核、水印待审等），并保留现有候选记录不变"><input id="curOnlyNonCandidateCheck" type="checkbox" /><span data-i18n="curRun.onlyNonCandidate">仅非候选</span></label>
         </div>
         <section id="curExtraZone" class="ui-zone ui-zone-resizable" style="height: 130px;">
           <div class="ui-zone-head">

@@ -2268,6 +2268,156 @@ class CoreTests(unittest.TestCase):
                 final_job = routes[(("GET",), "/api/jobs/current")]()["job"]
                 self.assertEqual(final_job["item_statuses"]["03.png"], "done")
 
+    def test_curation_only_non_candidates_and_recheck_queue(self) -> None:
+        import threading
+        import time
+        from fastapi import HTTPException
+        from lora_captioner.curation import CurationItemResult, load_curation_csv
+        from lora_captioner.web.app import (
+            CancelRecaptionBody,
+            ConfigUpdateBody,
+            CurationLoadCsvBody,
+            CurationRecheckOneBody,
+            CurationStartBody,
+            OpenFolderBody,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ds"
+            root.mkdir()
+            for name in ("cand.png", "rej.png", "unseen.png"):
+                _make_sample_image(root / name, size=(640, 480), mode="RGB")
+
+            csv_path = Path(tmp) / "report.csv"
+            csv_path.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "cand.png,640,480,55.0,,true,false,false,false,full_body,front,,Keep me.\n"
+                "rej.png,640,480,10.0,,false,true,true,false,full_body,front,,Bad shot.\n",
+                encoding="utf-8-sig",
+            )
+
+            app = create_app(config_path=Path(tmp) / "cfg.json")
+            routes = {
+                (tuple(sorted(r.methods or ())), r.path): r.endpoint
+                for r in app.routes
+                if hasattr(r, "endpoint") and hasattr(r, "methods")
+            }
+            routes[(("POST",), "/api/config")](ConfigUpdateBody(model="demo-vlm"))
+            routes[(("POST",), "/api/folder/open")](OpenFolderBody(folder=str(root)))
+            routes[(("POST",), "/api/curation/load-csv")](
+                CurationLoadCsvBody(csv_path=str(csv_path), sharp_threshold=25.0)
+            )
+
+            # 1) only_non_candidates processes ONLY rej.png + unseen.png and preserves cand.png
+            seen_batches: list[list[str]] = []
+
+            def _fake_batch(_cfg, opts, progress_cb=None, cancel_event=None, images=None):
+                names = sorted(Path(p).name for p in (images or []))
+                seen_batches.append(names)
+                if progress_cb:
+                    for i, name in enumerate(names, 1):
+                        progress_cb(CurationItemResult(rel_path=name, status="done"), i, len(names))
+                return []
+
+            with patch("lora_captioner.web.app.run_curation_batch", side_effect=_fake_batch):
+                job = routes[(("POST",), "/api/curation/start")](
+                    CurationStartBody(
+                        csv_path=str(csv_path),
+                        sharp_threshold=25.0,
+                        overwrite=True,
+                        only_non_candidates=True,
+                    )
+                )
+                self.assertEqual(job["total"], 2)
+                deadline = time.time() + 5.0
+                while time.time() < deadline:
+                    cur = routes[(("GET",), "/api/curation/job")]()["job"]
+                    if cur and cur["status"] != "running":
+                        self.assertEqual(cur["status"], "done")
+                        break
+                    time.sleep(0.03)
+                else:
+                    self.fail("non-candidate curation job timed out")
+
+            self.assertEqual(seen_batches, [["rej.png", "unseen.png"]])
+            # cand.png row is still intact in the CSV (never wiped even with overwrite=True)
+            rows_after = load_curation_csv(csv_path)
+            self.assertIn("cand.png", rows_after)
+            self.assertEqual(rows_after["cand.png"]["caption"], "Keep me.")
+
+            # If all images are candidates, return 400 clearly
+            csv_all = Path(tmp) / "report_all_cand.csv"
+            csv_all.write_text(
+                "file,w,h,sharpness,skip,action_clear,occluded_or_cropped,blur_or_artifact,has_watermark_or_text,framing,angle,note,caption\n"
+                "cand.png,640,480,55.0,,true,false,false,false,full_body,front,,A.\n"
+                "rej.png,640,480,55.0,,true,false,false,false,full_body,front,,B.\n"
+                "unseen.png,640,480,55.0,,true,false,false,false,full_body,front,,C.\n",
+                encoding="utf-8-sig",
+            )
+            with self.assertRaises(HTTPException) as ctx:
+                routes[(("POST",), "/api/curation/start")](
+                    CurationStartBody(csv_path=str(csv_all), sharp_threshold=25.0, only_non_candidates=True)
+                )
+            self.assertEqual(ctx.exception.status_code, 400)
+
+            # 2) Single-image recheck queue serializes multiple requests, deduplicates, and supports cancel
+            started_first = threading.Event()
+            release_first = threading.Event()
+            recheck_order: list[str] = []
+
+            def _slow_recheck(_cfg, opts, progress_cb=None, cancel_event=None, images=None):
+                name = Path(images[0]).name
+                recheck_order.append(name)
+                if name == "cand.png":
+                    started_first.set()
+                    release_first.wait(timeout=5.0)
+                if progress_cb:
+                    progress_cb(CurationItemResult(rel_path=name, status="done"), 1, 1)
+                return []
+
+            with patch("lora_captioner.web.app.run_curation_batch", side_effect=_slow_recheck):
+                e1 = routes[(("POST",), "/api/curation/one/enqueue")](
+                    CurationRecheckOneBody(rel_path="cand.png", csv_path=str(csv_path))
+                )
+                self.assertFalse(e1["already_queued"])
+                self.assertTrue(started_first.wait(timeout=5.0))
+
+                e2 = routes[(("POST",), "/api/curation/one/enqueue")](
+                    CurationRecheckOneBody(rel_path="rej.png", csv_path=str(csv_path))
+                )
+                self.assertFalse(e2["already_queued"])
+                self.assertEqual(e2["task"]["status"], "queued")
+                self.assertEqual(e2["task"]["queue_position"], 1)
+
+                dup = routes[(("POST",), "/api/curation/one/enqueue")](
+                    CurationRecheckOneBody(rel_path="rej.png", csv_path=str(csv_path))
+                )
+                self.assertTrue(dup["already_queued"])
+                self.assertEqual(dup["task"]["task_id"], e2["task"]["task_id"])
+
+                e3 = routes[(("POST",), "/api/curation/one/enqueue")](
+                    CurationRecheckOneBody(rel_path="unseen.png", csv_path=str(csv_path))
+                )
+                self.assertEqual(e3["task"]["queue_position"], 2)
+                cancelled = routes[(("POST",), "/api/curation/recheck/cancel")](
+                    CancelRecaptionBody(task_id=e3["task"]["task_id"])
+                )
+                self.assertTrue(cancelled["ok"])
+                self.assertEqual(cancelled["task"]["status"], "cancelled")
+
+                release_first.set()
+                deadline = time.time() + 5.0
+                while time.time() < deadline:
+                    q = routes[(("GET",), "/api/curation/recheck/queue")]()["tasks"]
+                    active = [t for t in q if t["status"] in ("queued", "running")]
+                    if not active:
+                        break
+                    time.sleep(0.03)
+                else:
+                    self.fail("curation recheck queue did not drain in time")
+
+            self.assertEqual(recheck_order, ["cand.png", "rej.png"])
+
 
 if __name__ == "__main__":
     unittest.main()

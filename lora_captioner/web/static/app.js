@@ -19,6 +19,10 @@ const state = {
   recaptionTasksFolder: "",
   recaptionHandledIds: new Set(),
   recaptionPollTimer: null,
+  curationRecheckTasks: {},
+  curationRecheckTasksFolder: "",
+  curationRecheckHandledIds: new Set(),
+  curationRecheckPollTimer: null,
   folderLoadSeq: 0,
   folderFetchAbort: null,
   jobTimer: null,
@@ -1036,6 +1040,7 @@ const curationRunPrefs = createLocalPrefsBinder("lora_captioner.curation_run_pre
   "curRunRecursiveCheck",
   "curDisableReasoningCheck",
   "curOverwriteCheck",
+  "curOnlyNonCandidateCheck",
   "curExtraPrompt",
   "curAutoNextCheck",
 ]);
@@ -2314,6 +2319,7 @@ function applyCurationSnapshot(snap, options = {}) {
     showJobBanner(snap.job, "curation");
     if (!state.curJobTimer) startCurationJobPolling();
   }
+  void syncCurationRecheckQueueOnce({ silentFinished: true });
 }
 
 async function loadCurationState(sharpOverride = null, options = {}) {
@@ -2517,6 +2523,21 @@ function updateCurationCardInPlace(card, it, selectedPath) {
     }
     topBadges.append(leftB, rightB);
   }
+  let recapBadge = media.querySelector(".recap-thumb-badge");
+  const rcTask = getActiveCurationRecheckTask(it.rel_path);
+  if (rcTask) {
+    if (!recapBadge) {
+      recapBadge = document.createElement("span");
+      media.appendChild(recapBadge);
+    }
+    recapBadge.className = `recap-thumb-badge ${rcTask.status === "queued" ? "queued" : "running"}`;
+    recapBadge.style.top = "24px";
+    recapBadge.textContent = rcTask.status === "queued"
+      ? t("curRecheck.badgeQueued", { pos: rcTask.queue_position || 1 })
+      : t("curRecheck.badgeRunning");
+  } else if (recapBadge) {
+    recapBadge.remove();
+  }
   let bottomMeta = media.querySelector(".cur-thumb-meta");
   if (it.checked) {
     if (!bottomMeta) {
@@ -2646,6 +2667,8 @@ function selectCurationImage(relPath, options = {}) {
   $("curBtnVal").classList.toggle("selected", it.decision === "val");
   $("curBtnSkip").classList.toggle("selected", it.decision === "skip");
 
+  const btn = $("curRecheckOneBtn");
+  if (btn) syncCurationRecheckUI();
   const meta = $("curMetaGrid");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const kv = (k, v, cls = "", title = "", valAttr = "") => `<div class="meta-kv"${title ? ` title="${esc(title)}"` : ""}><span class="k">${esc(k)}</span><span class="v ${cls}"${valAttr ? ` ${valAttr}` : ""}>${esc(v)}</span></div>`;
@@ -3094,6 +3117,198 @@ async function deleteSelectedPromptTemplate() {
   }
 }
 
+function getActiveCurationRecheckTask(relPath) {
+  if (!relPath || !state.folder) return null;
+  if (normalizeFolderCmp(state.curationRecheckTasksFolder) !== normalizeFolderCmp(state.folder)) return null;
+  const task = state.curationRecheckTasks[relPath];
+  if (!task || (task.status !== "queued" && task.status !== "running")) return null;
+  return task;
+}
+
+function formatCurationRecheckStatusText(task) {
+  if (!task) return "";
+  if (task.status === "queued") {
+    const pos = task.queue_position || 1;
+    const waitSec = task.wait_sec ?? 0;
+    if (task.waiting_for_batch) {
+      return t("curRecheck.queuedForBatch", { pos, sec: waitSec });
+    }
+    if ((task.ahead_count || 0) > 0) {
+      return t("curRecheck.queuedBehind", { pos, ahead: task.ahead_count, sec: waitSec });
+    }
+    return t("curRecheck.queuedNext", { pos, sec: waitSec });
+  }
+  return t("curRecheck.runningStatus", { sec: task.elapsed_sec ?? 0 });
+}
+
+function syncCurationRecheckUI() {
+  const btn = $("curRecheckOneBtn");
+  const bar = $("curRecheckStatusBar");
+  const barText = $("curRecheckStatusText");
+  const cancelBtn = $("curRecheckCancelBtn");
+  if (!btn) return;
+  const activeTask = getActiveCurationRecheckTask(state.curation.selectedPath);
+  if (activeTask) {
+    btn.disabled = true;
+    btn.textContent = activeTask.status === "queued"
+      ? t("curRecheck.queuedBtn", { pos: activeTask.queue_position || 1 })
+      : t("curRecheck.runningBtn");
+    if (bar && barText) {
+      bar.classList.remove("hidden", "is-queued", "is-running");
+      bar.classList.add(activeTask.status === "queued" ? "is-queued" : "is-running");
+      barText.textContent = formatCurationRecheckStatusText(activeTask);
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    return;
+  }
+  btn.disabled = !state.curation.selectedPath;
+  btn.textContent = t("cur.recheckOne");
+  if (bar) {
+    bar.classList.add("hidden");
+    bar.classList.remove("is-queued", "is-running");
+  }
+}
+
+async function applyCurationRecheckQueueSnapshot(tasks, options = {}) {
+  const { silentFinished = false } = options;
+  const folderKey = normalizeFolderCmp(state.folder || "");
+  if (!folderKey) return;
+  const nextActive = {};
+  let hasActive = false;
+  let dirtyGrid = false;
+  let shouldReload = false;
+  const prevKeys = Object.keys(state.curationRecheckTasks);
+
+  (Array.isArray(tasks) ? tasks : []).forEach((task) => {
+    if (normalizeFolderCmp(task.folder) !== folderKey) return;
+    if (task.status === "queued" || task.status === "running") {
+      hasActive = true;
+      nextActive[task.rel_path] = task;
+      dirtyGrid = true;
+      return;
+    }
+    if (state.curationRecheckHandledIds.has(task.task_id)) return;
+    state.curationRecheckHandledIds.add(task.task_id);
+    dirtyGrid = true;
+    if (silentFinished) return;
+    const baseName = (task.rel_path || "").split("/").pop();
+    if (task.status === "done") {
+      shouldReload = true;
+      const elapsed = task.result && task.result.elapsed_sec != null
+        ? task.result.elapsed_sec
+        : task.elapsed_sec;
+      toast(t("curRecheck.toastDone", { name: baseName, sec: elapsed }));
+    } else if (task.status === "error") {
+      toast(task.error || t("err.requestFailed", { status: 500 }), "err");
+    } else if (task.status === "cancelled") {
+      toast(t("curRecheck.toastCancelled", { name: baseName }));
+    }
+  });
+
+  if (prevKeys.length !== Object.keys(nextActive).length) dirtyGrid = true;
+  state.curationRecheckTasksFolder = state.folder;
+  state.curationRecheckTasks = nextActive;
+  if (shouldReload) {
+    await loadCurationState(null, { preserveScroll: true });
+  } else if (dirtyGrid) {
+    renderCurationGrid({ preserveScroll: true });
+  }
+  syncCurationRecheckUI();
+
+  if (hasActive) {
+    startCurationRecheckQueuePolling();
+  } else if (state.curationRecheckPollTimer) {
+    clearInterval(state.curationRecheckPollTimer);
+    state.curationRecheckPollTimer = null;
+  }
+}
+
+async function syncCurationRecheckQueueOnce(options = {}) {
+  if (!state.folder) return;
+  try {
+    const data = await api("/api/curation/recheck/queue");
+    await applyCurationRecheckQueueSnapshot(data.tasks || [], options);
+  } catch {
+    // ignore transient errors
+  }
+}
+
+function startCurationRecheckQueuePolling() {
+  if (state.curationRecheckPollTimer) return;
+  state.curationRecheckPollTimer = setInterval(() => {
+    void syncCurationRecheckQueueOnce({ silentFinished: false });
+  }, 600);
+}
+
+async function cancelCurrentCurationRecheck() {
+  const activeTask = getActiveCurationRecheckTask(state.curation.selectedPath);
+  if (!activeTask) return;
+  const cancelBtn = $("curRecheckCancelBtn");
+  if (cancelBtn) cancelBtn.disabled = true;
+  try {
+    const res = await api("/api/curation/recheck/cancel", {
+      method: "POST",
+      body: JSON.stringify({ task_id: activeTask.task_id }),
+    });
+    if (!res || !res.ok) {
+      toast(t("recaption.toastCancelFailed", { msg: (res && res.message) || "" }), "err");
+    }
+    await syncCurationRecheckQueueOnce({ silentFinished: false });
+  } catch (err) {
+    if (cancelBtn) cancelBtn.disabled = false;
+    toast(err.message, "err");
+  }
+}
+
+async function recheckCurrentCuration() {
+  if (!state.folder || !state.curation.selectedPath) return;
+  const targetPath = state.curation.selectedPath;
+  const existing = getActiveCurationRecheckTask(targetPath);
+  if (existing) {
+    toast(t("curRecheck.toastAlreadyQueued", { pos: existing.queue_position || 1 }));
+    return;
+  }
+  const btn = $("curRecheckOneBtn");
+  if (btn) btn.disabled = true;
+  const payload = {
+    rel_path: targetPath,
+    recursive: $("curRunRecursiveCheck").checked,
+    csv_path: state.curation.csvPath || $("curCsvPathInput").value.trim(),
+    base_csv_path: $("curBaseCsvPathInput").value.trim(),
+    preset_id: $("curPresetSelect").value || "action_pose",
+    min_side: parseInt($("curMinSide").value, 10) || 0,
+    max_side: Number.isNaN(parseInt($("curMaxSide").value, 10)) ? 1024 : Math.max(0, parseInt($("curMaxSide").value, 10)),
+    sharp_threshold: parseSharpThreshold($("curRunSharpThreshold").value, 25),
+    concurrency: 1,
+    max_tokens: parseInt($("curMaxTokens").value, 10) || 1024,
+    disable_reasoning: $("curDisableReasoningCheck").checked,
+    extra_prompt: $("curExtraPrompt").value.trim(),
+  };
+  try {
+    const res = await api("/api/curation/one/enqueue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const task = res && res.task;
+    if (task) {
+      state.curationRecheckTasksFolder = state.folder;
+      state.curationRecheckTasks[targetPath] = task;
+      renderCurationGrid({ preserveScroll: true });
+      syncCurationRecheckUI();
+      startCurationRecheckQueuePolling();
+      const baseName = targetPath.split("/").pop();
+      if (res.already_queued) {
+        toast(t("curRecheck.toastAlreadyQueued", { pos: task.queue_position || 1 }));
+      } else if (task.status === "queued") {
+        toast(t("curRecheck.toastQueued", { pos: task.queue_position || 1, name: baseName }));
+      }
+    }
+  } catch (err) {
+    toast(err.message, "err");
+    syncCurationRecheckUI();
+  }
+}
+
 async function startCurationJob(onlyRelPaths = null) {
   if (!state.folder) {
     toast(t("toast.openFolderFirst"), "err");
@@ -3111,6 +3326,7 @@ async function startCurationJob(onlyRelPaths = null) {
     max_tokens: parseInt($("curMaxTokens").value, 10) || 1024,
     disable_reasoning: $("curDisableReasoningCheck").checked,
     overwrite: $("curOverwriteCheck").checked || Boolean(onlyRelPaths),
+    only_non_candidates: !onlyRelPaths && Boolean($("curOnlyNonCandidateCheck") && $("curOnlyNonCandidateCheck").checked),
     extra_prompt: $("curExtraPrompt").value.trim(),
     only_rel_paths: onlyRelPaths,
   };
@@ -3392,9 +3608,14 @@ function wireCurationEvents() {
   });
   $("curDeleteBtn").addEventListener("click", () => deleteCurationImage());
   $("curRecheckOneBtn").addEventListener("click", () => {
-    if (!state.curation.selectedPath) return;
-    startCurationJob([state.curation.selectedPath]);
+    void recheckCurrentCuration();
   });
+  const curRecheckCancelBtn = $("curRecheckCancelBtn");
+  if (curRecheckCancelBtn) {
+    curRecheckCancelBtn.addEventListener("click", () => {
+      void cancelCurrentCurationRecheck();
+    });
+  }
 
   $("openCurationRunBtn").addEventListener("click", () => {
     if (!state.folder) { toast(t("toast.openFolderFirst"), "err"); return; }

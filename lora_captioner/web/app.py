@@ -35,7 +35,9 @@ from ..curation import (
     FINAL_DIR,
     REVIEW_DIR,
     VALID_BUCKET_OVERRIDES,
+    _lookup_by_rel_or_name,
     build_curation_snapshot,
+    classify_row,
     default_curation_paths,
     export_buckets,
     export_selection,
@@ -535,6 +537,11 @@ class WorkspaceState:
         )
         self.job: Optional[JobState] = None
         self.curation_job: Optional[JobState] = None
+        self.curation_recheck_cond = threading.Condition(self.lock)
+        self.curation_recheck_queue: "deque[RecaptionTask]" = deque()
+        self.curation_recheck_active: Optional[RecaptionTask] = None
+        self.curation_recheck_tasks_by_id: Dict[str, RecaptionTask] = {}
+        self.curation_recheck_worker_running: bool = False
         self.curation_csv_path: Optional[Path] = None
         self.curation_selection_path: Optional[Path] = None
         self.curation_sharp_threshold: float = max(0.0, float(self.cfg.curation_sharp_threshold))
@@ -685,10 +692,15 @@ class CurationStartBody(BaseModel):
     sharp_threshold: float = 25.0
     disable_reasoning: bool = False
     overwrite: bool = False
+    only_non_candidates: bool = False
     concurrency: Optional[int] = None
     max_tokens: int = 1024
     extra_prompt: str = ""
     only_rel_paths: Optional[List[str]] = None
+
+
+class CurationRecheckOneBody(CurationStartBody):
+    rel_path: str
 
 
 class CurationLoadCsvBody(BaseModel):
@@ -2939,14 +2951,36 @@ def create_app(
             )
 
             images = scan_images(root, recursive=recursive)
-            job_total = len(images)
+            effective_only_rel_paths = body.only_rel_paths
+            effective_overwrite = bool(body.overwrite)
             if body.only_rel_paths is not None:
                 wanted = {p.replace("\\", "/").lower() for p in body.only_rel_paths}
                 images = [p for p in images if p.relative_to(root).as_posix().lower() in wanted]
-                job_total = len(images)
+            elif body.only_non_candidates:
+                csv_rows = load_curation_csv(csv_p)
+                non_cand: List[Path] = []
+                for p in images:
+                    rel = p.relative_to(root).as_posix()
+                    row = _lookup_by_rel_or_name(csv_rows, rel, p.name)
+                    bucket = classify_row(row, sharp_threshold=state.curation_sharp_threshold) if row else "unchecked"
+                    if bucket != "train_candidates":
+                        non_cand.append(p)
+                if not non_cand:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=tr(
+                            "No non-candidate images left to check.",
+                            "当前没有非候选图片需要处理。",
+                        ),
+                    )
+                images = non_cand
+                effective_only_rel_paths = [p.relative_to(root).as_posix() for p in non_cand]
+                # Re-check non-candidates without wiping existing train_candidates rows.
+                effective_overwrite = True
+            job_total = len(images)
 
             job = JobState(job_id=uuid.uuid4().hex[:10], folder=str(root), total=job_total)
-            if body.overwrite and body.only_rel_paths is None:
+            if body.overwrite and effective_only_rel_paths is None:
                 save_curation_csv_atomic(csv_p, [])
             state.curation_job = job
 
@@ -2959,13 +2993,13 @@ def create_app(
             max_side=0 if raw_max_side <= 0 else max(64, raw_max_side),
             sharp_threshold=state.curation_sharp_threshold,
             disable_reasoning=body.disable_reasoning,
-            overwrite=body.overwrite,
+            overwrite=effective_overwrite,
             concurrency=body.concurrency or state.cfg.concurrency,
             max_tokens=max(256, int(body.max_tokens)),
             preset_id=body.preset_id or "action_pose",
             extra_prompt=body.extra_prompt or "",
             base_csv_path=body.base_csv_path or "",
-            only_rel_paths=body.only_rel_paths,
+            only_rel_paths=effective_only_rel_paths,
         )
         cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
 
@@ -3010,9 +3044,254 @@ def create_app(
                     job.status = "error"
                     job.last_error = str(exc)
                     job.finished_at = time.time()
+            finally:
+                with state.lock:
+                    state.curation_recheck_cond.notify_all()
 
         threading.Thread(target=_worker, daemon=True).start()
         return job.to_dict()
+
+    def _serialize_curation_recheck_task_locked(task: RecaptionTask, now: float) -> Dict[str, Any]:
+        queue_list = list(state.curation_recheck_queue)
+        queue_position = 0
+        ahead_count = 0
+        blocking_item = ""
+        waiting_for_batch = False
+        if task.status == "queued":
+            try:
+                idx = queue_list.index(task)
+            except ValueError:
+                idx = 0
+            queue_position = idx + 1
+            if state.curation_recheck_active is not None:
+                blocking_item = state.curation_recheck_active.rel_path
+            elif state.curation_job is not None and state.curation_job.status == "running":
+                waiting_for_batch = True
+                blocking_item = state.curation_job.current or ""
+            ahead_count = idx + (1 if (state.curation_recheck_active is not None or waiting_for_batch) else 0)
+        wait_sec = round(max(0.0, (task.started_at or task.finished_at or now) - task.queued_at), 1)
+        elapsed_sec = (
+            round(max(0.0, (task.finished_at or now) - task.started_at), 1)
+            if task.started_at is not None
+            else 0.0
+        )
+        return {
+            "task_id": task.task_id,
+            "folder": task.folder,
+            "rel_path": task.rel_path,
+            "status": task.status,
+            "queue_position": queue_position,
+            "ahead_count": ahead_count,
+            "blocking_item": blocking_item,
+            "waiting_for_batch": waiting_for_batch,
+            "wait_sec": wait_sec,
+            "elapsed_sec": elapsed_sec,
+            "error": task.error,
+            "result": task.result if task.status == "done" else None,
+        }
+
+    def _prune_curation_recheck_history_locked() -> None:
+        finished = [
+            t
+            for t in state.curation_recheck_tasks_by_id.values()
+            if t.status in ("done", "error", "cancelled")
+        ]
+        if len(finished) <= 80:
+            return
+        finished.sort(key=lambda t: t.finished_at or t.queued_at)
+        for old in finished[: len(finished) - 80]:
+            state.curation_recheck_tasks_by_id.pop(old.task_id, None)
+
+    def _ensure_curation_recheck_worker() -> None:
+        with state.lock:
+            if state.curation_recheck_worker_running:
+                return
+            if not state.curation_recheck_queue:
+                return
+            state.curation_recheck_worker_running = True
+
+        def _recheck_worker() -> None:
+            try:
+                while True:
+                    with state.lock:
+                        while state.curation_job is not None and state.curation_job.status == "running":
+                            if not state.curation_recheck_queue:
+                                return
+                            state.curation_recheck_cond.wait(timeout=0.3)
+                        task: Optional[RecaptionTask] = None
+                        while state.curation_recheck_queue:
+                            cand = state.curation_recheck_queue.popleft()
+                            if cand.cancel_event.is_set() or cand.status == "cancelled":
+                                cand.status = "cancelled"
+                                cand.finished_at = cand.finished_at or time.time()
+                                continue
+                            task = cand
+                            task.status = "running"
+                            task.started_at = time.time()
+                            state.curation_recheck_active = task
+                            break
+                        if task is None:
+                            return
+                    try:
+                        assert task.runner is not None
+                        payload, final_status, err_msg = task.runner(task.cancel_event)
+                    except Exception as exc:
+                        payload, final_status, err_msg = None, "error", str(exc)
+                    with state.lock:
+                        task.status = final_status
+                        task.error = err_msg
+                        task.result = payload
+                        task.finished_at = time.time()
+                        if state.curation_recheck_active is task:
+                            state.curation_recheck_active = None
+                        _prune_curation_recheck_history_locked()
+                        state.curation_recheck_cond.notify_all()
+            finally:
+                with state.lock:
+                    state.curation_recheck_worker_running = False
+                    state.curation_recheck_cond.notify_all()
+
+        threading.Thread(target=_recheck_worker, daemon=True).start()
+
+    @app.post("/api/curation/one/enqueue")
+    def api_curation_one_enqueue(body: CurationRecheckOneBody) -> Dict[str, Any]:
+        with state.lock:
+            root = state.require_folder()
+            try:
+                target = resolve_safe_path(root, body.rel_path)
+            except ValueError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            if not target.exists() or not target.is_file():
+                raise HTTPException(status_code=404, detail=tr("Image not found.", "图片不存在。"))
+            if not (state.cfg.model or "").strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail=tr(
+                        "Please configure a VLM model ID in Settings first.",
+                        "请先在设置中配置 VLM 模型名（model）。",
+                    ),
+                )
+            rel_path = target.relative_to(root).as_posix()
+            root_str = str(root)
+            if (body.csv_path or "").strip():
+                csv_p = Path(body.csv_path.strip().strip('"')).expanduser().resolve()
+                state.curation_csv_path = csv_p
+                state.curation_selection_path = selection_path_for_csv(csv_p, legacy_folder=root)
+            else:
+                csv_p, sel_p = state.ensure_curation_paths(root)
+                state.curation_csv_path = csv_p
+                state.curation_selection_path = selection_path_for_csv(csv_p, legacy_folder=root)
+
+            sharp_threshold = max(0.0, float(body.sharp_threshold))
+            state.curation_sharp_threshold = sharp_threshold
+            raw_max_side = int(body.max_side)
+            opts = CurationOptions(
+                folder=root_str,
+                csv_path=str(csv_p),
+                recursive=state.recursive if body.recursive is None else body.recursive,
+                min_side=max(0, int(body.min_side)),
+                max_side=0 if raw_max_side <= 0 else max(64, raw_max_side),
+                sharp_threshold=sharp_threshold,
+                disable_reasoning=bool(body.disable_reasoning),
+                overwrite=True,
+                concurrency=1,
+                max_tokens=max(256, int(body.max_tokens)),
+                preset_id=body.preset_id or "action_pose",
+                extra_prompt=body.extra_prompt or "",
+                base_csv_path=body.base_csv_path or "",
+                only_rel_paths=[rel_path],
+            )
+            cfg_snapshot = AppConfig.from_dict(state.cfg.to_dict())
+
+            now = time.time()
+            if (
+                state.curation_recheck_active
+                and state.curation_recheck_active.folder == root_str
+                and state.curation_recheck_active.rel_path == rel_path
+            ):
+                return {
+                    "already_queued": True,
+                    "task": _serialize_curation_recheck_task_locked(state.curation_recheck_active, now),
+                }
+            for existing in state.curation_recheck_queue:
+                if existing.folder == root_str and existing.rel_path == rel_path:
+                    return {
+                        "already_queued": True,
+                        "task": _serialize_curation_recheck_task_locked(existing, now),
+                    }
+
+            def _runner(ev: threading.Event) -> Tuple[Optional[Dict[str, Any]], str, str]:
+                outcomes: List[CurationItemResult] = []
+                t0 = time.time()
+
+                def _cb(res: CurationItemResult, _done_n: int, _total_n: int) -> None:
+                    outcomes.append(res)
+
+                run_curation_batch(
+                    cfg_snapshot,
+                    opts,
+                    progress_cb=_cb,
+                    cancel_event=ev,
+                    images=[target],
+                )
+                elapsed = round(max(0.0, time.time() - t0), 1)
+                if ev.is_set():
+                    return None, "cancelled", ""
+                if outcomes and outcomes[-1].status == "error":
+                    return None, "error", outcomes[-1].error or "QC failed"
+                return {"rel_path": rel_path, "elapsed_sec": elapsed}, "done", ""
+
+            task = RecaptionTask(
+                task_id=uuid.uuid4().hex[:12],
+                folder=root_str,
+                rel_path=rel_path,
+                status="queued",
+                runner=_runner,
+            )
+            state.curation_recheck_queue.append(task)
+            state.curation_recheck_tasks_by_id[task.task_id] = task
+            serialized = _serialize_curation_recheck_task_locked(task, now)
+
+        _ensure_curation_recheck_worker()
+        return {"already_queued": False, "task": serialized}
+
+    @app.get("/api/curation/recheck/queue")
+    def api_curation_recheck_queue() -> Dict[str, Any]:
+        with state.lock:
+            now = time.time()
+            active_folder = str(state.folder) if state.folder else ""
+            tasks = [
+                _serialize_curation_recheck_task_locked(t, now)
+                for t in state.curation_recheck_tasks_by_id.values()
+                if not active_folder or t.folder == active_folder
+            ]
+            order = {"running": 0, "queued": 1, "error": 2, "cancelled": 3, "done": 4}
+            tasks.sort(key=lambda x: (order.get(x["status"], 9), x["queue_position"]))
+            return {
+                "tasks": tasks,
+                "batch_running": bool(state.curation_job and state.curation_job.status == "running"),
+            }
+
+    @app.post("/api/curation/recheck/cancel")
+    def api_curation_recheck_cancel(body: CancelRecaptionBody) -> Dict[str, Any]:
+        tid = (body.task_id or "").strip()
+        with state.lock:
+            task = state.curation_recheck_tasks_by_id.get(tid)
+            if not task:
+                return {"ok": False, "message": tr("Task not found.", "未找到对应重检任务。")}
+            if task.status in ("done", "error", "cancelled"):
+                return {"ok": False, "message": tr("Task already finished.", "任务已结束。")}
+            task.cancel_event.set()
+            if task.status == "queued":
+                try:
+                    state.curation_recheck_queue.remove(task)
+                except ValueError:
+                    pass
+                task.status = "cancelled"
+                task.finished_at = time.time()
+                _prune_curation_recheck_history_locked()
+            state.curation_recheck_cond.notify_all()
+            return {"ok": True, "task": _serialize_curation_recheck_task_locked(task, time.time())}
 
     @app.get("/api/curation/job")
     def api_curation_job() -> Dict[str, Any]:
