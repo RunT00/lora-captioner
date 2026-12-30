@@ -39,7 +39,7 @@ const state = {
     groups: [],
     clusters: [],
     counts: {},
-    filter: "clusters", // clusters | keep | dup | all
+    filter: "all", // all | clusters | keep | dup | face
     search: "",
     selectedClusterId: "",
     selectedPath: "",
