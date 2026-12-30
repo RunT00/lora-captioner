@@ -1071,6 +1071,7 @@ const prepPrefs = createLocalPrefsBinder("lora_captioner.prep_prefs", [
   "prepMaxSideInput",
   "prepQualityInput",
   "prepNamingSelect",
+  "prepOnConflictSelect",
   "prepWriteManifestCheck",
   "prepMoveExactOnlyCheck",
   "prepMoveSidecarCheck",
@@ -6102,6 +6103,7 @@ async function runPrepExport(overwrite = false) {
     return;
   }
   const outDir = $("prepExportDirInput").value.trim() || state.prep.defaultExportDir;
+  const append = ($("prepOnConflictSelect") && $("prepOnConflictSelect").value === "append");
   const exportBtn = $("prepExportBtn");
   try {
     const res = await api("/api/prep/export/start", {
@@ -6114,6 +6116,7 @@ async function runPrepExport(overwrite = false) {
         naming: $("prepNamingSelect").value || "group_seq",
         write_manifest: $("prepWriteManifestCheck").checked,
         overwrite,
+        append,
       }),
     });
     if (res.status === "conflict") {
@@ -6155,11 +6158,17 @@ function startPrepExportJobPolling() {
           const mb = ((result.total_bytes || 0) / (1024 * 1024)).toFixed(1);
           state.prep.lastExportDir = result.output_dir || "";
           const box = $("prepExportResult");
-          box.textContent = t("prep.exportResultText", { n: result.exported_count || 0, mb, dir: state.prep.lastExportDir });
+          box.textContent = t(
+            result.append ? "prep.exportResultTextAppend" : "prep.exportResultText",
+            { n: result.exported_count || 0, mb, dir: state.prep.lastExportDir }
+          );
           box.classList.remove("hidden");
           if ((result.exported_count || 0) > 0) $("prepExportJumpRow").classList.remove("hidden");
           if (job.status === "done") {
-            toast(t("prep.toastExported", { n: result.exported_count || 0, mb }));
+            toast(t(
+              result.append ? "prep.toastExportedAppend" : "prep.toastExported",
+              { n: result.exported_count || 0, mb }
+            ));
           } else {
             toast(t("prep.toastExportStatus", { status: t(`job.status.${job.status}`) }));
           }

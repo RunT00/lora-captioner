@@ -656,6 +656,7 @@ class PrepExportBody(BaseModel):
     naming: str = "group_seq"  # group_seq | preserve
     write_manifest: bool = True
     overwrite: bool = False
+    append: bool = False
 
 
 class PrepMoveDupesBody(BaseModel):
@@ -2185,6 +2186,7 @@ def create_app(
             naming=body.naming,
             write_manifest=body.write_manifest,
             overwrite=body.overwrite,
+            append=body.append,
         )
         try:
             return export_prep_selection(root, items_snapshot, opts)
@@ -2224,6 +2226,7 @@ def create_app(
             naming=body.naming,
             write_manifest=body.write_manifest,
             overwrite=body.overwrite,
+            append=body.append,
         )
         try:
             _, kept_items, conflict = check_prep_export_target(root, items_snapshot, opts)

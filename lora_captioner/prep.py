@@ -255,6 +255,7 @@ class PrepExportOptions:
     naming: str = "group_seq"  # group_seq | preserve
     write_manifest: bool = True
     overwrite: bool = False
+    append: bool = False
 
 
 def _group_dir_for(rel_path: str) -> str:
@@ -969,7 +970,7 @@ def check_prep_export_target(
 
     if out_dir.exists():
         existing = list(out_dir.iterdir())
-        if existing and not options.overwrite:
+        if existing and not options.overwrite and not options.append:
             return (
                 out_dir,
                 kept,
@@ -999,7 +1000,7 @@ def export_prep_selection(
     if conflict is not None:
         return conflict
 
-    if out_dir.exists() and options.overwrite:
+    if out_dir.exists() and options.overwrite and not options.append:
         for entry in list(out_dir.iterdir()):
             if entry.is_dir():
                 shutil.rmtree(entry)
@@ -1011,6 +1012,14 @@ def export_prep_selection(
     naming = options.naming if options.naming in ("group_seq", "preserve") else "group_seq"
     max_side = max(0, int(options.max_side or 0))
     quality = max(60, min(100, int(options.jpeg_quality or 95)))
+
+    # Track existing file stems (case-insensitive) when appending so images and
+    # sidecar .txt captions never collide even across mixed extensions.
+    used_stems: set[str] = set()
+    if options.append and out_dir.exists():
+        for existing_file in out_dir.rglob("*"):
+            if existing_file.is_file():
+                used_stems.add(existing_file.relative_to(out_dir).with_suffix("").as_posix().lower())
 
     # Stable group ordering for clean filenames
     groups_sorted = sorted({it.group_dir for it in kept})
@@ -1039,20 +1048,30 @@ def export_prep_selection(
                 dst_rel = dst_rel.with_suffix(".jpg")
             dst = out_dir / dst_rel
             dst.parent.mkdir(parents=True, exist_ok=True)
+            cand_stem = dst.relative_to(out_dir).with_suffix("").as_posix().lower()
+            if dst.exists() or cand_stem in used_stems:
+                stem = dst.stem
+                suffix = dst.suffix
+                n = 2
+                while True:
+                    candidate = dst.with_name(f"{stem}_{n}{suffix}")
+                    cand_stem = candidate.relative_to(out_dir).with_suffix("").as_posix().lower()
+                    if not candidate.exists() and cand_stem not in used_stems:
+                        dst = candidate
+                        break
+                    n += 1
+            used_stems.add(cand_stem)
         else:
-            group_seq_counter[it.group_dir] += 1
-            seq = group_seq_counter[it.group_dir]
             ext = ".jpg" if mode == "resize" else (src.suffix.lower() or ".jpg")
-            dst = out_dir / f"{group_slug[it.group_dir]}_{seq:03d}{ext}"
-
-        # Avoid accidental collision on preserve mode with mixed extensions
-        if dst.exists():
-            stem = dst.stem
-            suffix = dst.suffix
-            n = 2
-            while dst.exists():
-                dst = dst.with_name(f"{stem}_{n}{suffix}")
-                n += 1
+            while True:
+                group_seq_counter[it.group_dir] += 1
+                seq = group_seq_counter[it.group_dir]
+                candidate = out_dir / f"{group_slug[it.group_dir]}_{seq:03d}{ext}"
+                cand_stem = candidate.relative_to(out_dir).with_suffix("").as_posix().lower()
+                if not candidate.exists() and cand_stem not in used_stems:
+                    dst = candidate
+                    used_stems.add(cand_stem)
+                    break
 
         if mode == "resize":
             out_w, out_h = _write_resized_jpeg(src, dst, max_side=max_side, quality=quality)
@@ -1112,10 +1131,24 @@ def export_prep_selection(
             "est_framing",
             "est_angle",
         ]
+        out_fields = list(fields)
+        rows_to_write = list(manifest_rows)
+        if options.append and m_path.exists():
+            try:
+                with m_path.open("r", newline="", encoding="utf-8-sig") as f:
+                    reader = csv.DictReader(f)
+                    prev_fields = list(reader.fieldnames or [])
+                    prev_rows = list(reader)
+                for col in prev_fields:
+                    if col and col not in out_fields:
+                        out_fields.append(col)
+                rows_to_write = prev_rows + rows_to_write
+            except OSError:
+                pass
         with tmp_m.open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=fields)
+            writer = csv.DictWriter(f, fieldnames=out_fields)
             writer.writeheader()
-            writer.writerows(manifest_rows)
+            writer.writerows(rows_to_write)
         os.replace(tmp_m, m_path)
         manifest_path = str(m_path)
 
@@ -1127,6 +1160,7 @@ def export_prep_selection(
         "total_bytes": total_bytes,
         "mode": mode,
         "naming": naming,
+        "append": bool(options.append),
         "manifest_path": manifest_path,
     }
 

@@ -163,13 +163,89 @@ class PrepCoreTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["src_rel_path"], "group_a/orig_01.jpg")
 
-            # Non-empty conflict guard without overwrite
+            # Non-empty conflict guard without overwrite/append
             conflict = export_prep_selection(
                 src_root,
                 items,
                 PrepExportOptions(output_dir=str(out_dir), overwrite=False),
             )
             self.assertEqual(conflict["status"], "conflict")
+
+            # Append mode keeps existing files, auto-renames collisions (including mixed extensions), and merges manifest
+            existing_bytes = out_img.read_bytes()
+            appended = export_prep_selection(
+                src_root,
+                items,
+                PrepExportOptions(
+                    output_dir=str(out_dir),
+                    mode="resize",
+                    max_side=640,
+                    jpeg_quality=92,
+                    naming="group_seq",
+                    write_manifest=True,
+                    append=True,
+                ),
+            )
+            self.assertEqual(appended["status"], "ok")
+            self.assertTrue(appended["append"])
+            self.assertEqual(appended["exported_count"], 1)
+            self.assertEqual(out_img.read_bytes(), existing_bytes)
+            self.assertTrue((out_dir / "g01_002.jpg").exists())
+            with manifest.open("r", encoding="utf-8-sig") as f:
+                merged_rows = list(csv.DictReader(f))
+            self.assertEqual(len(merged_rows), 2)
+            self.assertEqual([r["dst_name"] for r in merged_rows], ["g01_001.jpg", "g01_002.jpg"])
+
+            # Append mode with preserve naming adds _2 suffix and avoids cross-extension stem collision
+            preserve_dir = base / "out_preserve"
+            first_p = export_prep_selection(
+                src_root,
+                items,
+                PrepExportOptions(
+                    output_dir=str(preserve_dir),
+                    mode="copy",
+                    naming="preserve",
+                    write_manifest=True,
+                ),
+            )
+            self.assertEqual(first_p["status"], "ok")
+            self.assertTrue((preserve_dir / "group_a" / "orig_01.jpg").exists())
+            second_p = export_prep_selection(
+                src_root,
+                items,
+                PrepExportOptions(
+                    output_dir=str(preserve_dir),
+                    mode="resize",
+                    max_side=512,
+                    naming="preserve",
+                    write_manifest=True,
+                    append=True,
+                ),
+            )
+            self.assertEqual(second_p["status"], "ok")
+            self.assertTrue((preserve_dir / "group_a" / "orig_01.jpg").exists())
+            self.assertTrue((preserve_dir / "group_a" / "orig_01_2.jpg").exists())
+
+            # Append mode takes precedence over overwrite=True (never wipes destination)
+            safe_dir = base / "out_safe_append"
+            safe_dir.mkdir(parents=True, exist_ok=True)
+            sentinel = safe_dir / "keep_me.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            safe_res = export_prep_selection(
+                src_root,
+                items,
+                PrepExportOptions(
+                    output_dir=str(safe_dir),
+                    mode="resize",
+                    max_side=512,
+                    naming="group_seq",
+                    overwrite=True,
+                    append=True,
+                ),
+            )
+            self.assertEqual(safe_res["status"], "ok")
+            self.assertTrue(sentinel.exists())
+            self.assertTrue((safe_dir / "g01_001.jpg").exists())
 
     def test_move_duplicates_reuses_script_helpers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

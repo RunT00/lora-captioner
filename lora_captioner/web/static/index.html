@@ -271,6 +271,13 @@
               </select>
             </label>
           </div>
+          <label class="field" data-i18n-title="prep.onConflictTitle" title="输出目录已有文件时的处理方式">
+            <span data-i18n="prep.onConflict">目标非空时</span>
+            <select id="prepOnConflictSelect">
+              <option value="ask" data-i18n="prep.conflictAsk">询问并清空覆盖</option>
+              <option value="append" data-i18n="prep.conflictAppend">保留并追加（自动重命名）</option>
+            </select>
+          </label>
           <label class="inline-check" data-i18n-title="prep.writeManifestTitle" title="同时生成 prep_manifest.csv 记录原图映射">
             <input id="prepWriteManifestCheck" type="checkbox" checked />
             <span data-i18n="prep.writeManifest">导出映射表 CSV</span>
